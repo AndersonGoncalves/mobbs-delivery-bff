@@ -1086,6 +1086,23 @@ export class OrdersController extends BaseRouter {
     await this.handleStatusChangeSideEffects(updated, 'entregue');
   }
 
+  /**
+   * specs/0121-integracao-uber-entregas T013 — pedido do usuário (29/11/2026, homologação): quando a
+   * Uber avisa que o entregador COLETOU o pedido (`pickup_complete`/`dropoff`/`delivered`), o
+   * pedido vai sozinho de `emPreparo` pra `saiuParaEntrega`. Antes o operador tinha que clicar em
+   * "Saiu para entrega" — se esquecesse, o aviso "delivered" chegava com o pedido ainda em preparo
+   * e `markDeliveredViaExternalCourier` virava no-op. Só avança quando a transição é válida
+   * (`isValidOrderStatusTransition`) — já em `saiuParaEntrega`/`entregue`/cancelado, no-op.
+   */
+  async markOutForDeliveryViaExternalCourier(orderId: string, restaurantId: string): Promise<void> {
+    const order = await this.orderRepository.findById(orderId);
+    if (!order || order.restaurantId !== restaurantId) return;
+    if (order.status !== 'emPreparo' || !isValidOrderStatusTransition(order.status, 'saiuParaEntrega')) return;
+
+    const updated = await this.orderRepository.updateStatus(order.id, 'saiuParaEntrega', restaurantId);
+    await this.handleStatusChangeSideEffects(updated, 'saiuParaEntrega');
+  }
+
   /** specs/0226 REQ-B9 — `provider` entra pra retaguarda indicar "Pix automático — Mercado Pago"
    * (ausente = chave manual ou pagamento antigo). Não é segredo. */
   private toPaymentSummary(payment: IPayment): Pick<IPayment, 'method' | 'status' | 'provider'> {

@@ -3761,6 +3761,39 @@ describe('OrdersController', () => {
     });
   });
 
+  describe('markOutForDeliveryViaExternalCourier (specs/0121 T013)', () => {
+    it('pedido em "emPreparo" vai pra "saiuParaEntrega" com os efeitos colaterais (WhatsApp)', async () => {
+      const { controller, orderRepository, whatsAppNotificationService } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ status: 'emPreparo' })) },
+      });
+
+      await controller.markOutForDeliveryViaExternalCourier('o-1', 'r-1');
+
+      expect(orderRepository.updateStatus).toHaveBeenCalledWith('o-1', 'saiuParaEntrega', 'r-1');
+      expect(whatsAppNotificationService.sendOrderStatusUpdate).toHaveBeenCalled();
+    });
+
+    it.each(['saiuParaEntrega', 'entregue', 'cancelado', 'confirmado'])('pedido em "%s" é no-op', async (status) => {
+      const { controller, orderRepository } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ status })) },
+      });
+
+      await controller.markOutForDeliveryViaExternalCourier('o-1', 'r-1');
+
+      expect(orderRepository.updateStatus).not.toHaveBeenCalled();
+    });
+
+    it('pedido de outro restaurante nunca é alterado', async () => {
+      const { controller, orderRepository } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ status: 'emPreparo', restaurantId: 'r-2' })) },
+      });
+
+      await controller.markOutForDeliveryViaExternalCourier('o-1', 'r-1');
+
+      expect(orderRepository.updateStatus).not.toHaveBeenCalled();
+    });
+  });
+
   describe('specs/0226 Parte B — Pix pelo Mercado Pago', () => {
     const MockedMercadoPagoClient = MercadoPagoClient as jest.MockedClass<typeof MercadoPagoClient>;
     const ANA = { id: 'customer-1', name: 'APRO Silva', email: 'ana@exemplo.com', phone: '85984224877' };

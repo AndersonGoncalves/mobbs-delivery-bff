@@ -46,7 +46,7 @@ describe('UberDeliveryWebhookController (specs/0121-integracao-uber-entregas REQ
   function setup(overrides: {
     uberDeliveryConfigRepository?: Partial<IUberDeliveryConfigRepository>;
     orderRepository?: Partial<IOrderRepository>;
-    ordersController?: { markDeliveredViaExternalCourier: jest.Mock };
+    ordersController?: { markDeliveredViaExternalCourier: jest.Mock; markOutForDeliveryViaExternalCourier: jest.Mock };
   } = {}) {
     const uberDeliveryConfigRepository: Partial<IUberDeliveryConfigRepository> = {
       findByRestaurantId: jest.fn().mockResolvedValue(buildConfig()),
@@ -57,7 +57,10 @@ describe('UberDeliveryWebhookController (specs/0121-integracao-uber-entregas REQ
       updateUberDelivery: jest.fn().mockResolvedValue(buildOrder()),
       ...overrides.orderRepository,
     };
-    const ordersController = overrides.ordersController ?? { markDeliveredViaExternalCourier: jest.fn().mockResolvedValue(undefined) };
+    const ordersController = overrides.ordersController ?? {
+      markDeliveredViaExternalCourier: jest.fn().mockResolvedValue(undefined),
+      markOutForDeliveryViaExternalCourier: jest.fn().mockResolvedValue(undefined),
+    };
     const { application, routes } = buildApp();
     new UberDeliveryWebhookController(
       uberDeliveryConfigRepository as IUberDeliveryConfigRepository,
@@ -93,6 +96,34 @@ describe('UberDeliveryWebhookController (specs/0121-integracao-uber-entregas REQ
     expect(orderRepository.updateUberDelivery).toHaveBeenCalledWith('o-1', expect.objectContaining({ status: 'entregue' }));
     expect(ordersController.markDeliveredViaExternalCourier).toHaveBeenCalledWith('o-1', 'r-1');
     expect(send).toHaveBeenCalledWith(200);
+  });
+
+  describe('T013 — entregador coletou: pedido vai sozinho pra "Saiu para entrega"', () => {
+    async function post(status: string) {
+      const ctx = setup();
+      await ctx.routes['POST /webhooks/uber-direct/:restaurantId'].at(-1)!(
+        buildReq('webhook-token-1', { delivery_id: 'del-1', status }),
+        { json: jest.fn(), send: jest.fn() },
+      );
+      return ctx;
+    }
+
+    it.each(['pickup_complete', 'dropoff', 'delivered'])('status "%s" aciona a saída para entrega', async (status) => {
+      const { ordersController } = await post(status);
+      expect(ordersController.markOutForDeliveryViaExternalCourier).toHaveBeenCalledWith('o-1', 'r-1');
+    });
+
+    it.each(['pending', 'pickup'])('status "%s" (entregador ainda sem o pedido) não mexe no status do pedido', async (status) => {
+      const { ordersController } = await post(status);
+      expect(ordersController.markOutForDeliveryViaExternalCourier).not.toHaveBeenCalled();
+    });
+
+    it('"delivered": sai para entrega ANTES de marcar entregue', async () => {
+      const { ordersController } = await post('delivered');
+      const outOrder = ordersController.markOutForDeliveryViaExternalCourier.mock.invocationCallOrder[0];
+      const deliveredOrder = ordersController.markDeliveredViaExternalCourier.mock.invocationCallOrder[0];
+      expect(outOrder).toBeLessThan(deliveredOrder);
+    });
   });
 
   it('token inválido/ausente rejeita com 401', async () => {

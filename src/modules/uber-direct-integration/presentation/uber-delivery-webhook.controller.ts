@@ -11,7 +11,11 @@ import { UberDeliveryRawStatus } from '../infra/uber-direct-client';
 
 interface OrdersControllerLike {
   markDeliveredViaExternalCourier(orderId: string, restaurantId: string): Promise<void>;
+  markOutForDeliveryViaExternalCourier(orderId: string, restaurantId: string): Promise<void>;
 }
+
+/** specs/0121 T013 — status da Uber em que o entregador já está com o pedido (coletou). */
+const COURIER_HAS_ORDER_STATUSES: ReadonlySet<UberDeliveryRawStatus> = new Set<UberDeliveryRawStatus>(['pickup_complete', 'dropoff', 'delivered']);
 
 const STATUS_MAP: Record<UberDeliveryRawStatus, UberDeliveryStatus> = {
   pending: 'solicitado',
@@ -76,6 +80,12 @@ export class UberDeliveryWebhookController extends BaseRouter {
         deliveryId,
         trackingUrl: payload.data?.tracking_url ?? order.uberDelivery?.trackingUrl,
       });
+
+      // specs/0121 T013 — entregador coletou: pedido em preparo vai sozinho pra "Saiu para entrega"
+      // (antes de "delivered", pra que a transição pra "entregue" abaixo também valha).
+      if (COURIER_HAS_ORDER_STATUSES.has(rawStatus)) {
+        await this.ordersController.markOutForDeliveryViaExternalCourier(order.id, req.params.restaurantId);
+      }
 
       // REQ-6 — só tenta a transição de status quando a Uber confirma "delivered"; no-op
       // silencioso se o pedido não estiver em `saiuParaEntrega` (ver docstring do método).
