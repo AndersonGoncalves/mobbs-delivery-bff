@@ -14,6 +14,20 @@ describe('UberDeliveryConfigMongooseRepository (specs/0121-integracao-uber-entre
     expect(result).toBeNull();
   });
 
+  it('findAllByCustomerId: busca pelo customer_id (specs/0121 T014)', async () => {
+    const now = new Date();
+    const query = UberDeliveryConfigModel.find({ customerId: 'uber-customer-1' });
+    jest.spyOn(query, 'lean').mockResolvedValue([
+      { restaurantId: 'r-1', customerId: 'uber-customer-1', clientId: 'c', clientSecret: 's', originZipCode: '01000000', webhookToken: 't', createdAt: now, updatedAt: now },
+    ]);
+    const find = jest.spyOn(UberDeliveryConfigModel, 'find').mockReturnValue(query);
+
+    const result = await new UberDeliveryConfigMongooseRepository().findAllByCustomerId('uber-customer-1');
+
+    expect(find).toHaveBeenCalledWith({ customerId: 'uber-customer-1' });
+    expect(result.map((c) => c.restaurantId)).toEqual(['r-1']);
+  });
+
   it('upsert: documento novo gera webhookToken automaticamente', async () => {
     const findQuery = UberDeliveryConfigModel.findOne({ restaurantId: 'r-1' });
     jest.spyOn(findQuery, 'lean').mockResolvedValue(null);

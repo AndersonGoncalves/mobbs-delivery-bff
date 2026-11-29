@@ -34,6 +34,11 @@ export class UberDeliveryConfigMongooseRepository implements IUberDeliveryConfig
     return doc ? toEntity(doc) : null;
   }
 
+  async findAllByCustomerId(customerId: string): Promise<IUberDeliveryConfig[]> {
+    const docs = await UberDeliveryConfigModel.find({ customerId }).lean<UberDeliveryConfigLeanDocument[]>();
+    return docs.map(toEntity);
+  }
+
   async upsert(restaurantId: string, input: SaveUberDeliveryConfigInput): Promise<IUberDeliveryConfig> {
     const existing = await UberDeliveryConfigModel.findOne({ restaurantId }).lean<UberDeliveryConfigLeanDocument>();
     const webhookToken = existing?.webhookToken ?? randomBytes(24).toString('hex');

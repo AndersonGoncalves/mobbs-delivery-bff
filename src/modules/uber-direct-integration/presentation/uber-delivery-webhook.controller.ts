@@ -67,11 +67,14 @@ export class UberDeliveryWebhookController extends BaseRouter {
         return;
       }
 
-      const order = await this.orderRepository.findByUberDeliveryId(req.params.restaurantId, deliveryId);
+      const order = await this.findOrder(req.params.restaurantId, config.customerId, deliveryId);
       if (!order) {
         res.send(200);
         return;
       }
+      // specs/0121 T014 — o pedido pode ser de outra loja da mesma conta da Uber: as transições
+      // usam a loja DO PEDIDO, não a da URL.
+      const restaurantId = order.restaurantId;
 
       const status = STATUS_MAP[rawStatus] ?? 'solicitado';
       await this.orderRepository.updateUberDelivery(order.id, {
@@ -84,16 +87,37 @@ export class UberDeliveryWebhookController extends BaseRouter {
       // specs/0121 T013 — entregador coletou: pedido em preparo vai sozinho pra "Saiu para entrega"
       // (antes de "delivered", pra que a transição pra "entregue" abaixo também valha).
       if (COURIER_HAS_ORDER_STATUSES.has(rawStatus)) {
-        await this.ordersController.markOutForDeliveryViaExternalCourier(order.id, req.params.restaurantId);
+        await this.ordersController.markOutForDeliveryViaExternalCourier(order.id, restaurantId);
       }
 
       // REQ-6 — só tenta a transição de status quando a Uber confirma "delivered"; no-op
       // silencioso se o pedido não estiver em `saiuParaEntrega` (ver docstring do método).
       if (status === 'entregue') {
-        await this.ordersController.markDeliveredViaExternalCourier(order.id, req.params.restaurantId);
+        await this.ordersController.markDeliveredViaExternalCourier(order.id, restaurantId);
       }
 
       res.send(200);
     });
+  }
+
+  /**
+   * specs/0121 T014 — achado na homologação (29/11/2026, pizzaria e hamburgueria na mesma conta de
+   * teste da Uber): a conta da Uber tem UM webhook, com a URL de uma loja só; os avisos das entregas
+   * da outra loja chegavam nela, o pedido não era achado e o aviso era ignorado (status parado em
+   * "solicitado"). Procura primeiro na loja da URL e, se não achar, nas outras lojas ligadas ao
+   * MESMO `customer_id` — o token já provou que quem chama é dono dessa conta da Uber (mesma ideia
+   * de specs/0233 no Mercado Pago). Loja de outra conta nunca é consultada.
+   */
+  private async findOrder(urlRestaurantId: string, customerId: string, deliveryId: string) {
+    const order = await this.orderRepository.findByUberDeliveryId(urlRestaurantId, deliveryId);
+    if (order) return order;
+
+    const sameAccount = await this.uberDeliveryConfigRepository.findAllByCustomerId(customerId);
+    for (const other of sameAccount) {
+      if (other.restaurantId === urlRestaurantId) continue;
+      const found = await this.orderRepository.findByUberDeliveryId(other.restaurantId, deliveryId);
+      if (found) return found;
+    }
+    return null;
   }
 }

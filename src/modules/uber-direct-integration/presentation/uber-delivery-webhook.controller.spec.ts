@@ -50,6 +50,7 @@ describe('UberDeliveryWebhookController (specs/0121-integracao-uber-entregas REQ
   } = {}) {
     const uberDeliveryConfigRepository: Partial<IUberDeliveryConfigRepository> = {
       findByRestaurantId: jest.fn().mockResolvedValue(buildConfig()),
+      findAllByCustomerId: jest.fn().mockResolvedValue([buildConfig()]),
       ...overrides.uberDeliveryConfigRepository,
     };
     const orderRepository: Partial<IOrderRepository> = {
@@ -123,6 +124,43 @@ describe('UberDeliveryWebhookController (specs/0121-integracao-uber-entregas REQ
       const outOrder = ordersController.markOutForDeliveryViaExternalCourier.mock.invocationCallOrder[0];
       const deliveredOrder = ordersController.markDeliveredViaExternalCourier.mock.invocationCallOrder[0];
       expect(outOrder).toBeLessThan(deliveredOrder);
+    });
+  });
+
+  describe('T014 — duas lojas na mesma conta da Uber (um webhook só)', () => {
+    it('pedido de outra loja da mesma conta é achado e as transições usam a loja do pedido', async () => {
+      const findByUberDeliveryId = jest.fn().mockImplementation(async (restaurantId: string) =>
+        restaurantId === 'r-2' ? buildOrder({ restaurantId: 'r-2', status: 'emPreparo' }) : null,
+      );
+      const { orderRepository, ordersController, routes } = setup({
+        uberDeliveryConfigRepository: {
+          findAllByCustomerId: jest.fn().mockResolvedValue([buildConfig(), buildConfig({ restaurantId: 'r-2', webhookToken: 'outro' })]),
+        },
+        orderRepository: { findByUberDeliveryId },
+      });
+      const send = jest.fn();
+
+      await routes['POST /webhooks/uber-direct/:restaurantId'].at(-1)!(buildReq('webhook-token-1', { delivery_id: 'del-1', status: 'delivered' }), { json: jest.fn(), send });
+
+      expect(findByUberDeliveryId).toHaveBeenCalledWith('r-2', 'del-1');
+      expect(orderRepository.updateUberDelivery).toHaveBeenCalledWith('o-1', expect.objectContaining({ status: 'entregue' }));
+      expect(ordersController.markOutForDeliveryViaExternalCourier).toHaveBeenCalledWith('o-1', 'r-2');
+      expect(ordersController.markDeliveredViaExternalCourier).toHaveBeenCalledWith('o-1', 'r-2');
+      expect(send).toHaveBeenCalledWith(200);
+    });
+
+    it('só consulta lojas do MESMO customer_id', async () => {
+      const findAllByCustomerId = jest.fn().mockResolvedValue([buildConfig()]);
+      const findByUberDeliveryId = jest.fn().mockResolvedValue(null);
+      const { ordersController, routes } = setup({ uberDeliveryConfigRepository: { findAllByCustomerId }, orderRepository: { findByUberDeliveryId } });
+      const send = jest.fn();
+
+      await routes['POST /webhooks/uber-direct/:restaurantId'].at(-1)!(buildReq('webhook-token-1', { delivery_id: 'del-x', status: 'delivered' }), { json: jest.fn(), send });
+
+      expect(findAllByCustomerId).toHaveBeenCalledWith('uber-customer-1');
+      expect(findByUberDeliveryId).toHaveBeenCalledTimes(1);
+      expect(ordersController.markDeliveredViaExternalCourier).not.toHaveBeenCalled();
+      expect(send).toHaveBeenCalledWith(200);
     });
   });
 
