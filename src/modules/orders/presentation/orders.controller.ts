@@ -1082,7 +1082,10 @@ export class OrdersController extends BaseRouter {
     if (!order || order.restaurantId !== restaurantId) return;
     if (!isValidOrderStatusTransition(order.status, 'entregue')) return;
 
-    const updated = await this.orderRepository.updateStatus(order.id, 'entregue', restaurantId);
+    // specs/0121 T016 — condicional: se outro aviso simultâneo já entregou, `null` → no-op (sem
+    // histórico/WhatsApp/caixa duplicados).
+    const updated = await this.orderRepository.transitionStatus(order.id, order.status, 'entregue', restaurantId);
+    if (!updated) return;
     await this.handleStatusChangeSideEffects(updated, 'entregue');
   }
 
@@ -1099,7 +1102,9 @@ export class OrdersController extends BaseRouter {
     if (!order || order.restaurantId !== restaurantId) return;
     if (order.status !== 'emPreparo' || !isValidOrderStatusTransition(order.status, 'saiuParaEntrega')) return;
 
-    const updated = await this.orderRepository.updateStatus(order.id, 'saiuParaEntrega', restaurantId);
+    // specs/0121 T016 — condicional: só o primeiro de vários avisos simultâneos avança.
+    const updated = await this.orderRepository.transitionStatus(order.id, 'emPreparo', 'saiuParaEntrega', restaurantId);
+    if (!updated) return;
     await this.handleStatusChangeSideEffects(updated, 'saiuParaEntrega');
   }
 

@@ -7,7 +7,7 @@ import { OrderMongooseRepository } from './order.mongoose.repository';
 // aqui é a própria query do gatilho de impressão que precisa ser validada — não dá pra confiar
 // só no mock de `IOrderRepository` usado pelos specs de controller.
 jest.mock('../models/order.mongoose.model', () => ({
-  OrderModel: { find: jest.fn(), distinct: jest.fn() },
+  OrderModel: { find: jest.fn(), distinct: jest.fn(), findOneAndUpdate: jest.fn() },
 }));
 
 function mockFindResult(docs: unknown[]) {
@@ -196,5 +196,34 @@ describe('OrderMongooseRepository.findDistinctMotoboyIdsByStatus', () => {
       'deliveryMotoboy.id': { $ne: null },
     });
     expect(result).toEqual(['m-1', 'm-2']);
+  });
+});
+
+describe('OrderMongooseRepository.transitionStatus (specs/0121 T016)', () => {
+  afterEach(() => jest.clearAllMocks());
+
+  it('filtra pelo status atual no mesmo findOneAndUpdate (atômico) e empilha no histórico', async () => {
+    const lean = jest.fn().mockResolvedValue(buildDoc({ status: 'saiuParaEntrega' }));
+    (OrderModel.findOneAndUpdate as jest.Mock).mockReturnValue({ lean });
+    const repository = new OrderMongooseRepository();
+
+    const result = await repository.transitionStatus('order-1', 'emPreparo', 'saiuParaEntrega', 'r-1');
+
+    expect(OrderModel.findOneAndUpdate).toHaveBeenCalledWith(
+      { _id: 'order-1', status: 'emPreparo' },
+      {
+        $set: { status: 'saiuParaEntrega' },
+        $push: { statusHistory: { status: 'saiuParaEntrega', changedAt: expect.any(Date), changedBy: 'r-1', reason: undefined } },
+      },
+      { new: true },
+    );
+    expect(result?.status).toBe('saiuParaEntrega');
+  });
+
+  it('retorna null quando o pedido já não está no status esperado (outro aviso chegou antes)', async () => {
+    (OrderModel.findOneAndUpdate as jest.Mock).mockReturnValue({ lean: jest.fn().mockResolvedValue(null) });
+    const repository = new OrderMongooseRepository();
+
+    expect(await repository.transitionStatus('order-1', 'emPreparo', 'saiuParaEntrega')).toBeNull();
   });
 });

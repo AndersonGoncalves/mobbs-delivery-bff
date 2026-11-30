@@ -73,6 +73,15 @@ export interface IOrderRepository {
    */
   updateStatus(id: string, status: OrderStatus, changedBy?: string, reason?: string): Promise<IOrder>;
 
+  /**
+   * specs/0121 T016 — transição **condicional e atômica**: só aplica `to` se o pedido ainda está
+   * em `from` no banco (um único `findOneAndUpdate` com o status no filtro). Retorna `null` quando
+   * outro processo já mudou o status antes — quem chama trata como "nada a fazer". Usado pelos
+   * avisos de entregador externo (Uber/99 Entrega), que podem chegar repetidos e simultâneos
+   * (vários webhooks na mesma conta, reenvio do provedor).
+   */
+  transitionStatus(id: string, from: OrderStatus, to: OrderStatus, changedBy?: string, reason?: string): Promise<IOrder | null>;
+
   /** specs/0125 — atribui ou remove o motoboy responsável por uma entrega. */
   assignDeliveryMotoboy(id: string, motoboy?: { id: string; name: string }): Promise<IOrder>;
 

@@ -334,6 +334,14 @@ describe('OrdersController', () => {
           { status, changedAt: new Date().toISOString(), changedBy, reason },
         ],
       })),
+      transitionStatus: jest.fn().mockImplementation(async (id, _from, status, changedBy, reason) => ({
+        ...buildOrder(),
+        status,
+        statusHistory: [
+          ...buildOrder().statusHistory,
+          { status, changedAt: new Date().toISOString(), changedBy, reason },
+        ],
+      })),
       getSalesSummary: jest.fn().mockResolvedValue({
         restaurantId: 'r-1',
         periodStart: '2026-09-01T00:00:00.000Z',
@@ -3734,7 +3742,8 @@ describe('OrdersController', () => {
 
       await controller.markDeliveredViaExternalCourier('o-1', 'r-1');
 
-      expect(orderRepository.updateStatus).toHaveBeenCalledWith('o-1', 'entregue', 'r-1');
+      expect(orderRepository.transitionStatus).toHaveBeenCalledWith('o-1', 'saiuParaEntrega', 'entregue', 'r-1');
+      expect(orderRepository.updateStatus).not.toHaveBeenCalled();
       expect(whatsAppNotificationService.sendOrderStatusUpdate).toHaveBeenCalled();
       expect(cashRegisterService.addAutomaticEntry).toHaveBeenCalled();
     });
@@ -3746,7 +3755,7 @@ describe('OrdersController', () => {
 
       await controller.markDeliveredViaExternalCourier('o-1', 'r-1');
 
-      expect(orderRepository.updateStatus).not.toHaveBeenCalled();
+      expect(orderRepository.transitionStatus).not.toHaveBeenCalled();
       expect(whatsAppNotificationService.sendOrderStatusUpdate).not.toHaveBeenCalled();
     });
 
@@ -3757,7 +3766,22 @@ describe('OrdersController', () => {
 
       await controller.markDeliveredViaExternalCourier('o-1', 'r-1');
 
-      expect(orderRepository.updateStatus).not.toHaveBeenCalled();
+      expect(orderRepository.transitionStatus).not.toHaveBeenCalled();
+    });
+
+    it('specs/0121 T016: aviso simultâneo que perdeu a corrida (já entregue por outro) não repete WhatsApp/caixa', async () => {
+      const { controller, orderRepository, whatsAppNotificationService, cashRegisterService } = setup({
+        orderRepository: {
+          findById: jest.fn().mockResolvedValue(buildOrder({ status: 'saiuParaEntrega' })),
+          transitionStatus: jest.fn().mockResolvedValue(null),
+        },
+      });
+
+      await controller.markDeliveredViaExternalCourier('o-1', 'r-1');
+
+      expect(orderRepository.transitionStatus).toHaveBeenCalledTimes(1);
+      expect(whatsAppNotificationService.sendOrderStatusUpdate).not.toHaveBeenCalled();
+      expect(cashRegisterService.addAutomaticEntry).not.toHaveBeenCalled();
     });
   });
 
@@ -3769,7 +3793,8 @@ describe('OrdersController', () => {
 
       await controller.markOutForDeliveryViaExternalCourier('o-1', 'r-1');
 
-      expect(orderRepository.updateStatus).toHaveBeenCalledWith('o-1', 'saiuParaEntrega', 'r-1');
+      expect(orderRepository.transitionStatus).toHaveBeenCalledWith('o-1', 'emPreparo', 'saiuParaEntrega', 'r-1');
+      expect(orderRepository.updateStatus).not.toHaveBeenCalled();
       expect(whatsAppNotificationService.sendOrderStatusUpdate).toHaveBeenCalled();
     });
 
@@ -3780,7 +3805,7 @@ describe('OrdersController', () => {
 
       await controller.markOutForDeliveryViaExternalCourier('o-1', 'r-1');
 
-      expect(orderRepository.updateStatus).not.toHaveBeenCalled();
+      expect(orderRepository.transitionStatus).not.toHaveBeenCalled();
     });
 
     it('pedido de outro restaurante nunca é alterado', async () => {
@@ -3790,7 +3815,21 @@ describe('OrdersController', () => {
 
       await controller.markOutForDeliveryViaExternalCourier('o-1', 'r-1');
 
-      expect(orderRepository.updateStatus).not.toHaveBeenCalled();
+      expect(orderRepository.transitionStatus).not.toHaveBeenCalled();
+    });
+
+    it('specs/0121 T016: aviso simultâneo que perdeu a corrida (já saiu por outro) não repete o WhatsApp', async () => {
+      const { controller, orderRepository, whatsAppNotificationService } = setup({
+        orderRepository: {
+          findById: jest.fn().mockResolvedValue(buildOrder({ status: 'emPreparo' })),
+          transitionStatus: jest.fn().mockResolvedValue(null),
+        },
+      });
+
+      await controller.markOutForDeliveryViaExternalCourier('o-1', 'r-1');
+
+      expect(orderRepository.transitionStatus).toHaveBeenCalledTimes(1);
+      expect(whatsAppNotificationService.sendOrderStatusUpdate).not.toHaveBeenCalled();
     });
   });
 

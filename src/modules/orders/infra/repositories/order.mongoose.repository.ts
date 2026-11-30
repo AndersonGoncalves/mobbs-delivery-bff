@@ -216,6 +216,15 @@ export class OrderMongooseRepository implements IOrderRepository {
     return toEntity(doc as OrderLeanDocument);
   }
 
+  async transitionStatus(id: string, from: OrderStatus, to: OrderStatus, changedBy?: string, reason?: string): Promise<IOrder | null> {
+    const doc = await OrderModel.findOneAndUpdate(
+      { _id: id, status: from },
+      { $set: { status: to }, $push: { statusHistory: { status: to, changedAt: new Date(), changedBy, reason } } },
+      { new: true },
+    ).lean<OrderLeanDocument>();
+    return doc ? toEntity(doc) : null;
+  }
+
   async assignDeliveryMotoboy(id: string, motoboy?: { id: string; name: string }): Promise<IOrder> {
     const update = motoboy ? { $set: { deliveryMotoboy: motoboy } } : { $unset: { deliveryMotoboy: 1 } };
     const doc = await OrderModel.findByIdAndUpdate(id, update, { new: true }).lean<OrderLeanDocument>();
