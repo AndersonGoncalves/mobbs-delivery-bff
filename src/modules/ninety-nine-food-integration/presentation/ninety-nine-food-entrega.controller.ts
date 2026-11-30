@@ -137,13 +137,16 @@ const ENTREGA_ROUTE_NOT_SERVED_ERRNO = 12051;
 /** specs/0130 T018 — traduz a falha do despacho em mensagem pro operador (detalhe técnico só no log). */
 export function toEntregaDispatchError(error: unknown, orderId: string): Error {
   console.error(`[99food-entrega] falha ao despachar o pedido ${orderId}:`, error);
-  if (error instanceof NinetyNineFoodApiError && error.errno === ENTREGA_ROUTE_NOT_SERVED_ERRNO) {
+  // specs/0130 T018 — o 12051 só significa "trajeto fora da área" na COTAÇÃO (confirmado em homologação:
+  // coleta em Goiânia passa); na criação da entrega o mesmo código tem outra causa — mensagem genérica.
+  if (error instanceof NinetyNineFoodApiError && error.errno === ENTREGA_ROUTE_NOT_SERVED_ERRNO && error.path.endsWith('/order/estimation')) {
     return new BadRequestError(
       'A 99 Entrega não atende esse trajeto: o endereço do restaurante e o do cliente estão fora da área de atendimento da 99. Confira o endereço do restaurante ou despache por outro meio.',
     );
   }
   if (error instanceof NinetyNineFoodApiError) {
-    return new BadRequestError(`A 99 recusou a solicitação de entregador (código ${error.errno}). Tente de novo em instantes ou despache por outro meio.`);
+    const step = error.path.endsWith('/order/place') ? 'criar a entrega' : 'a solicitação de entregador';
+    return new BadRequestError(`A 99 recusou ${step} (código ${error.errno}). Tente de novo em instantes ou despache por outro meio.`);
   }
   if (error instanceof Error && /endereço/i.test(error.message)) {
     return new BadRequestError(error.message.replace(/ — .*/, '.'));

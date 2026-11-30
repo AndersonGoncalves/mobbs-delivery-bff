@@ -148,9 +148,15 @@ describe('NinetyNineFoodEntregaController (specs/0130-integracao-99-entrega REQ-
       await expect(promise).rejects.not.toThrow(/errno|estimation/);
     });
 
-    it('outro erro da 99: mensagem genérica com o código, sem o caminho técnico', () => {
+    it('outro erro da 99 na criação: mensagem genérica com o código, sem o caminho técnico', () => {
       const error = toEntregaDispatchError(new NinetyNineFoodApiError('99Food (POST /v3/entrega/order/place) respondeu errno 999: x', 999, '/v3/entrega/order/place'), 'order-1');
-      expect(error.message).toBe('A 99 recusou a solicitação de entregador (código 999). Tente de novo em instantes ou despache por outro meio.');
+      expect(error.message).toBe('A 99 recusou criar a entrega (código 999). Tente de novo em instantes ou despache por outro meio.');
+    });
+
+    // Achado de homologação (pedido #26): o 12051 também vem da CRIAÇÃO, com outra causa.
+    it('errno 12051 na criação da entrega NÃO diz que o trajeto não é atendido', () => {
+      const error = toEntregaDispatchError(new NinetyNineFoodApiError('99Food (POST /v3/entrega/order/place) respondeu errno 12051: Entrega service call failed', 12051, '/v3/entrega/order/place'), 'order-1');
+      expect(error.message).toBe('A 99 recusou criar a entrega (código 12051). Tente de novo em instantes ou despache por outro meio.');
     });
 
     it('falha de rede/HTTP: pede pra tentar de novo', () => {
