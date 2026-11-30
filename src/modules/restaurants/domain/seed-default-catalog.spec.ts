@@ -314,4 +314,13 @@ describe('seedDefaultCatalog', () => {
       expect(names).toContain('Adicionais');
     });
   });
+
+  // specs/0039 T026 (pedido do usuário, 30/11/2026) — todo pastel do modelo tem descrição.
+  it('pastelaria: todos os pastéis do modelo têm descrição', () => {
+    const pasteis = DEFAULT_CATALOGS_BY_BUSINESS_TYPE.pastelaria.categories.find((category) => category.categoryName === 'Pastéis')!;
+    expect(pasteis.products.length).toBeGreaterThan(0);
+    for (const product of pasteis.products) {
+      expect(product.description?.trim()).toBeTruthy();
+    }
+  });
 });

@@ -494,17 +494,22 @@ const SINGLE_BUSINESS_CATALOGS: Record<Exclude<BusinessType, 'restaurante'>, Def
   pastelaria: {
     categories: [
       {
+        // specs/0039 T026 (pedido do usuário, 30/11/2026) — os 4 primeiros pastéis nasciam sem
+        // descrição (nunca tiveram no modelo); agora todos têm, como os da hamburgueria.
         categoryName: 'Pastéis',
         products: [
           { name: 'Pastel de Carne',
+            description: 'Recheio de carne moída temperada.',
             price: 12,
             imageUrl: appImageUrl('pastel-carne.jpeg'),
           },
           { name: 'Pastel de Queijo',
+            description: 'Recheio de mussarela derretida.',
             price: 10,
             imageUrl: appImageUrl('pastel-queijo.jpeg'),
           },
           { name: 'Pastel de Frango com Catupiry',
+            description: 'Recheio de frango desfiado com Catupiry.',
             price: 13,
             imageUrl: appImageUrl('pastel-frango-catupiry.jpeg'),
           },
@@ -514,6 +519,7 @@ const SINGLE_BUSINESS_CATALOGS: Record<Exclude<BusinessType, 'restaurante'>, Def
             imageUrl: appImageUrl('pastel-pizza.jpeg'),
           },
           { name: 'Pastel Doce de Chocolate',
+            description: 'Recheio cremoso de chocolate.',
             price: 10,
             imageUrl: appImageUrl('pastel-doce-chocolate.jpeg'),
           },
