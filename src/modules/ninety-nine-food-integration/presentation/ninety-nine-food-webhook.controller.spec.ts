@@ -330,3 +330,9 @@ describe('describeFieldNames (diagnóstico temporário, specs/0130 T017)', () =>
     expect(text).not.toMatch(/Lucas|0016320173|T-2|74215/);
   });
 });
+
+it('describeFieldNames marca campos vazios sem expor valores (specs/0130 T017)', () => {
+  const text = describeFieldNames({ receive_address: { postal_code: '', city: 'Goiânia' } });
+  expect(text).toContain('receive_address={city:string,postal_code:string(vazio)}');
+  expect(text).not.toContain('Goiânia');
+});

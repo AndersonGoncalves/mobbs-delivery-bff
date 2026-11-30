@@ -1,4 +1,4 @@
-import { mapNinetyNineFoodOrderToNewOrderInput, NinetyNineFoodOrderInfo } from './ninety-nine-food-order-mapper';
+import { mapNinetyNineFoodOrderToNewOrderInput, NinetyNineFoodOrderInfo, parsePoiAddress } from './ninety-nine-food-order-mapper';
 
 function buildOrderInfo(overrides: Partial<NinetyNineFoodOrderInfo> = {}): NinetyNineFoodOrderInfo {
   return {
@@ -163,5 +163,49 @@ describe('mapNinetyNineFoodOrderToNewOrderInput (specs/0122-integracao-99food RE
 
     expect(input).toMatchObject({ subtotal: 185, deliveryFee: 1, total: 192.99, discount: 0 });
     expect(input.items.map((item) => item.unitPrice)).toEqual([47, 45, 42]);
+  });
+
+  // specs/0130 T017 — formato real do sandbox: campos estruturados presentes, mas alguns vazios (CEP).
+  describe('endereço estruturado (specs/0130 T017)', () => {
+    const POI = 'Avenida T-2, 1918 - St. Bueno, Goiânia - GO, 74215-010';
+
+    it('CEP vazio no campo próprio: completa pelo poi_address em vez de descartar o endereço', () => {
+      const input = mapNinetyNineFoodOrderToNewOrderInput(
+        buildOrderInfo({
+          receive_address: { poi_address: POI, street_name: 'Avenida T-2', street_number: '', house_number: '1918', district: 'St. Bueno', city: 'Goiânia', state: 'GO', postal_code: '', poi_lat: -16.69, poi_lng: -49.27 },
+        }),
+        'restaurant-1',
+        'customer-1',
+      );
+
+      expect(input.ninetyNineFoodDeliveryAddress).toEqual({
+        street: 'Avenida T-2', number: '1918', complement: undefined, neighborhood: 'St. Bueno', city: 'Goiânia', state: 'GO',
+        country: 'BRASIL', zipCode: '74215-010', lat: -16.69, lng: -49.27,
+      });
+    });
+
+    it('vários campos vazios: monta tudo a partir do poi_address', () => {
+      const input = mapNinetyNineFoodOrderToNewOrderInput(
+        buildOrderInfo({ receive_address: { poi_address: POI, street_name: '', district: '', city: '', state: '', postal_code: '' } }),
+        'restaurant-1',
+        'customer-1',
+      );
+
+      expect(input.ninetyNineFoodDeliveryAddress).toMatchObject({ street: 'Avenida T-2', number: '1918', neighborhood: 'St. Bueno', city: 'Goiânia', state: 'GO', zipCode: '74215-010' });
+    });
+
+    it('sem dados suficientes (nem campos nem poi_address no formato): não monta endereço', () => {
+      const input = mapNinetyNineFoodOrderToNewOrderInput(
+        buildOrderInfo({ receive_address: { poi_address: 'Endereço sendo processado', street_name: '', postal_code: '' } }),
+        'restaurant-1',
+        'customer-1',
+      );
+
+      expect(input.ninetyNineFoodDeliveryAddress).toBeUndefined();
+    });
+
+    it('parsePoiAddress lê o formato da 99 (rua, número - bairro, cidade - UF, CEP)', () => {
+      expect(parsePoiAddress(POI)).toEqual({ street: 'Avenida T-2', number: '1918', neighborhood: 'St. Bueno', city: 'Goiânia', state: 'GO', zipCode: '74215-010' });
+    });
   });
 });

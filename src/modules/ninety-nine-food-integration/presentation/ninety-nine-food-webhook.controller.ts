@@ -179,6 +179,8 @@ export function describeFieldNames(orderInfo: unknown): string {
       if (depth <= 0) return 'object';
       return `{${Object.keys(value as Record<string, unknown>).sort().map((key) => `${key}:${describe((value as Record<string, unknown>)[key], depth - 1)}`).join(',')}}`;
     }
+    // Marca string vazia (a 99 manda '' em vez de omitir) — ainda sem expor nenhum valor.
+    if (value === '') return 'string(vazio)';
     return typeof value;
   };
   const info = (orderInfo ?? {}) as Record<string, unknown>;
