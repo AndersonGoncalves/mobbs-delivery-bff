@@ -1,3 +1,5 @@
+import type { IRestaurant } from '../../restaurants/domain/entities/restaurant.entity';
+import { buildPayerSuggestion } from '../domain/payer-suggestion';
 import type { Request, Response, Server } from 'restify';
 import { ConflictError, NotFoundError } from 'restify-errors';
 
@@ -54,6 +56,8 @@ export class PlatformBillingController extends BaseRouter {
       orderRepository: { findDeliveredByRestaurantBetween(restaurantId: string, start: Date, end: Date): Promise<{ total: number }[]> };
       /** specs/0175 T056 — emissão imediata do Pix ao contratar (opcional; sem ele fica pro ciclo de 5 min). */
       obligationIssuanceService?: { issuePending(now: Date, restaurantId?: string): Promise<void> };
+      /** specs/0175 T060 — pré-preenchimento do pagador a partir do perfil (opcional; sem ele, sugestão vazia). */
+      restaurantRepository?: { findById(id: string): Promise<Pick<IRestaurant, 'name' | 'document' | 'phone' | 'address'> | null> };
     },
   ) {
     super();
@@ -128,8 +132,13 @@ export class PlatformBillingController extends BaseRouter {
       // /restaurants/me/operators/me` pra saber o papel (essa rota passa pelo middleware COM o
       // guard de billing, bloquearia de novo); devolve aqui, resolvido pelo mesmo middleware SEM
       // o guard que já autenticou esta rota.
+      // specs/0175 T060 — só enquanto o pagador não foi cadastrado: sugestão a partir do perfil.
+      const payerSuggestion = payer?.completedAt
+        ? null
+        : buildPayerSuggestion((await this.deps.restaurantRepository?.findById(restaurantId)) ?? null, req.user?.email);
       res.json(200, {
         payer,
+        payerSuggestion,
         openObligations: openObligations.map(withoutClosedPix),
         annualSubscription: currentAnnual?.subscription ?? null,
         annualCoverageEnd: currentAnnual?.coverageEnd ?? null,

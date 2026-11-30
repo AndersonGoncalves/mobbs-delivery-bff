@@ -700,6 +700,7 @@ server
       reconciliationService,
       orderRepository,
       obligationIssuanceService,
+      restaurantRepository,
     }),
     new PlatformBillingWebhookController({
       obligationRepository,

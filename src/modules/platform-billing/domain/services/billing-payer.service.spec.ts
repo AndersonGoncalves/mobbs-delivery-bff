@@ -25,7 +25,7 @@ function setup(options: { existing?: IBillingPayer | null } = {}) {
     findByRestaurantId: jest.fn().mockResolvedValue(options.existing ?? null),
     save: jest.fn().mockImplementation(async (restaurantId, data) => buildPayer({ restaurantId, ...data })),
   };
-  const asaasClient = { createCustomer: jest.fn().mockResolvedValue({ id: 'cus_novo' }) };
+  const asaasClient = { createCustomer: jest.fn().mockResolvedValue({ id: 'cus_novo' }), updateCustomer: jest.fn().mockResolvedValue(undefined) };
   const service = new BillingPayerService({ billingPayerRepository, asaasClient });
   return { service, billingPayerRepository, asaasClient };
 }
@@ -37,7 +37,7 @@ describe('BillingPayerService.completePayer (specs/0175-cobranca-assinatura-asaa
 
     const result = await service.completePayer('r-1', buildInput(), now);
 
-    expect(asaasClient.createCustomer).toHaveBeenCalledWith('Prime Pizza', '12345678000190');
+    expect(asaasClient.createCustomer).toHaveBeenCalledWith('Prime Pizza', '12345678000190', { email: 'dono@primepizza.com', mobilePhone: '11999999999', postalCode: '01000000', address: 'Rua A', addressNumber: '10', province: 'Centro' });
     expect(billingPayerRepository.save).toHaveBeenCalledWith('r-1', expect.objectContaining({ asaasCustomerId: 'cus_novo', completedAt: now }));
     expect(result.asaasCustomerId).toBe('cus_novo');
   });
@@ -73,5 +73,22 @@ describe('BillingPayerService.completePayer (specs/0175-cobranca-assinatura-asaa
       address: input.address,
       completedAt: now,
     });
+  });
+
+  it('T060 "Alterar dados": atualiza o cliente no Asaas com todos os dados antes de gravar localmente', async () => {
+    const { service, asaasClient, billingPayerRepository } = setup({ existing: buildPayer({ asaasCustomerId: 'cus_existente' }) });
+
+    await service.completePayer('r-1', buildInput({ legalName: 'Prime Pizza Ltda' }), new Date('2026-11-30T12:00:00Z'));
+
+    expect(asaasClient.updateCustomer).toHaveBeenCalledWith('cus_existente', 'Prime Pizza Ltda', '12345678000190', { email: 'dono@primepizza.com', mobilePhone: '11999999999', postalCode: '01000000', address: 'Rua A', addressNumber: '10', province: 'Centro' });
+    expect(asaasClient.updateCustomer.mock.invocationCallOrder[0]).toBeLessThan(billingPayerRepository.save.mock.invocationCallOrder[0]);
+  });
+
+  it('T060: se o Asaas recusar a alteração, nada é gravado localmente', async () => {
+    const { service, asaasClient, billingPayerRepository } = setup({ existing: buildPayer() });
+    asaasClient.updateCustomer.mockRejectedValue(new Error('Asaas API respondeu 400'));
+
+    await expect(service.completePayer('r-1', buildInput(), new Date())).rejects.toThrow('400');
+    expect(billingPayerRepository.save).not.toHaveBeenCalled();
   });
 });

@@ -99,6 +99,22 @@ export interface AsaasTransferResult {
   description?: string;
 }
 
+/** specs/0175 T060 — contato e endereço do cliente (pagador da assinatura da plataforma). */
+export interface AsaasCustomerDetails {
+  email: string;
+  mobilePhone: string;
+  postalCode: string;
+  address: string;
+  addressNumber: string;
+  province: string;
+}
+
+/** `notificationDisabled: true` — com o e-mail cadastrado o Asaas passaria a mandar os avisos de
+ * cobrança DELE ao restaurante; continua desligado, como era antes (sem e-mail nenhum lá). */
+function customerDetailsBody(details?: AsaasCustomerDetails): Record<string, unknown> {
+  return details ? { ...details, notificationDisabled: true } : {};
+}
+
 export class AsaasClient {
   constructor(
     private readonly apiKey: string,
@@ -142,11 +158,17 @@ export class AsaasClient {
     return { id: result.id, walletId: result.walletId, apiKey: result.accessToken.apiKey };
   }
 
-  /** `POST /v3/customers` — `name`/`cpfCnpj` são os únicos campos obrigatórios. */
-  async createCustomer(name: string, cpfCnpj: string): Promise<AsaasCustomerResult> {
-    const result = await this.request<{ id: string }>('POST', '/customers', { name, cpfCnpj });
+  /** `POST /v3/customers` — `name`/`cpfCnpj` são os únicos campos obrigatórios. specs/0175 T060 —
+   * `details` (opcional) leva contato e endereço do pagador da assinatura. */
+  async createCustomer(name: string, cpfCnpj: string, details?: AsaasCustomerDetails): Promise<AsaasCustomerResult> {
+    const result = await this.request<{ id: string }>('POST', '/customers', { name, cpfCnpj, ...customerDetailsBody(details) });
     return { id: result.id };
   }
+  /** specs/0175 T060 — `POST /v3/customers/:id` (o Asaas atualiza cliente por POST): "Alterar dados" do pagador. */
+  async updateCustomer(customerId: string, name: string, cpfCnpj: string, details?: AsaasCustomerDetails): Promise<void> {
+    await this.request('POST', `/customers/${customerId}`, { name, cpfCnpj, ...customerDetailsBody(details) });
+  }
+
 
   /** `POST /v3/payments` — `externalReference` é o NOSSO id de pedido; o webhook devolve esse
    * mesmo valor, o que evita ter que resolver o pedido por `id` da cobrança do Asaas. */

@@ -50,6 +50,28 @@ describe('AsaasClient (specs/0101-integracao-asaas, fase 1)', () => {
     expect(result).toEqual({ id: 'cus_1' });
   });
 
+  it('createCustomer com detalhes: envia contato/endereço e desliga as notificações do Asaas (specs/0175 T060)', async () => {
+    mockFetchOnce(200, { id: 'cus_1' });
+    const details = { email: 'a@b.com', mobilePhone: '85999990000', postalCode: '60320360', address: 'Rua X', addressNumber: '5', province: 'Ellery' };
+
+    await client.createCustomer('Ana', '12345678900', details);
+
+    const [, options] = (global.fetch as jest.Mock).mock.calls[0];
+    expect(JSON.parse(options.body)).toEqual({ name: 'Ana', cpfCnpj: '12345678900', ...details, notificationDisabled: true });
+  });
+
+  it('updateCustomer: POST /customers/:id com todos os dados (specs/0175 T060)', async () => {
+    mockFetchOnce(200, { id: 'cus_1' });
+    const details = { email: 'a@b.com', mobilePhone: '85999990000', postalCode: '60320360', address: 'Rua X', addressNumber: '5', province: 'Ellery' };
+
+    await client.updateCustomer('cus_1', 'Ana Ltda', '12345678900', details);
+
+    const [url, options] = (global.fetch as jest.Mock).mock.calls[0];
+    expect(url).toBe('https://api-sandbox.asaas.com/v3/customers/cus_1');
+    expect(options.method).toBe('POST');
+    expect(JSON.parse(options.body)).toEqual({ name: 'Ana Ltda', cpfCnpj: '12345678900', ...details, notificationDisabled: true });
+  });
+
   it('createPixCharge: POST /payments com billingType PIX e externalReference', async () => {
     mockFetchOnce(200, { id: 'pay_1', status: 'PENDING' });
 

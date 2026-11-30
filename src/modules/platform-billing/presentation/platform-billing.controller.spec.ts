@@ -68,15 +68,18 @@ function setup(overrides: { obligations?: ISubscriptionObligation[] } = {}) {
   jest.spyOn(reconciliationService, 'reconcile').mockResolvedValue(undefined);
 
   const obligationIssuanceService = { issuePending: jest.fn().mockResolvedValue(undefined) };
+  const restaurantRepository = {
+    findById: jest.fn().mockResolvedValue({ name: 'Pizzaria Teste', phone: '5585999990000', address: { street: 'Rua A', number: '1', neighborhood: 'Centro', city: 'Fortaleza', state: 'CE', zipCode: '60000000' } }),
+  };
   const restaurantOperatorMiddlewareWithoutBillingGuard = jest.fn();
   const { application, routes } = buildFakeApplication();
   new PlatformBillingController({
     restaurantOperatorMiddlewareWithoutBillingGuard, billingSettingsRepository, billingPayerRepository, obligationRepository,
     annualSubscriptionRepository, pixAvailabilityExceptionRepository, billingPayerService, annualSubscriptionService, reconciliationService, orderRepository,
-    obligationIssuanceService,
+    obligationIssuanceService, restaurantRepository,
   } as never).initializeRoutes(application);
 
-  return { routes, obligationRepository, annualSubscriptionRepository, annualSubscriptionService, reconciliationService, billingPayerService, billingPayerRepository, obligationIssuanceService };
+  return { routes, obligationRepository, annualSubscriptionRepository, annualSubscriptionService, reconciliationService, billingPayerService, billingPayerRepository, obligationIssuanceService, restaurantRepository };
 }
 
 describe('PlatformBillingController (specs/0175-cobranca-assinatura-asaas)', () => {
@@ -252,6 +255,28 @@ describe('PlatformBillingController (specs/0175-cobranca-assinatura-asaas)', () 
     await expect(
       runChain(routes['POST /restaurants/me/billing/annual/cancel'], { restaurantId: 'r-1', operatorRole: 'financeiro' as never }, { json: jest.fn() }),
     ).rejects.toMatchObject({ statusCode: 403 });
+  });
+
+  it('T060: sem pagador cadastrado, o resumo traz a sugestão a partir do perfil + e-mail de quem está logado', async () => {
+    const { routes, billingPayerRepository } = setup();
+    billingPayerRepository.findByRestaurantId.mockResolvedValue(null);
+    const json = jest.fn();
+
+    await runChain(routes['GET /restaurants/me/billing/summary'], { restaurantId: 'r-1', operatorRole: 'dono' as never, user: { uid: 'u-1', email: 'dono@exemplo.com' } } as never, { json });
+
+    expect(json).toHaveBeenCalledWith(200, expect.objectContaining({
+      payerSuggestion: expect.objectContaining({ legalName: 'Pizzaria Teste', email: 'dono@exemplo.com', phone: '85999990000', address: expect.objectContaining({ street: 'Rua A', zipCode: '60000000' }) }),
+    }));
+  });
+
+  it('T060: com pagador já cadastrado, não manda sugestão (nem consulta o perfil)', async () => {
+    const { routes, restaurantRepository } = setup();
+    const json = jest.fn();
+
+    await runChain(routes['GET /restaurants/me/billing/summary'], { restaurantId: 'r-1', operatorRole: 'dono' as never }, { json });
+
+    expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ payerSuggestion: null }));
+    expect(restaurantRepository.findById).not.toHaveBeenCalled();
   });
 
   it('REQ-26: resumo inclui o accessStatus recalculado ao vivo (não espera o próximo ciclo)', async () => {
