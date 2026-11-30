@@ -51,7 +51,10 @@ export class IFoodPollingWorker {
     const acknowledgedIds: string[] = [];
     for (const event of events) {
       try {
-        if (event.code === PLACED_EVENT_CODE) {
+        // specs/0090 T015 — o pedido interno tem o mesmo id do pedido no iFood: se ele já existe
+        // (evento reentregue antes do acknowledgment, ex. falha de rede no ciclo anterior), só
+        // reconhece o evento — nunca cria cliente/pedido duplicado nem fica reprocessando.
+        if (event.code === PLACED_EVENT_CODE && !(await this.orderRepository.findById(event.orderId))) {
           const ifoodOrder = await this.ifoodClient.getOrderDetails(accessToken, event.orderId);
           const phone = typeof ifoodOrder.customer.phone === 'string' ? ifoodOrder.customer.phone : ifoodOrder.customer.phone?.number;
           const customer = await this.customerRepository.createStandalone(ifoodOrder.customer.name, phone);

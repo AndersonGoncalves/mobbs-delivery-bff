@@ -22,6 +22,7 @@ describe('mapIFoodOrderToNewOrderInput (specs/0090-integracao-ifood REQ-3)', () 
     const result = mapIFoodOrderToNewOrderInput(buildIFoodOrder(), 'r-1', 'cust-1');
 
     expect(result).toMatchObject({
+      id: 'ifood-o-1',
       restaurantId: 'r-1',
       customerId: 'cust-1',
       orderType: 'delivery',

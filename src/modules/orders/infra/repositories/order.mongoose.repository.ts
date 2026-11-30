@@ -5,6 +5,7 @@ import { IOrderRepository, NewOrderInput } from '../../domain/repositories/order
 import { OrderCounterModel } from '../models/order-counter.mongoose.model';
 import { OrderModel } from '../models/order.mongoose.model';
 import { PaymentModel } from '../models/payment.mongoose.model';
+import { initialPaymentStatus } from '../../domain/marketplace-order';
 
 interface OrderLeanDocument {
   _id: string;
@@ -176,7 +177,8 @@ export class OrderMongooseRepository implements IOrderRepository {
         orderId: doc.id,
         method: input.paymentMethod,
         cardBrand: input.cardBrand,
-        status: 'pendente',
+        // specs/0090 T016 — pedido de marketplace (iFood/99Food/Keeta) já chega pago pela plataforma.
+        status: initialPaymentStatus(input),
         amount: input.total,
       });
     }
