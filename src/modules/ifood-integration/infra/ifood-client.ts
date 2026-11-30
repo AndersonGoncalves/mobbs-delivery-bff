@@ -12,6 +12,12 @@ import { fetchWithTimeout } from '../../../shared/utils/fetch-with-timeout';
  * `FacebookGraphClient.createMediaContainer`: uma única instância é compartilhada (injetada),
  * já que o token muda por restaurante/credencial, não por processo do BFF.
  */
+/** specs/0090 T017 — motivo de cancelamento aceito pelo iFood (`cancelCodeId`/`description`). */
+export interface IFoodCancellationReason {
+  code: string;
+  description: string;
+}
+
 export interface IFoodEvent {
   id: string;
   code: string;
@@ -113,9 +119,21 @@ export class IFoodClient {
     await this.request(accessToken, 'POST', `/order/v1.0/orders/${orderId}/confirm`);
   }
 
+  /** specs/0090 T017 — `GET /order/v1.0/orders/:id/cancellationReasons`: motivos de cancelamento
+   * aceitos pelo iFood PARA ESTE pedido (a lista varia por pedido). */
+  async getCancellationReasons(accessToken: string, orderId: string): Promise<IFoodCancellationReason[]> {
+    const result = await this.request<{ cancelCodeId: string; description: string }[] | null>(
+      accessToken,
+      'GET',
+      `/order/v1.0/orders/${orderId}/cancellationReasons`,
+    );
+    return (result ?? []).map((reason) => ({ code: reason.cancelCodeId, description: reason.description }));
+  }
+
   /** `POST /order/v1.0/orders/:id/requestCancellation` — cancelamento do operador propagado pro
-   * iFood, com motivo (REQ-6). */
-  async requestCancellation(accessToken: string, orderId: string, reason: string): Promise<void> {
-    await this.request(accessToken, 'POST', `/order/v1.0/orders/${orderId}/requestCancellation`, { reason });
+   * iFood, com motivo (REQ-6). specs/0090 T017 — o iFood exige `cancellationCode` (um dos códigos de
+   * `getCancellationReasons`); sem ele responde 400 "cancellationCode is required". */
+  async requestCancellation(accessToken: string, orderId: string, reason: string, cancellationCode: string): Promise<void> {
+    await this.request(accessToken, 'POST', `/order/v1.0/orders/${orderId}/requestCancellation`, { reason, cancellationCode });
   }
 }

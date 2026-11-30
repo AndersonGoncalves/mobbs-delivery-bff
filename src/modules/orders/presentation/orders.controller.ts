@@ -3,7 +3,7 @@ import { randomUUID } from 'crypto';
 import { BillingBlockedError } from '../../../shared/http/billing-blocked.error';
 import { findDeliveryFeeZone } from '../../restaurants/domain/find-delivery-fee-zone';
 import type { Request, Response, Server } from 'restify';
-import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from 'restify-errors';
+import { BadRequestError, ConflictError, ForbiddenError, NotFoundError, ServiceUnavailableError } from 'restify-errors';
 
 import { BaseRouter } from '../../../shared/router/base.router';
 import { parseBody } from '../../../shared/http/validate';
@@ -664,6 +664,29 @@ export class OrdersController extends BaseRouter {
       },
     );
 
+    // specs/0090 T017 — motivos de cancelamento aceitos pelo iFood para ESTE pedido (a lista varia
+    // por pedido). A retaguarda mostra a lista no diálogo de cancelamento e manda o código escolhido
+    // em `PATCH .../cancel` (`ifoodCancellationCode`).
+    application.get(
+      '/restaurants/me/orders/:id/ifood-cancellation-reasons',
+      ...operatorAuthenticated,
+      async (req: Request, res: Response) => {
+        const order = await this.findOwnedOrderForRestaurant(req.params.id, req.restaurantId!);
+        if (order.source !== 'ifood') throw new BadRequestError('Pedido não é do iFood');
+        const restaurant = await this.restaurantRepository.findById(order.restaurantId);
+        if (!restaurant?.ifoodClientId || !restaurant.ifoodClientSecret) throw new BadRequestError('Restaurante não está vinculado ao iFood');
+
+        try {
+          const accessToken = await this.ifoodAuthService.getAccessToken(restaurant.ifoodClientId, restaurant.ifoodClientSecret);
+          const reasons = await this.ifoodClient.getCancellationReasons(accessToken, order.id);
+          res.json(200, { reasons });
+        } catch (error) {
+          console.error(`[ifood-integration] erro buscando motivos de cancelamento do pedido ${order.id}:`, error);
+          throw new ServiceUnavailableError('Não foi possível carregar os motivos do iFood');
+        }
+      },
+    );
+
     // REQ-3: cancelamento pela retaguarda exige motivo (registrado na linha do tempo) e é
     // permitido num conjunto de estados mais amplo que o autocancelamento do cliente
     // (`isOrderCancellableByOperator`, specs/0006 REQ-6 é mais restrito).
@@ -671,7 +694,7 @@ export class OrdersController extends BaseRouter {
       '/restaurants/me/orders/:id/cancel',
       ...operatorAuthenticated,
       async (req: Request, res: Response) => {
-        const { reason } = parseBody(cancelOrderWithReasonSchema, req.body);
+        const { reason, ifoodCancellationCode } = parseBody(cancelOrderWithReasonSchema, req.body);
         const order = await this.findOwnedOrderForRestaurant(req.params.id, req.restaurantId!);
 
         if (!isOrderCancellableByOperator(order.status)) {
@@ -696,7 +719,7 @@ export class OrdersController extends BaseRouter {
         await this.refundCashbackIfUsed(order);
         // specs/0090-integracao-ifood REQ-6 — cancelar na retaguarda um pedido de origem iFood
         // também solicita o cancelamento na API deles.
-        await this.tryCancelOrderViaIFood(updated, reason);
+        await this.tryCancelOrderViaIFood(updated, reason, ifoodCancellationCode);
         // specs/0122-integracao-99food REQ-5 — mesmo raciocínio, API diferente.
         await this.tryCancelOrderVia99Food(updated, reason);
         // specs/0212-integracao-keeta REQ-5 — mesmo raciocínio, API diferente.
@@ -1260,14 +1283,20 @@ export class OrdersController extends BaseRouter {
 
   /** specs/0090-integracao-ifood REQ-6 — mesmo raciocínio de `tryConfirmOrderViaIFood` acima,
    * pro cancelamento (com motivo). */
-  private async tryCancelOrderViaIFood(order: IOrder, reason: string): Promise<void> {
+  private async tryCancelOrderViaIFood(order: IOrder, reason: string, cancellationCode?: string): Promise<void> {
     if (order.source !== 'ifood') return;
     const restaurant = await this.restaurantRepository.findById(order.restaurantId);
     if (!restaurant?.ifoodClientId || !restaurant.ifoodClientSecret) return;
+    // specs/0090 T017 — o iFood exige o código do motivo; sem ele (ex. a lista do iFood não carregou
+    // na retaguarda) não adianta chamar: o cancelamento fica só local e é preciso cancelar no portal.
+    if (!cancellationCode) {
+      console.error(`[ifood-integration] pedido ${order.id} cancelado sem motivo do iFood — cancelamento só local, cancelar também no portal do iFood`);
+      return;
+    }
 
     try {
       const accessToken = await this.ifoodAuthService.getAccessToken(restaurant.ifoodClientId, restaurant.ifoodClientSecret);
-      await this.ifoodClient.requestCancellation(accessToken, order.id, reason);
+      await this.ifoodClient.requestCancellation(accessToken, order.id, reason, cancellationCode);
     } catch (error) {
       console.error(`[ifood-integration] erro inesperado cancelando o pedido ${order.id} no iFood:`, error);
     }

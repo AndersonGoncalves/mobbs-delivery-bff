@@ -102,6 +102,9 @@ export const assignOrderMotoboySchema = z.object({
 /** REQ-3 — motivo é obrigatório pro cancelamento pela retaguarda (diferente do cancelamento do cliente, specs/0006). */
 export const cancelOrderWithReasonSchema = z.object({
   reason: z.string().min(1, 'Motivo do cancelamento é obrigatório'),
+  // specs/0090 T017 — pedido do iFood: código do motivo escolhido na lista do próprio iFood
+  // (`GET .../ifood-cancellation-reasons`). Sem ele o cancelamento fica só local.
+  ifoodCancellationCode: z.string().min(1).optional(),
 });
 
 /**

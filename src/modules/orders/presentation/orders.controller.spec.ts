@@ -1604,6 +1604,7 @@ describe('OrdersController', () => {
       MockedIFoodAuthService.prototype.getAccessToken = jest.fn().mockResolvedValue('token-1');
       MockedIFoodClient.prototype.confirmOrder = jest.fn().mockResolvedValue(undefined);
       MockedIFoodClient.prototype.requestCancellation = jest.fn().mockResolvedValue(undefined);
+      MockedIFoodClient.prototype.getCancellationReasons = jest.fn().mockResolvedValue([{ code: '503', description: 'Item indisponível/desatualizado' }]);
     });
 
     it('AC-3: confirmar um pedido de origem iFood chama IFoodClient.confirmOrder', async () => {
@@ -1649,11 +1650,68 @@ describe('OrdersController', () => {
 
       await runOperatorChain(
         routes['PATCH /restaurants/me/orders/:id/cancel'],
+        { restaurantId: 'r-1', params: { id: 'o-1' }, body: { reason: 'Produto em falta', ifoodCancellationCode: '503' } },
+        { json: jest.fn() },
+      );
+
+      expect(MockedIFoodClient.prototype.requestCancellation).toHaveBeenCalledWith('token-1', 'o-1', 'Produto em falta', '503');
+    });
+
+    // specs/0090 T017 — sem o código do motivo o iFood recusa (400); o cancelamento fica só local.
+    it('specs/0090 T017: cancelar pedido do iFood sem código de motivo cancela só local, sem chamar o iFood', async () => {
+      const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { orderRepository, routes } = setup({
+        orderRepository: {
+          findById: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', status: 'confirmado' })),
+          updateStatus: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', status: 'cancelado' })),
+        },
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ ifoodClientId: 'client-1', ifoodClientSecret: 'secret-1' })) },
+      });
+
+      await runOperatorChain(
+        routes['PATCH /restaurants/me/orders/:id/cancel'],
         { restaurantId: 'r-1', params: { id: 'o-1' }, body: { reason: 'Produto em falta' } },
         { json: jest.fn() },
       );
 
-      expect(MockedIFoodClient.prototype.requestCancellation).toHaveBeenCalledWith('token-1', 'o-1', 'Produto em falta');
+      expect(orderRepository.updateStatus).toHaveBeenCalledWith('o-1', 'cancelado', 'r-1', 'Produto em falta');
+      expect(MockedIFoodClient.prototype.requestCancellation).not.toHaveBeenCalled();
+      errorSpy.mockRestore();
+    });
+
+    it('specs/0090 T017: GET .../ifood-cancellation-reasons devolve os motivos do iFood para o pedido', async () => {
+      const { routes } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', status: 'confirmado' })) },
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ ifoodClientId: 'client-1', ifoodClientSecret: 'secret-1' })) },
+      });
+      const json = jest.fn();
+
+      await runOperatorChain(routes['GET /restaurants/me/orders/:id/ifood-cancellation-reasons'], { restaurantId: 'r-1', params: { id: 'o-1' } }, { json });
+
+      expect(MockedIFoodClient.prototype.getCancellationReasons).toHaveBeenCalledWith('token-1', 'o-1');
+      expect(json).toHaveBeenCalledWith(200, { reasons: [{ code: '503', description: 'Item indisponível/desatualizado' }] });
+    });
+
+    it('specs/0090 T017: GET .../ifood-cancellation-reasons de pedido que não é do iFood responde 400', async () => {
+      const { routes } = setup({ orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ source: undefined })) } });
+
+      await expect(
+        runOperatorChain(routes['GET /restaurants/me/orders/:id/ifood-cancellation-reasons'], { restaurantId: 'r-1', params: { id: 'o-1' } }, { json: jest.fn() }),
+      ).rejects.toThrow('Pedido não é do iFood');
+    });
+
+    it('specs/0090 T017: falha do iFood ao listar motivos responde 503 com mensagem clara', async () => {
+      const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      MockedIFoodClient.prototype.getCancellationReasons = jest.fn().mockRejectedValue(new Error('iFood fora do ar'));
+      const { routes } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', status: 'confirmado' })) },
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ ifoodClientId: 'client-1', ifoodClientSecret: 'secret-1' })) },
+      });
+
+      await expect(
+        runOperatorChain(routes['GET /restaurants/me/orders/:id/ifood-cancellation-reasons'], { restaurantId: 'r-1', params: { id: 'o-1' } }, { json: jest.fn() }),
+      ).rejects.toThrow('Não foi possível carregar os motivos do iFood');
+      errorSpy.mockRestore();
     });
 
     it('falha ao confirmar no iFood não impede a confirmação local (erro só logado)', async () => {

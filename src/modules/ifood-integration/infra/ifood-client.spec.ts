@@ -75,11 +75,24 @@ describe('IFoodClient (specs/0090-integracao-ifood)', () => {
   it('requestCancellation: POST /order/v1.0/orders/:id/requestCancellation com o motivo', async () => {
     mockFetchOnce(200, undefined);
 
-    await client.requestCancellation('token-1', 'o-1', 'Produto em falta');
+    await client.requestCancellation('token-1', 'o-1', 'Produto em falta', '503');
 
     const [url, options] = (global.fetch as jest.Mock).mock.calls[0];
     expect(url).toBe('https://merchant-api.ifood.com.br/order/v1.0/orders/o-1/requestCancellation');
-    expect(JSON.parse(options.body)).toEqual({ reason: 'Produto em falta' });
+    // specs/0090 T017 — o iFood exige `cancellationCode`.
+    expect(JSON.parse(options.body)).toEqual({ reason: 'Produto em falta', cancellationCode: '503' });
+  });
+
+  it('specs/0090 T017: getCancellationReasons lista os motivos do pedido como { code, description }', async () => {
+    mockFetchOnce(200, [{ cancelCodeId: '501', description: 'Problemas de sistema na loja' }, { cancelCodeId: '503', description: 'Item indisponível/desatualizado' }]);
+
+    const reasons = await client.getCancellationReasons('token-1', 'o-1');
+
+    expect((global.fetch as jest.Mock).mock.calls[0][0]).toBe('https://merchant-api.ifood.com.br/order/v1.0/orders/o-1/cancellationReasons');
+    expect(reasons).toEqual([
+      { code: '501', description: 'Problemas de sistema na loja' },
+      { code: '503', description: 'Item indisponível/desatualizado' },
+    ]);
   });
 
   it('lança erro claro quando a API do iFood responde com falha', async () => {
