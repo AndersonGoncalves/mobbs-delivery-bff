@@ -21,8 +21,12 @@ export interface IFoodCancellationReason {
 export interface IFoodEvent {
   id: string;
   code: string;
+  /** specs/0235 — código por extenso (`HANDSHAKE_DISPUTE`, `CANCELLED`...). */
+  fullCode?: string;
   orderId: string;
   createdAt: string;
+  /** specs/0235 — dados extras do evento (ex.: a negociação de cancelamento em `HANDSHAKE_DISPUTE`). */
+  metadata?: Record<string, unknown>;
 }
 
 export interface IFoodOrderCustomer {
@@ -43,6 +47,8 @@ export interface IFoodOrderItem {
 }
 
 export interface IFoodOrderDelivery {
+  /** specs/0235 — `IFOOD` (entregador do iFood) ou `MERCHANT` (o próprio restaurante). */
+  deliveredBy?: string;
   deliveryAddress?: {
     formattedAddress?: string;
     streetName?: string;
@@ -135,5 +141,27 @@ export class IFoodClient {
    * `getCancellationReasons`); sem ele responde 400 "cancellationCode is required". */
   async requestCancellation(accessToken: string, orderId: string, reason: string, cancellationCode: string): Promise<void> {
     await this.request(accessToken, 'POST', `/order/v1.0/orders/${orderId}/requestCancellation`, { reason, cancellationCode });
+  }
+
+  /** specs/0235 REQ-1 — `POST /order/v1.0/orders/:id/readyToPickup`: pedido pronto (retirada ou coleta). */
+  async readyToPickup(accessToken: string, orderId: string): Promise<void> {
+    await this.request(accessToken, 'POST', `/order/v1.0/orders/${orderId}/readyToPickup`);
+  }
+
+  /** specs/0235 REQ-1 — `POST /order/v1.0/orders/:id/dispatch`: saiu para entrega (entrega própria),
+   * sempre depois de `readyToPickup`. */
+  async dispatch(accessToken: string, orderId: string): Promise<void> {
+    await this.request(accessToken, 'POST', `/order/v1.0/orders/${orderId}/dispatch`);
+  }
+
+  /** specs/0235 REQ-3 — `POST /order/v1.0/disputes/:id/accept`: aceita a negociação (cancelamento).
+   * `reason` só quando o evento trouxe `acceptCancellationReasons` (e precisa ser um deles). */
+  async acceptDispute(accessToken: string, disputeId: string, reason?: string): Promise<void> {
+    await this.request(accessToken, 'POST', `/order/v1.0/disputes/${disputeId}/accept`, reason ? { reason } : undefined);
+  }
+
+  /** specs/0235 REQ-3 — `POST /order/v1.0/disputes/:id/reject`: recusa a negociação, com motivo. */
+  async rejectDispute(accessToken: string, disputeId: string, reason: string): Promise<void> {
+    await this.request(accessToken, 'POST', `/order/v1.0/disputes/${disputeId}/reject`, { reason });
   }
 }

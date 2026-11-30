@@ -126,3 +126,13 @@ export const salesSummaryQuerySchema = z.object({
   from: isoDateString,
   to: isoDateString,
 });
+
+/** specs/0235 REQ-3 — aceitar a negociação de cancelamento do iFood (motivo só quando o iFood mandou lista). */
+export const acceptIFoodDisputeSchema = z.object({
+  reason: z.string().trim().min(1).optional(),
+});
+
+/** specs/0235 REQ-3 — recusar a negociação de cancelamento do iFood (motivo obrigatório). */
+export const rejectIFoodDisputeSchema = z.object({
+  reason: z.string().trim().min(1, 'Motivo da recusa é obrigatório'),
+});

@@ -100,4 +100,38 @@ describe('IFoodClient (specs/0090-integracao-ifood)', () => {
 
     await expect(client.getOrderDetails('token-1', 'o-1')).rejects.toThrow('500');
   });
+
+  // specs/0235 — pronto/despacho e negociação de cancelamento.
+  it.each([
+    ['readyToPickup', '/order/v1.0/orders/o-1/readyToPickup'],
+    ['dispatch', '/order/v1.0/orders/o-1/dispatch'],
+  ] as const)('specs/0235: %s faz POST em %s', async (method, path) => {
+    mockFetchOnce(202, undefined);
+
+    await client[method]('token-1', 'o-1');
+
+    const [url, options] = (global.fetch as jest.Mock).mock.calls[0];
+    expect(url).toBe(`https://merchant-api.ifood.com.br${path}`);
+    expect(options.method).toBe('POST');
+  });
+
+  it('specs/0235: acceptDispute manda o motivo só quando informado', async () => {
+    mockFetchOnce(202, undefined);
+    await client.acceptDispute('token-1', 'd-1', 'OUT_OF_STOCK');
+    const [url, options] = (global.fetch as jest.Mock).mock.calls[0];
+    expect(url).toBe('https://merchant-api.ifood.com.br/order/v1.0/disputes/d-1/accept');
+    expect(JSON.parse(options.body)).toEqual({ reason: 'OUT_OF_STOCK' });
+
+    mockFetchOnce(202, undefined);
+    await client.acceptDispute('token-1', 'd-1');
+    expect((global.fetch as jest.Mock).mock.calls.at(-1)[1].body).toBeUndefined();
+  });
+
+  it('specs/0235: rejectDispute manda o motivo', async () => {
+    mockFetchOnce(202, undefined);
+    await client.rejectDispute('token-1', 'd-1', 'Pedido já saiu');
+    const [url, options] = (global.fetch as jest.Mock).mock.calls[0];
+    expect(url).toBe('https://merchant-api.ifood.com.br/order/v1.0/disputes/d-1/reject');
+    expect(JSON.parse(options.body)).toEqual({ reason: 'Pedido já saiu' });
+  });
 });

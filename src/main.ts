@@ -407,6 +407,9 @@ const ifoodPollingWorker = new IFoodPollingWorker(
   orderRepository,
   ifoodAuthService,
   ifoodClient,
+  // specs/0235 REQ-5 — sincroniza status vindos do iFood (sem chamar o iFood de volta). `ordersController`
+  // é declarado mais abaixo; a função só roda depois do boot, quando o worker começa.
+  { applyMarketplaceStatus: (orderId, target, reason) => ordersController.applyMarketplaceStatus(orderId, target, reason) },
 );
 // specs/0122-integracao-99food — diferente do iFood acima: modelo é webhook (não polling), por
 // isso não há worker aqui, só o cliente/serviço de auth compartilhados entre os 2 controllers

@@ -1,4 +1,4 @@
-import { INinetyNineFoodDeliveryAddress, IOrder, IOrderEntregaDelivery, IOrderFiscal, IOrderItem, IOrderUberDelivery, ISalesSummary, OrderStatus, OrderType, PaymentMethod } from '../entities/order.entity';
+import { INinetyNineFoodDeliveryAddress, IOrder, IOrderEntregaDelivery, IOrderFiscal, IOrderItem, IOrderIFoodDispute, IOrderUberDelivery, ISalesSummary, OrderStatus, OrderType, PaymentMethod } from '../entities/order.entity';
 
 /**
  * specs/0005-checkout REQ-2/REQ-5 — `create()` gera `orderNumber` (sequencial por
@@ -20,6 +20,8 @@ export interface NewOrderInput {
   source?: 'totem' | 'operador-web' | 'operador-extensao' | 'ifood' | 'comanda' | '99food' | 'keeta';
   /** specs/0122-integracao-99food — ver `IOrder.ninetyNineFoodOrderId`. */
   ninetyNineFoodOrderId?: string;
+  /** specs/0235 — ver `IOrder.ifoodDeliveredBy`. */
+  ifoodDeliveredBy?: string;
   /** specs/0130-integracao-99-entrega — ver `IOrder.ninetyNineFoodDeliveryAddress`. */
   ninetyNineFoodDeliveryAddress?: INinetyNineFoodDeliveryAddress;
   /** specs/0212-integracao-keeta — ver `IOrder.keetaOrderViewId`. */
@@ -272,6 +274,9 @@ export interface IOrderRepository {
   /** specs/0121-integracao-uber-entregas — substitui `Order.uberDelivery` por completo (mesmo
    * padrão de `updateFiscal`, nunca PATCH/merge parcial). */
   updateUberDelivery(id: string, uberDelivery: IOrderUberDelivery): Promise<IOrder>;
+
+  /** specs/0235 — grava (ou substitui) a negociação de cancelamento do iFood do pedido. */
+  updateIFoodDispute(id: string, dispute: IOrderIFoodDispute): Promise<IOrder | null>;
 
   /** specs/0121-integracao-uber-entregas REQ-3 — resolve o pedido a partir do `delivery_id` que
    * a própria Uber escolhe (diferente da FocusNFe, cujo `ref` É o `Order.id` — aqui precisa de

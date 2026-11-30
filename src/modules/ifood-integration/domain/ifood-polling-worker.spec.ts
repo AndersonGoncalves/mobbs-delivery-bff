@@ -1,4 +1,4 @@
-import { IFoodPollingWorker } from './ifood-polling-worker';
+import { IFoodPollingWorker, parseIFoodDispute } from './ifood-polling-worker';
 import { IFoodAuthService } from '../infra/ifood-auth.service';
 import { IFoodClient, IFoodOrderDetails } from '../infra/ifood-client';
 import { IRestaurantRepository } from '../../restaurants/domain/repositories/restaurant.repository.interface';
@@ -26,7 +26,8 @@ describe('IFoodPollingWorker (specs/0090-integracao-ifood REQ-2/REQ-3/REQ-4)', (
   function build(restaurants: IRestaurant[]) {
     const restaurantRepository = { listAll: jest.fn().mockResolvedValue(restaurants) } as unknown as IRestaurantRepository;
     const customerRepository = { createStandalone: jest.fn().mockResolvedValue({ id: 'cust-1' }) } as unknown as ICustomerRepository;
-    const orderRepository = { create: jest.fn().mockResolvedValue({ id: 'o-1' }), findById: jest.fn().mockResolvedValue(null) } as unknown as IOrderRepository;
+    const orderRepository = { create: jest.fn().mockResolvedValue({ id: 'o-1' }), findById: jest.fn().mockResolvedValue(null), updateIFoodDispute: jest.fn().mockResolvedValue({ id: 'ifood-o-1' }) } as unknown as IOrderRepository;
+    const statusSync = { applyMarketplaceStatus: jest.fn().mockResolvedValue(undefined) };
     const authService = { getAccessToken: jest.fn().mockResolvedValue('token-1') } as unknown as IFoodAuthService;
     const ifoodClient = {
       getEvents: jest.fn().mockResolvedValue([]),
@@ -36,8 +37,8 @@ describe('IFoodPollingWorker (specs/0090-integracao-ifood REQ-2/REQ-3/REQ-4)', (
       requestCancellation: jest.fn(),
     } as unknown as jest.Mocked<IFoodClient>;
 
-    const worker = new IFoodPollingWorker(restaurantRepository, customerRepository, orderRepository, authService, ifoodClient);
-    return { worker, restaurantRepository, customerRepository, orderRepository, authService, ifoodClient };
+    const worker = new IFoodPollingWorker(restaurantRepository, customerRepository, orderRepository, authService, ifoodClient, statusSync);
+    return { worker, restaurantRepository, customerRepository, orderRepository, authService, ifoodClient, statusSync };
   }
 
   it('ignora restaurantes sem credencial do iFood configurada', async () => {
@@ -117,5 +118,67 @@ describe('IFoodPollingWorker (specs/0090-integracao-ifood REQ-2/REQ-3/REQ-4)', (
     expect(customerRepository.createStandalone).not.toHaveBeenCalled();
     expect(orderRepository.create).not.toHaveBeenCalled();
     expect(ifoodClient.acknowledgeEvents).toHaveBeenCalledWith('token-1', ['e-1']);
+  });
+
+  // specs/0235 — eventos depois do "pedido novo".
+  describe('eventos de acompanhamento (specs/0235)', () => {
+    const connected = () => buildRestaurant({ ifoodMerchantId: 'merchant-1', ifoodClientId: 'client-1', ifoodClientSecret: 'secret-1' });
+
+    it('AC-2: HANDSHAKE_DISPUTE grava a negociação pendente no pedido e reconhece o evento', async () => {
+      const { worker, orderRepository, ifoodClient } = build([connected()]);
+      (orderRepository.findById as jest.Mock).mockResolvedValue({ id: 'ifood-o-1' });
+      (ifoodClient.getEvents as jest.Mock).mockResolvedValue([{
+        id: 'e-9', code: 'HSD', fullCode: 'HANDSHAKE_DISPUTE', orderId: 'ifood-o-1', createdAt: '2026-11-30T00:00:00Z',
+        metadata: { disputeId: 'd-1', action: 'CANCELLATION', message: 'Cliente desistiu', expiresAt: '2026-11-30T00:05:00Z', timeoutAction: 'ACCEPT_CANCELLATION', acceptCancellationReasons: ['R1', 'R2'] },
+      }]);
+
+      await worker.run();
+
+      expect(orderRepository.updateIFoodDispute).toHaveBeenCalledWith('ifood-o-1', {
+        disputeId: 'd-1', action: 'CANCELLATION', message: 'Cliente desistiu', expiresAt: '2026-11-30T00:05:00Z',
+        timeoutAction: 'ACCEPT_CANCELLATION', acceptReasons: ['R1', 'R2'], status: 'pending',
+      });
+      expect(ifoodClient.acknowledgeEvents).toHaveBeenCalledWith('token-1', ['e-9']);
+    });
+
+    it('AC-3: HANDSHAKE_SETTLEMENT encerra a negociação pendente', async () => {
+      const { worker, orderRepository, ifoodClient } = build([connected()]);
+      (orderRepository.findById as jest.Mock).mockResolvedValue({ id: 'ifood-o-1', ifoodDispute: { disputeId: 'd-1', status: 'pending' } });
+      (ifoodClient.getEvents as jest.Mock).mockResolvedValue([{ id: 'e-10', code: 'HSS', fullCode: 'HANDSHAKE_SETTLEMENT', orderId: 'ifood-o-1', createdAt: '2026-11-30T00:00:00Z' }]);
+
+      await worker.run();
+
+      expect(orderRepository.updateIFoodDispute).toHaveBeenCalledWith('ifood-o-1', { disputeId: 'd-1', status: 'settled' });
+    });
+
+    it.each([
+      ['CAN', 'cancelado', 'Cancelado no iFood'],
+      ['CFM', 'confirmado', undefined],
+      ['DSP', 'saiuParaEntrega', undefined],
+      ['CON', 'entregue', undefined],
+    ])('AC-4: evento %s sincroniza o pedido local para "%s"', async (code, target, reason) => {
+      const { worker, statusSync, ifoodClient } = build([connected()]);
+      (ifoodClient.getEvents as jest.Mock).mockResolvedValue([{ id: 'e-11', code, orderId: 'ifood-o-1', createdAt: '2026-11-30T00:00:00Z' }]);
+
+      await worker.run();
+
+      expect(statusSync.applyMarketplaceStatus).toHaveBeenCalledWith('ifood-o-1', target, reason);
+      expect(ifoodClient.acknowledgeEvents).toHaveBeenCalledWith('token-1', ['e-11']);
+    });
+
+    it('AC-5: negociação de pedido que não existe aqui é só reconhecida', async () => {
+      const { worker, orderRepository, ifoodClient } = build([connected()]);
+      (ifoodClient.getEvents as jest.Mock).mockResolvedValue([{ id: 'e-12', code: 'HSD', orderId: 'desconhecido', createdAt: '2026-11-30T00:00:00Z', metadata: { disputeId: 'd-2' } }]);
+
+      await worker.run();
+
+      expect(orderRepository.updateIFoodDispute).not.toHaveBeenCalled();
+      expect(ifoodClient.acknowledgeEvents).toHaveBeenCalledWith('token-1', ['e-12']);
+    });
+
+    it('parseIFoodDispute aceita o id como "id" e motivos como objetos', () => {
+      expect(parseIFoodDispute({ id: 'd-3', acceptCancellationReasons: [{ code: 'A' }, { reason: 'B' }] })).toMatchObject({ disputeId: 'd-3', acceptReasons: ['A', 'B'], status: 'pending' });
+      expect(parseIFoodDispute({})).toBeNull();
+    });
   });
 });

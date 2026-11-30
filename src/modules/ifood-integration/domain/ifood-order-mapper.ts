@@ -32,6 +32,8 @@ export function mapIFoodOrderToNewOrderInput(
     // (`tryConfirmOrderViaIFood`/`tryCancelOrderViaIFood`), que antes recebia um id gerado por nós
     // e recusava. De quebra, o mesmo pedido nunca é criado duas vezes (o id é a chave do Order).
     id: ifoodOrder.id,
+    // specs/0235 REQ-1 — define se o despacho é avisado ao iFood (só entrega própria).
+    ifoodDeliveredBy: ifoodOrder.delivery?.deliveredBy,
     customerId,
     restaurantId,
     items,

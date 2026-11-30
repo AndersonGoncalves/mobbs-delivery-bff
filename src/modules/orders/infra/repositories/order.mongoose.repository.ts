@@ -1,6 +1,6 @@
 import { randomBytes } from 'crypto';
 
-import { INinetyNineFoodDeliveryAddress, IOrder, IOrderEntregaDelivery, IOrderFiscal, IOrderItem, IOrderUberDelivery, ISalesSummary, OrderStatus, OrderType, PaymentMethod } from '../../domain/entities/order.entity';
+import { INinetyNineFoodDeliveryAddress, IOrder, IOrderEntregaDelivery, IOrderFiscal, IOrderItem, IOrderIFoodDispute, IOrderUberDelivery, ISalesSummary, OrderStatus, OrderType, PaymentMethod } from '../../domain/entities/order.entity';
 import { IOrderRepository, NewOrderInput } from '../../domain/repositories/order.repository.interface';
 import { OrderCounterModel } from '../models/order-counter.mongoose.model';
 import { OrderModel } from '../models/order.mongoose.model';
@@ -52,6 +52,8 @@ interface OrderLeanDocument {
   fiscal?: IOrderFiscal;
   uberDelivery?: IOrderUberDelivery;
   entregaDelivery?: IOrderEntregaDelivery;
+  ifoodDeliveredBy?: string;
+  ifoodDispute?: IOrderIFoodDispute;
 }
 
 function toEntity(doc: OrderLeanDocument): IOrder {
@@ -105,6 +107,8 @@ function toEntity(doc: OrderLeanDocument): IOrder {
     fiscal: doc.fiscal,
     uberDelivery: doc.uberDelivery,
     entregaDelivery: doc.entregaDelivery,
+    ifoodDeliveredBy: doc.ifoodDeliveredBy,
+    ifoodDispute: doc.ifoodDispute,
   };
 }
 
@@ -142,6 +146,7 @@ export class OrderMongooseRepository implements IOrderRepository {
       orderType: input.orderType,
       source: input.source,
       ninetyNineFoodOrderId: input.ninetyNineFoodOrderId,
+      ifoodDeliveredBy: input.ifoodDeliveredBy,
       ninetyNineFoodDeliveryAddress: input.ninetyNineFoodDeliveryAddress,
       keetaOrderViewId: input.keetaOrderViewId,
       operatorId: input.operatorId,
@@ -253,6 +258,11 @@ export class OrderMongooseRepository implements IOrderRepository {
   async updateFiscal(id: string, fiscal: IOrderFiscal): Promise<IOrder> {
     const doc = await OrderModel.findByIdAndUpdate(id, { $set: { fiscal } }, { new: true }).lean<OrderLeanDocument>();
     return toEntity(doc as OrderLeanDocument);
+  }
+
+  async updateIFoodDispute(id: string, ifoodDispute: IOrderIFoodDispute): Promise<IOrder | null> {
+    const doc = await OrderModel.findByIdAndUpdate(id, { $set: { ifoodDispute } }, { new: true }).lean<OrderLeanDocument>();
+    return doc ? toEntity(doc) : null;
   }
 
   async updateUberDelivery(id: string, uberDelivery: IOrderUberDelivery): Promise<IOrder> {

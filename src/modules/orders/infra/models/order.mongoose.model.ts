@@ -136,6 +136,21 @@ const orderFiscalSchema = new Schema(
 );
 
 // specs/0121-integracao-uber-entregas (ver IOrderUberDelivery).
+// specs/0235 — negociação de cancelamento do iFood (`HANDSHAKE_DISPUTE`).
+const orderIFoodDisputeSchema = new Schema(
+  {
+    disputeId: { type: String, required: true },
+    action: { type: String },
+    message: { type: String },
+    expiresAt: { type: String },
+    timeoutAction: { type: String },
+    acceptReasons: { type: [String], default: undefined },
+    status: { type: String, enum: ['pending', 'accepted', 'rejected', 'settled'], required: true },
+    respondedAt: { type: String },
+  },
+  { _id: false },
+);
+
 const orderUberDeliverySchema = new Schema(
   {
     status: { type: String, enum: ['solicitado', 'aceito', 'coletado', 'a_caminho', 'entregue', 'cancelado'], required: true },
@@ -249,6 +264,9 @@ const orderSchema = new Schema(
     uberDelivery: { type: orderUberDeliverySchema, default: undefined },
     // specs/0130-integracao-99-entrega.
     entregaDelivery: { type: orderEntregaDeliverySchema, default: undefined },
+    // specs/0235 — quem entrega o pedido do iFood (`delivery.deliveredBy`) e negociação de cancelamento.
+    ifoodDeliveredBy: { type: String },
+    ifoodDispute: { type: orderIFoodDisputeSchema, default: undefined },
   },
   { _id: false, timestamps: { createdAt: true, updatedAt: false } },
 );
