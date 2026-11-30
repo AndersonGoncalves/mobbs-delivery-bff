@@ -58,6 +58,8 @@ export class PlatformBillingController extends BaseRouter {
       obligationIssuanceService?: { issuePending(now: Date, restaurantId?: string): Promise<void> };
       /** specs/0175 T060 — pré-preenchimento do pagador a partir do perfil (opcional; sem ele, sugestão vazia). */
       restaurantRepository?: { findById(id: string): Promise<Pick<IRestaurant, 'name' | 'document' | 'phone' | 'address'> | null> };
+      /** specs/0175 T062 — recalcula e grava o acesso logo depois de desistir/cancelar (opcional; sem ele, fica pro ciclo de 5 min). */
+      platformBillingCycleService?: { recomputeAndPersist(restaurantId: string, now: Date): Promise<void> };
     },
   ) {
     super();
@@ -228,6 +230,9 @@ export class PlatformBillingController extends BaseRouter {
         res.json(200, { kind: 'renewal_cancelled', subscription: updated, accessUntil: refreshed.coveragePeriod?.end });
       } else {
         await this.deps.annualSubscriptionService.withdrawUnpaidAnnual(subscription, refreshed!, now, actor);
+        // specs/0175 T062 — desistir de um anual VENCIDO tira a única dívida: libera a retaguarda e o app
+        // na hora (antes o bloqueio gravado só caía no próximo ciclo, até 5 min depois).
+        await this.deps.platformBillingCycleService?.recomputeAndPersist(restaurantId, now);
         res.json(200, { kind: 'withdrawn' });
       }
     });

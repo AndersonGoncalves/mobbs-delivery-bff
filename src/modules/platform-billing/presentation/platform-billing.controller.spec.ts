@@ -68,6 +68,7 @@ function setup(overrides: { obligations?: ISubscriptionObligation[] } = {}) {
   jest.spyOn(reconciliationService, 'reconcile').mockResolvedValue(undefined);
 
   const obligationIssuanceService = { issuePending: jest.fn().mockResolvedValue(undefined) };
+  const platformBillingCycleService = { recomputeAndPersist: jest.fn().mockResolvedValue(undefined) };
   const restaurantRepository = {
     findById: jest.fn().mockResolvedValue({ name: 'Pizzaria Teste', phone: '5585999990000', address: { street: 'Rua A', number: '1', neighborhood: 'Centro', city: 'Fortaleza', state: 'CE', zipCode: '60000000' } }),
   };
@@ -76,10 +77,10 @@ function setup(overrides: { obligations?: ISubscriptionObligation[] } = {}) {
   new PlatformBillingController({
     restaurantOperatorMiddlewareWithoutBillingGuard, billingSettingsRepository, billingPayerRepository, obligationRepository,
     annualSubscriptionRepository, pixAvailabilityExceptionRepository, billingPayerService, annualSubscriptionService, reconciliationService, orderRepository,
-    obligationIssuanceService, restaurantRepository,
+    obligationIssuanceService, restaurantRepository, platformBillingCycleService,
   } as never).initializeRoutes(application);
 
-  return { routes, obligationRepository, annualSubscriptionRepository, annualSubscriptionService, reconciliationService, billingPayerService, billingPayerRepository, obligationIssuanceService, restaurantRepository };
+  return { routes, obligationRepository, annualSubscriptionRepository, annualSubscriptionService, reconciliationService, billingPayerService, billingPayerRepository, obligationIssuanceService, restaurantRepository, platformBillingCycleService };
 }
 
 describe('PlatformBillingController (specs/0175-cobranca-assinatura-asaas)', () => {
@@ -247,6 +248,18 @@ describe('PlatformBillingController (specs/0175-cobranca-assinatura-asaas)', () 
     expect(annualSubscriptionService.withdrawUnpaidAnnual).toHaveBeenCalled();
     expect(annualSubscriptionService.cancelRenewal).not.toHaveBeenCalled();
     expect(json).toHaveBeenCalledWith(200, { kind: 'withdrawn' });
+  });
+
+  it('T062: desistir de um anual VENCIDO recalcula e grava o acesso na hora (libera sem esperar o ciclo)', async () => {
+    const overdueAnnual = buildObligation({ status: 'overdue' });
+    const { routes, obligationRepository, annualSubscriptionService, platformBillingCycleService } = setup({ obligations: [overdueAnnual] });
+    obligationRepository.findById.mockResolvedValue(overdueAnnual);
+
+    await runChain(routes['POST /restaurants/me/billing/annual/cancel'], { restaurantId: 'r-1', operatorRole: 'dono' as never, user: { uid: 'u-1', email: 'dono@primepizza.com' } }, { json: jest.fn() });
+
+    expect(platformBillingCycleService.recomputeAndPersist).toHaveBeenCalledWith('r-1', expect.any(Date));
+    expect((annualSubscriptionService.withdrawUnpaidAnnual as jest.Mock).mock.invocationCallOrder[0])
+      .toBeLessThan(platformBillingCycleService.recomputeAndPersist.mock.invocationCallOrder[0]);
   });
 
   it('REQ-33: Gerente/Caixa não cancelam a assinatura anual (403)', async () => {

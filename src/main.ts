@@ -702,6 +702,7 @@ server
       orderRepository,
       obligationIssuanceService,
       restaurantRepository,
+      platformBillingCycleService,
     }),
     new PlatformBillingWebhookController({
       obligationRepository,
