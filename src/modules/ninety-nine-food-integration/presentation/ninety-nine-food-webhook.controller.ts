@@ -131,6 +131,12 @@ export class NinetyNineFoodWebhookController extends BaseRouter {
     if (existing) return;
 
     const orderInfo = data.order_info;
+    // TEMPORÁRIO — specs/0130 T017 (diagnóstico de homologação, 30/11/2026): o pedido #24 do sandbox
+    // chegou sem o endereço estruturado (`ninetyNineFoodDeliveryAddress`), exigido pelo 99 Entrega.
+    // Registra só os NOMES dos campos de `receive_address` (e de objetos aninhados) e de `order_info`,
+    // nunca os valores (nome/telefone/endereço do cliente), pra descobrir como o sandbox os envia.
+    // Remover assim que o mapeamento for corrigido.
+    console.info(`[99food-integration] diagnóstico orderNew ${data.order_id}: ${describeFieldNames(orderInfo)}`);
     const customer = await this.customerRepository.createStandalone(
       orderInfo.receive_address?.name || 'Cliente 99Food',
       orderInfo.receive_address?.phone,
@@ -163,3 +169,19 @@ export class NinetyNineFoodWebhookController extends BaseRouter {
     }
   }
 }
+
+/** TEMPORÁRIO (ver `handleOrderNew`) — só nomes e tipos dos campos, sem nenhum valor. */
+export function describeFieldNames(orderInfo: unknown): string {
+  const describe = (value: unknown, depth: number): string => {
+    if (value === null || value === undefined) return String(value);
+    if (Array.isArray(value)) return depth > 0 && value.length > 0 ? `[${describe(value[0], depth - 1)}]` : 'array';
+    if (typeof value === 'object') {
+      if (depth <= 0) return 'object';
+      return `{${Object.keys(value as Record<string, unknown>).sort().map((key) => `${key}:${describe((value as Record<string, unknown>)[key], depth - 1)}`).join(',')}}`;
+    }
+    return typeof value;
+  };
+  const info = (orderInfo ?? {}) as Record<string, unknown>;
+  return `order_info=${describe(Object.fromEntries(Object.keys(info).map((key) => [key, key === 'receive_address' ? info[key] : typeof info[key] === 'object' ? {} : info[key]])), 1)} receive_address=${describe(info.receive_address, 3)}`;
+}
+
