@@ -101,6 +101,12 @@ export class NinetyNineFoodClient {
     await this.request<Record<string, never>>('POST', '/v3/entrega/authorization/register', { auth_token: authToken });
   }
 
+  /** specs/0130 T016 — `POST /v3/entrega/authorization/deauthorize`: desativa o 99 Entrega da loja
+   * (inverso de `activateEntregaService`, mesmo `auth_token`). */
+  async deactivateEntregaService(authToken: string): Promise<void> {
+    await this.request<Record<string, never>>('POST', '/v3/entrega/authorization/deauthorize', { auth_token: authToken });
+  }
+
   /** `POST /v3/entrega/order/estimation` — devolve o `estimate_id` (só serve pra uma entrega) e
    * o preço em centavos. */
   async estimateEntregaPrice(authToken: string, address: EntregaEstimationAddresses): Promise<EntregaEstimation> {

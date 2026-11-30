@@ -54,11 +54,13 @@ describe('NinetyNineFoodEntregaController (specs/0130-integracao-99-entrega REQ-
     const restaurantRepository: Partial<IRestaurantRepository> = {
       findById: jest.fn().mockResolvedValue(buildRestaurant()),
       activateNinetyNineFoodEntrega: jest.fn().mockResolvedValue(buildRestaurant()),
+      deactivateNinetyNineFoodEntrega: jest.fn().mockResolvedValue(buildRestaurant({ ninetyNineFoodEntregaActivatedAt: undefined })),
       ...overrides.restaurantRepository,
     };
     const dispatchService = overrides.dispatchService ?? { dispatch: jest.fn().mockResolvedValue(buildOrder({ entregaDelivery: { status: 'solicitado' } })) };
     const client: Partial<NinetyNineFoodClient> = {
       activateEntregaService: jest.fn().mockResolvedValue(undefined),
+      deactivateEntregaService: jest.fn().mockResolvedValue(undefined),
       cancelEntregaOrder: jest.fn().mockResolvedValue(undefined),
       ...overrides.client,
     };
@@ -92,6 +94,37 @@ describe('NinetyNineFoodEntregaController (specs/0130-integracao-99-entrega REQ-
 
       await expect(
         runOperatorChain(routes['POST /restaurants/me/99food/entrega/activate'], { restaurantId: 'restaurant-1' }, { json: jest.fn(), send: jest.fn() }),
+      ).rejects.toThrow();
+    });
+  });
+
+  // specs/0130 T016 (pedido do usuário, 30/11/2026) — "Desvincular" do 99 Entrega.
+  describe('desativar', () => {
+    it('desativa na 99 e limpa ninetyNineFoodEntregaActivatedAt', async () => {
+      const { client, restaurantRepository, routes } = setup();
+      const json = jest.fn();
+
+      await runOperatorChain(routes['POST /restaurants/me/99food/entrega/deactivate'], { restaurantId: 'restaurant-1' }, { json, send: jest.fn() });
+
+      expect(client.deactivateEntregaService).toHaveBeenCalledWith('token-abc');
+      expect(restaurantRepository.deactivateNinetyNineFoodEntrega).toHaveBeenCalledWith('restaurant-1');
+      expect(json).toHaveBeenCalledWith(200, { activated: false });
+    });
+
+    it('99 recusou a desativação: nada muda do nosso lado', async () => {
+      const { restaurantRepository, routes } = setup({ client: { deactivateEntregaService: jest.fn().mockRejectedValue(new Error('99 fora do ar')) } });
+
+      await expect(
+        runOperatorChain(routes['POST /restaurants/me/99food/entrega/deactivate'], { restaurantId: 'restaurant-1' }, { json: jest.fn(), send: jest.fn() }),
+      ).rejects.toThrow('99 fora do ar');
+      expect(restaurantRepository.deactivateNinetyNineFoodEntrega).not.toHaveBeenCalled();
+    });
+
+    it('rejeita sem integração 99Food conectada', async () => {
+      const { routes } = setup({ restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ ninetyNineFoodAuthToken: undefined })) } });
+
+      await expect(
+        runOperatorChain(routes['POST /restaurants/me/99food/entrega/deactivate'], { restaurantId: 'restaurant-1' }, { json: jest.fn(), send: jest.fn() }),
       ).rejects.toThrow();
     });
   });

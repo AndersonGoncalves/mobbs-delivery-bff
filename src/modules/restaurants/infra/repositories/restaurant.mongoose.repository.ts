@@ -668,6 +668,8 @@ export class RestaurantMongooseRepository implements IRestaurantRepository {
           ninetyNineFoodTokenExpiresAt: 1,
           ninetyNineFoodConnectedAt: 1,
           ninetyNineFoodAuthorizationPendingAt: 1,
+          // specs/0130 T016 — sem a loja vinculada o 99 Entrega não funciona; ao revincular, ativa de novo.
+          ninetyNineFoodEntregaActivatedAt: 1,
         },
       },
       { new: true },
@@ -688,6 +690,11 @@ export class RestaurantMongooseRepository implements IRestaurantRepository {
   }
 
   // specs/0130-integracao-99-entrega.
+  async deactivateNinetyNineFoodEntrega(id: string): Promise<IRestaurant> {
+    const doc = await RestaurantModel.findByIdAndUpdate(id, { $unset: { ninetyNineFoodEntregaActivatedAt: 1 } }, { new: true }).lean<RestaurantLeanDocument>();
+    return toEntity(doc as RestaurantLeanDocument);
+  }
+
   async activateNinetyNineFoodEntrega(id: string): Promise<IRestaurant> {
     const doc = await RestaurantModel.findByIdAndUpdate(
       id,

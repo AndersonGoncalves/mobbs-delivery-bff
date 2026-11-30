@@ -309,6 +309,10 @@ export interface IRestaurantRepository {
    * `Activate Entrega Service` responder com sucesso. */
   activateNinetyNineFoodEntrega(id: string): Promise<IRestaurant>;
 
+  /** specs/0130 T016 — limpa `ninetyNineFoodEntregaActivatedAt` depois de `Deactivate Entrega Service`
+   * responder com sucesso. */
+  deactivateNinetyNineFoodEntrega(id: string): Promise<IRestaurant>;
+
   /** specs/0212-integracao-keeta — marca "link de autorização gerado, aguardando o dono
    * autorizar no site da Keeta" (`KeetaOnboardingController`). `state` é o nonce assinado
    * embutido na URL de autorização, usado por `findByKeetaAuthorizationState` pra casar o

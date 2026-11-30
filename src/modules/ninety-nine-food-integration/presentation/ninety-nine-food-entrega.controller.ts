@@ -47,6 +47,19 @@ export class NinetyNineFoodEntregaController extends BaseRouter {
       res.json(200, { activated: Boolean(updated.ninetyNineFoodEntregaActivatedAt) });
     });
 
+    // specs/0130 T016 (pedido do usuário, 30/11/2026) — "Desvincular" do 99 Entrega: desativa na 99
+    // primeiro; só limpa a marca local se a 99 aceitar (nunca "desativado aqui e ativo lá").
+    application.post('/restaurants/me/99food/entrega/deactivate', ...operatorAuthenticated, async (req: Request, res: Response) => {
+      const restaurant = await this.restaurantRepository.findById(req.restaurantId!);
+      if (!restaurant?.ninetyNineFoodAuthToken) {
+        throw new BadRequestError('Conecte a integração 99Food antes de desativar o 99 Entrega');
+      }
+
+      await this.client.deactivateEntregaService(restaurant.ninetyNineFoodAuthToken);
+      const updated = await this.restaurantRepository.deactivateNinetyNineFoodEntrega(req.restaurantId!);
+      res.json(200, { activated: Boolean(updated.ninetyNineFoodEntregaActivatedAt) });
+    });
+
     application.post('/restaurants/me/orders/:id/99food-entrega/dispatch', ...operatorAuthenticated, async (req: Request, res: Response) => {
       const order = await this.orderRepository.findById(req.params.id);
       if (!order || order.restaurantId !== req.restaurantId) throw new NotFoundError('Pedido não encontrado');
