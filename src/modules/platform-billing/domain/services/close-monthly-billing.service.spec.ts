@@ -7,7 +7,7 @@ function buildSettingsVersion(overrides: Partial<IBillingSettingsVersion> = {}):
 }
 
 function setup(options: { orders: { total: number }[]; settingsVersion?: IBillingSettingsVersion | null }) {
-  const orderRepository = { findDeliveredByRestaurantBetween: jest.fn().mockResolvedValue(options.orders) };
+  const orderRepository = { findBillableByRestaurantBetween: jest.fn().mockResolvedValue(options.orders) };
   const obligationRepository = {
     upsertMonthly: jest.fn().mockImplementation(async (input) => ({ id: 'ob-1', restaurantId: input.restaurantId, createdAt: new Date(), updatedAt: new Date(), ...input })),
   };
@@ -80,7 +80,7 @@ describe('CloseMonthlyBillingService.closeProratedMonthlySegment (AC-13)', () =>
 
     await service.closeProratedMonthlySegment('r-1', '2026-10', segmentStart, segmentEndExclusive);
 
-    expect(orderRepository.findDeliveredByRestaurantBetween).toHaveBeenCalledWith('r-1', segmentStart, segmentEndExclusive);
+    expect(orderRepository.findBillableByRestaurantBetween).toHaveBeenCalledWith('r-1', segmentStart, segmentEndExclusive);
     expect(obligationRepository.upsertMonthly).toHaveBeenCalledWith(
       expect.objectContaining({
         kind: 'monthly-prorated',

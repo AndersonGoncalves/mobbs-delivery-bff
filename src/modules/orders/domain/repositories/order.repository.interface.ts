@@ -130,8 +130,12 @@ export interface IOrderRepository {
   /** specs/0127 — entregas atualmente concluídas, cuja mudança para entregue ocorreu em [from,to). */
   findDeliveredByRestaurantCompletedBetween(restaurantId: string, from: Date, to: Date): Promise<IOrder[]>;
 
-  /** specs/0042 REQ-1/REQ-6 — pedidos `entregue` do restaurante criados no intervalo `[start, end)`. */
-  findDeliveredByRestaurantBetween(restaurantId: string, start: Date, end: Date): Promise<IOrder[]>;
+  /**
+   * specs/0042 REQ-1/REQ-6 + T024 — pedidos que contam no faturamento, criados no intervalo `[start, end)`:
+   * `entregue`, OU já pagos antes da entrega (Pix/cartão online do app, `isPaidBeforeDelivery`) a partir da
+   * confirmação — mesma regra do caixa. Cancelado nunca entra.
+   */
+  findBillableByRestaurantBetween(restaurantId: string, start: Date, end: Date): Promise<IOrder[]>;
 
   /** specs/0106 REQ-2 — data do pedido entregue mais recente do restaurante (ou `null`). */
   findLastDeliveredAt(restaurantId: string): Promise<Date | null>;
@@ -139,7 +143,7 @@ export interface IOrderRepository {
   /**
    * Achado crítico de auditoria pré-produção (31/10/2026) — "painel da plataforma: 1 query
    * completa por restaurante + soma em JS": `PlatformController.buildRow` chamava
-   * `findDeliveredByRestaurantBetween` (pedidos completos, só pra somar `total` em JS) + `findLastDeliveredAt`
+   * `findBillableByRestaurantBetween` (pedidos completos, só pra somar `total` em JS) + `findLastDeliveredAt`
    * — DUAS queries por restaurante, escalando com o número de restaurantes cadastrados na
    * plataforma. As duas agregações abaixo cobrem TODOS os restaurantes de uma vez, num só
    * round-trip ao Mongo cada. `revenueCents` arredonda cada pedido antes de somar (`$round` no

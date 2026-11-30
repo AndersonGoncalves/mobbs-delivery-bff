@@ -751,6 +751,7 @@ export class OrdersController extends BaseRouter {
           this.orderRepository,
           this.restaurantRepository,
           this.whatsAppNotificationService,
+          this.recomputeRestaurantBilling,
         ).confirm(order, { manual: true });
 
         res.json(200, { ...updatedOrder, payment: this.toPaymentSummary(updatedPayment) });
@@ -938,7 +939,10 @@ export class OrdersController extends BaseRouter {
     // "entregue" (não há status separado pros dois). Pedido de mesa lança um movimento por
     // pagamento, no `TableOrderService`, e não de novo aqui. Sem sessão aberta o serviço
     // não grava nada. Protegido por try/catch: falha na contabilização não reverte o status.
-    if (status === 'entregue' && this.recomputeRestaurantBilling) {
+    // specs/0042 — pedido pago antes da entrega (Pix/cartão online) conta no faturamento já na
+    // confirmação (mesma regra do caixa), então a faixa também é recalculada nesse momento.
+    const affectsBilling = status === 'entregue' || (status === 'confirmado' && updated.orderType !== 'table' && isPaidBeforeDelivery(updated));
+    if (affectsBilling && this.recomputeRestaurantBilling) {
       void this.recomputeRestaurantBilling.call(updated.restaurantId).catch((error) => {
         console.error(`[billing] falha ao recalcular faturamento do restaurante ${updated.restaurantId}:`, error);
       });

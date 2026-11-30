@@ -35,7 +35,7 @@ export class BillingController extends BaseRouter {
       const settings = await this.billingSettingsRepository.get();
       const month = monthKeyOf(new Date());
       const { start, end } = monthRange(month);
-      const orders = await this.orderRepository.findDeliveredByRestaurantBetween(restaurant.id, start, end);
+      const orders = await this.orderRepository.findBillableByRestaurantBetween(restaurant.id, start, end);
       const revenueCents = sumRevenueCents(orders);
       const tier = computeBillingTier(revenueCents, settings);
       const billing = restaurant.billing ?? defaultBilling(month);
@@ -57,7 +57,7 @@ export class BillingController extends BaseRouter {
     application.get('/restaurants/me/billing/orders', ...operatorAuthenticated, async (req: Request, res: Response) => {
       const month = monthKeyOf(new Date());
       const { start, end } = monthRange(month);
-      const orders = await this.orderRepository.findDeliveredByRestaurantBetween(req.restaurantId!, start, end);
+      const orders = await this.orderRepository.findBillableByRestaurantBetween(req.restaurantId!, start, end);
       res.json(200, {
         revenueCents: sumRevenueCents(orders),
         orders: orders.map((order) => ({ id: order.id, orderNumber: order.orderNumber, total: order.total, createdAt: order.createdAt })),

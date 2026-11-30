@@ -8,7 +8,7 @@ import { webhookRateLimitMiddleware } from '../../../shared/http/rate-limits';
 import { IWhatsAppNotificationService } from '../../notifications/domain/services/i-whatsapp-notification.service';
 import { IRestaurantRepository } from '../../restaurants/domain/repositories/restaurant.repository.interface';
 import { IPayment } from '../../orders/domain/entities/order.entity';
-import { ConfirmOnlinePaymentService } from '../../orders/domain/services/confirm-online-payment.service';
+import { ConfirmOnlinePaymentService, RestaurantBillingRecomputer } from '../../orders/domain/services/confirm-online-payment.service';
 import { IOrderRepository } from '../../orders/domain/repositories/order.repository.interface';
 import { IPaymentRepository } from '../../orders/domain/repositories/payment.repository.interface';
 import { MercadoPagoApiError, MercadoPagoClient } from '../infra/mercado-pago-client';
@@ -54,6 +54,7 @@ export class MercadoPagoWebhookController extends BaseRouter {
     private readonly paymentRepository: IPaymentRepository,
     private readonly restaurantRepository: IRestaurantRepository,
     private readonly whatsAppNotificationService: IWhatsAppNotificationService,
+    private readonly recomputeRestaurantBilling?: RestaurantBillingRecomputer,
   ) {
     super();
   }
@@ -238,6 +239,7 @@ export class MercadoPagoWebhookController extends BaseRouter {
         this.orderRepository,
         this.restaurantRepository,
         this.whatsAppNotificationService,
+        this.recomputeRestaurantBilling,
       ).confirm(order);
 
       res.json(200, { ...updatedOrder, payment: this.toPaymentSummary(updatedPayment) });

@@ -38,11 +38,11 @@ function setup(options: { restaurants: IRestaurant[]; ordersByRestaurant?: Recor
     updateBilling: jest.fn().mockImplementation(async (id: string, billing: unknown) => buildRestaurant({ id, billing: billing as IRestaurant['billing'] })),
   };
   const orderRepository = {
-    findDeliveredByRestaurantBetween: jest.fn().mockImplementation(async (id: string) => options.ordersByRestaurant?.[id] ?? []),
+    findBillableByRestaurantBetween: jest.fn().mockImplementation(async (id: string) => options.ordersByRestaurant?.[id] ?? []),
     findLastDeliveredAt: jest.fn().mockImplementation(async (id: string) => options.lastDelivered?.[id] ?? null),
     // Achado crítico de auditoria pré-produção (31/10/2026) — "painel da plataforma: 1 query
     // completa por restaurante + soma em JS": `GET /platform/restaurants` usa as duas
-    // agregações em lote abaixo (`buildRows`), não mais `findDeliveredByRestaurantBetween`/
+    // agregações em lote abaixo (`buildRows`), não mais `findBillableByRestaurantBetween`/
     // `findLastDeliveredAt` por restaurante (que continuam acima, só pra `PATCH .../billing`,
     // que precisa de UM restaurante por chamada).
     getMonthlyRevenueCentsByRestaurant: jest.fn().mockImplementation(async () => {
@@ -117,7 +117,7 @@ describe('PlatformController (specs/0106)', () => {
   // Achado crítico de auditoria pré-produção (31/10/2026) — "painel da plataforma: 1 query
   // completa por restaurante + soma em JS": independente de quantos restaurantes existam,
   // GET /platform/restaurants chama as agregações em lote EXATAMENTE uma vez cada (nunca por
-  // restaurante) e nunca toca `findDeliveredByRestaurantBetween`/`findLastDeliveredAt`.
+  // restaurante) e nunca toca `findBillableByRestaurantBetween`/`findLastDeliveredAt`.
   it('achado de auditoria (2026-10-31): GET /platform/restaurants agrega faturamento/último pedido de TODOS os restaurantes num só round-trip cada (nunca 1 por restaurante)', async () => {
     const { orderRepository, routes } = setup({
       restaurants: [buildRestaurant({ id: 'r-1' }), buildRestaurant({ id: 'r-2', name: 'Burger', slug: 'burger' }), buildRestaurant({ id: 'r-3', name: 'Sushi', slug: 'sushi' })],
@@ -130,7 +130,7 @@ describe('PlatformController (specs/0106)', () => {
 
     expect(orderRepository.getMonthlyRevenueCentsByRestaurant).toHaveBeenCalledTimes(1);
     expect(orderRepository.getLastDeliveredAtByRestaurant).toHaveBeenCalledTimes(1);
-    expect(orderRepository.findDeliveredByRestaurantBetween).not.toHaveBeenCalled();
+    expect(orderRepository.findBillableByRestaurantBetween).not.toHaveBeenCalled();
     expect(orderRepository.findLastDeliveredAt).not.toHaveBeenCalled();
     const rows = json.mock.calls[0][1];
     expect(rows).toHaveLength(3);

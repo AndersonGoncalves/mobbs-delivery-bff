@@ -303,6 +303,7 @@ describe('OrdersController', () => {
       fiscalEmissionService?: { emitForOrder: jest.Mock; cancelDocument?: jest.Mock };
       platformConfigRepository?: IPlatformConfigRepository;
       fiscalConfigRepository?: Partial<IFiscalConfigRepository>;
+      recomputeRestaurantBilling?: { call: jest.Mock };
     } = {},
   ) {
     const orderRepository: Partial<IOrderRepository> = {
@@ -483,7 +484,7 @@ describe('OrdersController', () => {
       stockMovementRepository as IStockMovementRepository,
       customerRepository as ICustomerRepository,
       restaurantOperatorRepository as IRestaurantOperatorRepository,
-      undefined,
+      overrides.recomputeRestaurantBilling,
       tableRepository as IRestaurantTableRepository,
       rawMaterialRepository as IRawMaterialRepository,
       blockedCustomerRepository as IBlockedCustomerRepository,
@@ -1971,6 +1972,65 @@ describe('OrdersController', () => {
     );
 
     expect(cashRegisterService.addAutomaticEntry).not.toHaveBeenCalled();
+  });
+
+  // specs/0042 T024 — pedido já pago (Pix/cartão online do app) conta no faturamento desde a
+  // confirmação, então a faixa é recalculada já ali; dinheiro continua só na entrega.
+  it.each(['pix', 'creditCardOnline'] as const)('specs/0042 T024: "confirmado" com %s recalcula a faixa de faturamento', async (paymentMethod) => {
+    const recomputeRestaurantBilling = { call: jest.fn().mockResolvedValue(undefined) };
+    const { routes } = setup({
+      recomputeRestaurantBilling,
+      orderRepository: {
+        findById: jest.fn().mockResolvedValue(buildOrder({ status: 'aguardandoConfirmacao', paymentMethod })),
+        updateStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'confirmado', paymentMethod })),
+      },
+    });
+
+    await runOperatorChain(
+      routes['PATCH /restaurants/me/orders/:id/status'],
+      { restaurantId: 'r-1', params: { id: 'o-1' }, body: { status: 'confirmado' } },
+      { json: jest.fn() },
+    );
+
+    expect(recomputeRestaurantBilling.call).toHaveBeenCalledWith('r-1');
+  });
+
+  it('specs/0042 T024: "confirmado" com dinheiro NÃO recalcula (só conta na entrega)', async () => {
+    const recomputeRestaurantBilling = { call: jest.fn().mockResolvedValue(undefined) };
+    const { routes } = setup({
+      recomputeRestaurantBilling,
+      orderRepository: {
+        findById: jest.fn().mockResolvedValue(buildOrder({ status: 'aguardandoConfirmacao', paymentMethod: 'cash' })),
+        updateStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'confirmado', paymentMethod: 'cash' })),
+      },
+    });
+
+    await runOperatorChain(
+      routes['PATCH /restaurants/me/orders/:id/status'],
+      { restaurantId: 'r-1', params: { id: 'o-1' }, body: { status: 'confirmado' } },
+      { json: jest.fn() },
+    );
+
+    expect(recomputeRestaurantBilling.call).not.toHaveBeenCalled();
+  });
+
+  it('specs/0042: "entregue" com dinheiro continua recalculando', async () => {
+    const recomputeRestaurantBilling = { call: jest.fn().mockResolvedValue(undefined) };
+    const { routes } = setup({
+      recomputeRestaurantBilling,
+      orderRepository: {
+        findById: jest.fn().mockResolvedValue(buildOrder({ status: 'saiuParaEntrega', paymentMethod: 'cash' })),
+        updateStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'entregue', paymentMethod: 'cash' })),
+      },
+    });
+
+    await runOperatorChain(
+      routes['PATCH /restaurants/me/orders/:id/status'],
+      { restaurantId: 'r-1', params: { id: 'o-1' }, body: { status: 'entregue' } },
+      { json: jest.fn() },
+    );
+
+    expect(recomputeRestaurantBilling.call).toHaveBeenCalledWith('r-1');
   });
 
   // specs/0234 — cartão online do app (Mercado Pago, sem `source`) segue a regra do Pix; o dos

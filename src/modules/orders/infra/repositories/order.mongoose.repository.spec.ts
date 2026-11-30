@@ -7,7 +7,7 @@ import { OrderMongooseRepository } from './order.mongoose.repository';
 // aqui é a própria query do gatilho de impressão que precisa ser validada — não dá pra confiar
 // só no mock de `IOrderRepository` usado pelos specs de controller.
 jest.mock('../models/order.mongoose.model', () => ({
-  OrderModel: { find: jest.fn(), distinct: jest.fn(), findOneAndUpdate: jest.fn() },
+  OrderModel: { find: jest.fn(), distinct: jest.fn(), findOneAndUpdate: jest.fn(), aggregate: jest.fn() },
 }));
 
 function mockFindResult(docs: unknown[]) {
@@ -225,5 +225,46 @@ describe('OrderMongooseRepository.transitionStatus (specs/0121 T016)', () => {
     const repository = new OrderMongooseRepository();
 
     expect(await repository.transitionStatus('order-1', 'emPreparo', 'saiuParaEntrega')).toBeNull();
+  });
+});
+
+// specs/0042 T024 — faturamento do mês: entregue, OU já pago antes da entrega (Pix/cartão online do
+// app, mesma regra do caixa) a partir da confirmação; cancelado e mesa ainda não fechada nunca entram.
+const EXPECTED_BILLABLE_FILTER = {
+  $or: [
+    { status: 'entregue' },
+    {
+      status: { $in: ['confirmado', 'emPreparo', 'saiuParaEntrega'] },
+      orderType: { $ne: 'table' },
+      $or: [{ paymentMethod: 'pix' }, { paymentMethod: 'creditCardOnline', source: { $in: [null] } }],
+    },
+  ],
+};
+
+describe('OrderMongooseRepository — faturamento do mês (specs/0042 T024)', () => {
+  const START = new Date('2026-11-01T03:00:00.000Z');
+  const END = new Date('2026-12-01T03:00:00.000Z');
+
+  afterEach(() => jest.clearAllMocks());
+
+  it('findBillableByRestaurantBetween usa a regra de pedido faturável', async () => {
+    const { sort } = mockFindResult([buildDoc({ status: 'confirmado', paymentMethod: 'pix', total: 1125.8 })]);
+    const repository = new OrderMongooseRepository();
+
+    const orders = await repository.findBillableByRestaurantBetween('r-1', START, END);
+
+    expect(OrderModel.find).toHaveBeenCalledWith({ restaurantId: 'r-1', ...EXPECTED_BILLABLE_FILTER, createdAt: { $gte: START, $lt: END } });
+    expect(sort).toHaveBeenCalledWith({ createdAt: 1 });
+    expect(orders.map((order) => order.total)).toEqual([1125.8]);
+  });
+
+  it('getMonthlyRevenueCentsByRestaurant (painel da plataforma) usa a mesma regra', async () => {
+    (OrderModel.aggregate as jest.Mock).mockResolvedValue([{ _id: 'r-1', revenueCents: 231440 }]);
+    const repository = new OrderMongooseRepository();
+
+    const result = await repository.getMonthlyRevenueCentsByRestaurant(START, END);
+
+    expect((OrderModel.aggregate as jest.Mock).mock.calls[0][0][0]).toEqual({ $match: { ...EXPECTED_BILLABLE_FILTER, createdAt: { $gte: START, $lt: END } } });
+    expect(result.get('r-1')).toBe(231440);
   });
 });

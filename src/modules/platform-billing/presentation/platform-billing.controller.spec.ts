@@ -52,7 +52,7 @@ function setup(overrides: { obligations?: ISubscriptionObligation[] } = {}) {
     findActiveByRestaurantId: jest.fn().mockResolvedValue({ id: 'sub-1', restaurantId: 'r-1', renewalActive: true, joinedAt: new Date(), createdAt: new Date(), updatedAt: new Date() }),
   };
   const pixAvailabilityExceptionRepository = { findByObligationId: jest.fn().mockResolvedValue(null) };
-  const orderRepository = { findDeliveredByRestaurantBetween: jest.fn().mockResolvedValue([]) };
+  const orderRepository = { findBillableByRestaurantBetween: jest.fn().mockResolvedValue([]) };
 
   const billingPayerService = new BillingPayerService({ billingPayerRepository, asaasClient: { createCustomer: jest.fn() } } as never);
   jest.spyOn(billingPayerService, 'completePayer').mockResolvedValue({ id: 'payer-1' } as never);

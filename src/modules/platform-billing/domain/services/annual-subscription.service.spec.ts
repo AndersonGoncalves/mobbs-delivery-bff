@@ -29,7 +29,7 @@ function setup(options: { orders?: { total: number }[] } = {}) {
     findByRestaurantId: jest.fn().mockResolvedValue([]),
     markCancelled: jest.fn().mockImplementation(async (id) => buildObligation({ id, status: 'cancelled' })),
   };
-  const orderRepository = { findDeliveredByRestaurantBetween: jest.fn().mockResolvedValue(options.orders ?? []) };
+  const orderRepository = { findBillableByRestaurantBetween: jest.fn().mockResolvedValue(options.orders ?? []) };
   const settingsVersionRepository = {
     currentAt: jest.fn().mockResolvedValue({ id: 'v1', ...DEFAULT_BILLING_SETTINGS, effectiveFrom: new Date('2026-01-01T00:00:00Z'), createdBy: 'system', createdAt: new Date() }),
   };

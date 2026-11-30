@@ -107,6 +107,23 @@ function toEntity(doc: OrderLeanDocument): IOrder {
   };
 }
 
+/**
+ * Pedido que conta no faturamento do mês (faixa de cobrança, card "Faturamento do mês", painel da
+ * plataforma, fechamento mensal): entregue, OU já pago antes da entrega (Pix / cartão online do
+ * app — mesma regra de `isPaidBeforeDelivery` e do caixa, specs/0213/0234) a partir da
+ * confirmação. Pedido de mesa segue só por "entregue" (fechamento da comanda); cancelado nunca entra.
+ */
+const BILLABLE_ORDER_FILTER = {
+  $or: [
+    { status: 'entregue' },
+    {
+      status: { $in: ['confirmado', 'emPreparo', 'saiuParaEntrega'] },
+      orderType: { $ne: 'table' },
+      $or: [{ paymentMethod: 'pix' }, { paymentMethod: 'creditCardOnline', source: { $in: [null] } }],
+    },
+  ],
+};
+
 export class OrderMongooseRepository implements IOrderRepository {
   async create(input: NewOrderInput): Promise<IOrder> {
     const orderNumber = await this.nextOrderNumber(input.restaurantId);
@@ -340,13 +357,13 @@ export class OrderMongooseRepository implements IOrderRepository {
 
   // Achado crítico de auditoria pré-produção (31/10/2026) — "painel da plataforma: 1 query
   // completa por restaurante + soma em JS": agregação ÚNICA pra TODOS os restaurantes, em vez
-  // de `findDeliveredByRestaurantBetween` chamada uma vez por restaurante só pra somar `total`
+  // de `findBillableByRestaurantBetween` chamada uma vez por restaurante só pra somar `total`
   // em JS (`PlatformController.buildRow`/`buildRows`). `$round` arredonda cada pedido pra
   // centavos ANTES do `$sum` — mesmo papel de `Math.round` por pedido em `sumRevenueCents`
   // (`billing.ts`), nunca soma os `total` crus e arredonda só no final.
   async getMonthlyRevenueCentsByRestaurant(start: Date, end: Date): Promise<Map<string, number>> {
     const results = await OrderModel.aggregate<{ _id: string; revenueCents: number }>([
-      { $match: { status: 'entregue', createdAt: { $gte: start, $lt: end } } },
+      { $match: { ...BILLABLE_ORDER_FILTER, createdAt: { $gte: start, $lt: end } } },
       { $group: { _id: '$restaurantId', revenueCents: { $sum: { $round: [{ $multiply: ['$total', 100] }, 0] } } } },
     ]);
     return new Map(results.map((result) => [result._id, result.revenueCents]));
@@ -362,8 +379,8 @@ export class OrderMongooseRepository implements IOrderRepository {
     return new Map(results.map((result) => [result._id, result.lastDeliveredAt]));
   }
 
-  async findDeliveredByRestaurantBetween(restaurantId: string, start: Date, end: Date): Promise<IOrder[]> {
-    const docs = await OrderModel.find({ restaurantId, status: 'entregue', createdAt: { $gte: start, $lt: end } })
+  async findBillableByRestaurantBetween(restaurantId: string, start: Date, end: Date): Promise<IOrder[]> {
+    const docs = await OrderModel.find({ restaurantId, ...BILLABLE_ORDER_FILTER, createdAt: { $gte: start, $lt: end } })
       .sort({ createdAt: 1 })
       .lean<OrderLeanDocument[]>();
     return docs.map(toEntity);

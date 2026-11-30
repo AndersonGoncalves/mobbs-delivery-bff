@@ -53,7 +53,7 @@ export class PlatformBillingController extends BaseRouter {
       billingPayerService: BillingPayerService;
       annualSubscriptionService: AnnualSubscriptionService;
       reconciliationService: ReconciliationService;
-      orderRepository: { findDeliveredByRestaurantBetween(restaurantId: string, start: Date, end: Date): Promise<{ total: number }[]> };
+      orderRepository: { findBillableByRestaurantBetween(restaurantId: string, start: Date, end: Date): Promise<{ total: number }[]> };
       /** specs/0175 T056 — emissão imediata do Pix ao contratar (opcional; sem ele fica pro ciclo de 5 min). */
       obligationIssuanceService?: { issuePending(now: Date, restaurantId?: string): Promise<void> };
       /** specs/0175 T060 — pré-preenchimento do pagador a partir do perfil (opcional; sem ele, sugestão vazia). */
@@ -99,7 +99,7 @@ export class PlatformBillingController extends BaseRouter {
       const now = new Date();
       const month = monthKeyOf(now);
       const { start } = monthRange(month);
-      const orders = await this.deps.orderRepository.findDeliveredByRestaurantBetween(req.restaurantId!, start, now);
+      const orders = await this.deps.orderRepository.findBillableByRestaurantBetween(req.restaurantId!, start, now);
       const revenueCents = sumRevenueCents(orders);
       const currentTier = computeBillingTier(revenueCents, settings);
 

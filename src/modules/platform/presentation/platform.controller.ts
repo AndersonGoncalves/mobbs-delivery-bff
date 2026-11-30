@@ -100,7 +100,7 @@ export class PlatformController extends BaseRouter {
 
   private async buildRow(restaurant: IRestaurant, month: string, settings: BillingSettings): Promise<PlatformRestaurantRow> {
     const { start, end } = monthRange(month);
-    const orders = await this.orderRepository.findDeliveredByRestaurantBetween(restaurant.id, start, end);
+    const orders = await this.orderRepository.findBillableByRestaurantBetween(restaurant.id, start, end);
     const revenueCents = sumRevenueCents(orders);
     const lastDelivered = await this.orderRepository.findLastDeliveredAt(restaurant.id);
     // Ajuste explícito do usuário (02/11/2026) — mesmo achado do `cycle` em `buildRows`/`toRow`

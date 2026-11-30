@@ -285,7 +285,7 @@ orderSchema.index({ restaurantId: 1, fiscalPrintStatus: 1, 'fiscal.status': 1 })
 
 // Achado de auditoria (31/10/2026) — a correção acima cobriu `{restaurantId, status}`, não
 // intervalo de data: relatório financeiro/vendas por período (`findByRestaurantBetween`,
-// `findDeliveredByRestaurantBetween`, `getSalesSummary` etc., todos filtrando
+// `findBillableByRestaurantBetween`, `getSalesSummary` etc., todos filtrando
 // `{restaurantId, createdAt: {$gte, $lt/$lte}}`) não tinha nenhum índice cobrindo o próprio
 // filtro — varria o histórico inteiro do restaurante antes de aplicar o intervalo.
 orderSchema.index({ restaurantId: 1, createdAt: 1 });

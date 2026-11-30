@@ -30,6 +30,7 @@ describe('ConfirmOnlinePaymentService', () => {
     paymentRepository?: Partial<IPaymentRepository>;
     restaurantRepository?: Partial<IRestaurantRepository>;
     whatsAppNotificationService?: Partial<IWhatsAppNotificationService>;
+    recomputeRestaurantBilling?: { call: jest.Mock };
   } = {}) {
     const orderRepository: Partial<IOrderRepository> = {
       updateStatus: jest.fn().mockImplementation((id, status) => Promise.resolve(buildOrder({ id, status }))),
@@ -53,6 +54,7 @@ describe('ConfirmOnlinePaymentService', () => {
       orderRepository as IOrderRepository,
       restaurantRepository as IRestaurantRepository,
       whatsAppNotificationService as IWhatsAppNotificationService,
+      overrides.recomputeRestaurantBilling,
     );
     return { service, orderRepository, paymentRepository, restaurantRepository, whatsAppNotificationService };
   }
@@ -144,6 +146,45 @@ describe('ConfirmOnlinePaymentService', () => {
 
       expect(orderRepository.updateStatus).not.toHaveBeenCalled();
       expect(order.status).toBe('aguardandoConfirmacao');
+    });
+  });
+
+  // specs/0042 T024 — confirmação automática (webhook) de pedido já pago passa a contar no
+  // faturamento na hora: recalcula a faixa sem esperar a entrega.
+  describe('recálculo da faixa de faturamento', () => {
+    it.each<PaymentMethod>(['pix', 'creditCardOnline'])('pedido %s avançado pra confirmado recalcula a faixa', async (method) => {
+      const recomputeRestaurantBilling = { call: jest.fn().mockResolvedValue(undefined) };
+      const { service } = setup({
+        recomputeRestaurantBilling,
+        orderRepository: { updateStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'confirmado', paymentMethod: method })) },
+        restaurantRepository: { findById: jest.fn().mockResolvedValue({ id: 'r-1', autoConfirmPaymentMethods: [method] }) },
+      });
+
+      await service.confirm(buildOrder({ paymentMethod: method }));
+
+      expect(recomputeRestaurantBilling.call).toHaveBeenCalledWith('r-1');
+    });
+
+    it('pagamento aprovado sem avançar o pedido (fora de autoConfirmPaymentMethods) não recalcula', async () => {
+      const recomputeRestaurantBilling = { call: jest.fn().mockResolvedValue(undefined) };
+      const { service } = setup({ recomputeRestaurantBilling });
+
+      await service.confirm(buildOrder());
+
+      expect(recomputeRestaurantBilling.call).not.toHaveBeenCalled();
+    });
+
+    it('falha no recálculo nunca quebra a confirmação', async () => {
+      const recomputeRestaurantBilling = { call: jest.fn().mockRejectedValue(new Error('boom')) };
+      const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { service } = setup({ recomputeRestaurantBilling });
+
+      const { order } = await service.confirm(buildOrder(), { manual: true });
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(order.status).toBe('confirmado');
+      expect(errorSpy).toHaveBeenCalled();
+      errorSpy.mockRestore();
     });
   });
 });

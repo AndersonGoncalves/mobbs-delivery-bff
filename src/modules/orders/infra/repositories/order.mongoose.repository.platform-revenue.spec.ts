@@ -22,7 +22,20 @@ describe('OrderMongooseRepository — agregações em lote pro painel da platafo
 
     expect(aggregateSpy).toHaveBeenCalledTimes(1);
     const pipeline = aggregateSpy.mock.calls[0][0] as unknown as Array<Record<string, unknown>>;
-    expect(pipeline[0]).toEqual({ $match: { status: 'entregue', createdAt: { $gte: start, $lt: end } } });
+    // specs/0042 T024 — mesma regra de pedido faturável do card (entregue OU já pago desde a confirmação).
+    expect(pipeline[0]).toEqual({
+      $match: {
+        $or: [
+          { status: 'entregue' },
+          {
+            status: { $in: ['confirmado', 'emPreparo', 'saiuParaEntrega'] },
+            orderType: { $ne: 'table' },
+            $or: [{ paymentMethod: 'pix' }, { paymentMethod: 'creditCardOnline', source: { $in: [null] } }],
+          },
+        ],
+        createdAt: { $gte: start, $lt: end },
+      },
+    });
     const groupStage = pipeline[1] as { $group: { revenueCents: { $sum: unknown } } };
     expect(groupStage.$group.revenueCents.$sum).toEqual({ $round: [{ $multiply: ['$total', 100] }, 0] });
     expect(result.get('r-1')).toBe(220000);
