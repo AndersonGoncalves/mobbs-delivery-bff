@@ -114,6 +114,11 @@ describe('UberDeliveryWebhookController (specs/0121-integracao-uber-entregas REQ
       expect(ordersController.markOutForDeliveryViaExternalCourier).toHaveBeenCalledWith('o-1', 'r-1');
     });
 
+    it('T015: "pickup_complete" grava o status "coletado" (chip "pedido coletado")', async () => {
+      const { orderRepository } = await post('pickup_complete');
+      expect(orderRepository.updateUberDelivery).toHaveBeenCalledWith('o-1', expect.objectContaining({ status: 'coletado' }));
+    });
+
     it.each(['pending', 'pickup'])('status "%s" (entregador ainda sem o pedido) não mexe no status do pedido', async (status) => {
       const { ordersController } = await post(status);
       expect(ordersController.markOutForDeliveryViaExternalCourier).not.toHaveBeenCalled();

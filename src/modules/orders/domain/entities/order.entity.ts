@@ -351,7 +351,8 @@ export interface IOrderFiscal {
   xmlUrl?: string;
 }
 
-export type UberDeliveryStatus = 'solicitado' | 'aceito' | 'a_caminho' | 'entregue' | 'cancelado';
+/** specs/0121 T015 — `coletado`: o entregador já pegou o pedido (`pickup_complete` da Uber). */
+export type UberDeliveryStatus = 'solicitado' | 'aceito' | 'coletado' | 'a_caminho' | 'entregue' | 'cancelado';
 
 export interface IOrderUberDelivery {
   status: UberDeliveryStatus;

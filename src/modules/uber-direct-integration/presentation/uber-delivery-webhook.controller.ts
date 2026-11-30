@@ -20,7 +20,8 @@ const COURIER_HAS_ORDER_STATUSES: ReadonlySet<UberDeliveryRawStatus> = new Set<U
 const STATUS_MAP: Record<UberDeliveryRawStatus, UberDeliveryStatus> = {
   pending: 'solicitado',
   pickup: 'aceito',
-  pickup_complete: 'aceito',
+  // specs/0121 T015 — antes 'aceito': o chip dizia "entregador aceitou" com o pedido já em "Saiu para entrega".
+  pickup_complete: 'coletado',
   dropoff: 'a_caminho',
   delivered: 'entregue',
   canceled: 'cancelado',

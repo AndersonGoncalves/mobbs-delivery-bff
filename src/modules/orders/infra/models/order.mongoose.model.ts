@@ -138,7 +138,7 @@ const orderFiscalSchema = new Schema(
 // specs/0121-integracao-uber-entregas (ver IOrderUberDelivery).
 const orderUberDeliverySchema = new Schema(
   {
-    status: { type: String, enum: ['solicitado', 'aceito', 'a_caminho', 'entregue', 'cancelado'], required: true },
+    status: { type: String, enum: ['solicitado', 'aceito', 'coletado', 'a_caminho', 'entregue', 'cancelado'], required: true },
     deliveryId: { type: String },
     quoteId: { type: String },
     trackingUrl: { type: String },
