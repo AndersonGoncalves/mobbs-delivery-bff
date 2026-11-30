@@ -2,7 +2,8 @@ import { IOrderRepository } from '../../orders/domain/repositories/order.reposit
 import { ICustomerRepository } from '../../customers/domain/repositories/customer.repository.interface';
 import { IRestaurantRepository } from '../../restaurants/domain/repositories/restaurant.repository.interface';
 import { IFoodAuthService } from '../infra/ifood-auth.service';
-import { IFoodClient } from '../infra/ifood-client';
+import { IFoodClient, IFoodEvent } from '../infra/ifood-client';
+import { IOrderIFoodDispute, OrderStatus } from '../../orders/domain/entities/order.entity';
 import { mapIFoodOrderToNewOrderInput } from './ifood-order-mapper';
 
 /**
@@ -20,6 +21,55 @@ import { mapIFoodOrderToNewOrderInput } from './ifood-order-mapper';
  */
 const PLACED_EVENT_CODE = 'PLC';
 
+/** specs/0235 REQ-5 — eventos de status do iFood → status local (código curto e por extenso). */
+const STATUS_EVENT_TARGET: Record<string, OrderStatus> = {
+  CFM: 'confirmado',
+  CONFIRMED: 'confirmado',
+  DSP: 'saiuParaEntrega',
+  DISPATCHED: 'saiuParaEntrega',
+  CON: 'entregue',
+  CONCLUDED: 'entregue',
+  CAN: 'cancelado',
+  CANCELLED: 'cancelado',
+};
+/** specs/0235 REQ-2/REQ-4 — negociação (código curto não é documentado de forma consistente). */
+const DISPUTE_CODES = new Set(['HSD', 'HANDSHAKE_DISPUTE']);
+const SETTLEMENT_CODES = new Set(['HSS', 'HANDSHAKE_SETTLEMENT']);
+
+/** specs/0235 — sincronização de status sem chamar o iFood de volta (`OrdersController.applyMarketplaceStatus`). */
+export interface MarketplaceStatusSync {
+  applyMarketplaceStatus(orderId: string, target: OrderStatus, reason?: string): Promise<void>;
+}
+
+function eventMatches(event: IFoodEvent, codes: ReadonlySet<string>): boolean {
+  return codes.has(event.code) || (event.fullCode !== undefined && codes.has(event.fullCode));
+}
+
+function optionalString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value : undefined;
+}
+
+/** specs/0235 REQ-2 — lê a negociação do `metadata` do `HANDSHAKE_DISPUTE` (id aparece como `disputeId` ou `id`). */
+export function parseIFoodDispute(metadata: Record<string, unknown> | undefined): IOrderIFoodDispute | null {
+  const data = metadata ?? {};
+  const disputeId = optionalString(data.disputeId) ?? optionalString(data.id);
+  if (!disputeId) return null;
+  const reasons = Array.isArray(data.acceptCancellationReasons)
+    ? data.acceptCancellationReasons
+        .map((reason) => (typeof reason === 'string' ? reason : optionalString((reason as Record<string, unknown>)?.code) ?? optionalString((reason as Record<string, unknown>)?.reason)))
+        .filter((reason): reason is string => Boolean(reason))
+    : [];
+  return {
+    disputeId,
+    action: optionalString(data.action),
+    message: optionalString(data.message),
+    expiresAt: optionalString(data.expiresAt),
+    timeoutAction: optionalString(data.timeoutAction),
+    acceptReasons: reasons.length ? reasons : undefined,
+    status: 'pending',
+  };
+}
+
 export class IFoodPollingWorker {
   constructor(
     private readonly restaurantRepository: IRestaurantRepository,
@@ -27,6 +77,8 @@ export class IFoodPollingWorker {
     private readonly orderRepository: IOrderRepository,
     private readonly authService: IFoodAuthService,
     private readonly ifoodClient: IFoodClient,
+    // specs/0235 — opcional só pros testes antigos; em produção sempre injetado (`main.ts`).
+    private readonly statusSync?: MarketplaceStatusSync,
   ) {}
 
   async run(): Promise<void> {
@@ -51,12 +103,17 @@ export class IFoodPollingWorker {
     const acknowledgedIds: string[] = [];
     for (const event of events) {
       try {
-        if (event.code === PLACED_EVENT_CODE) {
+        // specs/0090 T015 — o pedido interno tem o mesmo id do pedido no iFood: se ele já existe
+        // (evento reentregue antes do acknowledgment, ex. falha de rede no ciclo anterior), só
+        // reconhece o evento — nunca cria cliente/pedido duplicado nem fica reprocessando.
+        if (event.code === PLACED_EVENT_CODE && !(await this.orderRepository.findById(event.orderId))) {
           const ifoodOrder = await this.ifoodClient.getOrderDetails(accessToken, event.orderId);
           const phone = typeof ifoodOrder.customer.phone === 'string' ? ifoodOrder.customer.phone : ifoodOrder.customer.phone?.number;
           const customer = await this.customerRepository.createStandalone(ifoodOrder.customer.name, phone);
           const input = mapIFoodOrderToNewOrderInput(ifoodOrder, restaurantId, customer.id);
           await this.orderRepository.create(input);
+        } else {
+          await this.handleFollowUpEvent(event);
         }
         acknowledgedIds.push(event.id);
       } catch (error) {
@@ -67,5 +124,27 @@ export class IFoodPollingWorker {
     // REQ-4 — confirma só os eventos que terminaram de processar (com sucesso OU erro já
     // tratado/logado acima); nunca reconhece um evento que ainda nem tentou processar.
     await this.ifoodClient.acknowledgeEvents(accessToken, acknowledgedIds);
+  }
+
+  /** specs/0235 REQ-2/REQ-4/REQ-5/REQ-6 — eventos depois do "pedido novo". Pedido inexistente aqui
+   * (ex.: criado antes da integração): só reconhecido. */
+  private async handleFollowUpEvent(event: IFoodEvent): Promise<void> {
+    if (eventMatches(event, DISPUTE_CODES)) {
+      const order = await this.orderRepository.findById(event.orderId);
+      const dispute = parseIFoodDispute(event.metadata);
+      if (!order || !dispute) return;
+      await this.orderRepository.updateIFoodDispute(order.id, dispute);
+      return;
+    }
+    if (eventMatches(event, SETTLEMENT_CODES)) {
+      const order = await this.orderRepository.findById(event.orderId);
+      if (!order?.ifoodDispute) return;
+      await this.orderRepository.updateIFoodDispute(order.id, { ...order.ifoodDispute, status: 'settled' });
+      return;
+    }
+    const target = STATUS_EVENT_TARGET[event.code] ?? (event.fullCode ? STATUS_EVENT_TARGET[event.fullCode] : undefined);
+    if (target && this.statusSync) {
+      await this.statusSync.applyMarketplaceStatus(event.orderId, target, target === 'cancelado' ? 'Cancelado no iFood' : undefined);
+    }
   }
 }

@@ -2,7 +2,7 @@ import type { Request, Response, Server } from 'restify';
 import { DEFAULT_BILLING_SETTINGS } from '../../billing/domain/billing';
 import { localMidnight } from '../domain/billing-calendar';
 import type { ISubscriptionObligation } from '../domain/entities/subscription-obligation.entity';
-import { AnnualAdhesionAlreadyActiveError, AnnualSubscriptionService } from '../domain/services/annual-subscription.service';
+import { AnnualAdhesionAlreadyActiveError, AnnualRenewalNotReactivatableError, AnnualSubscriptionService } from '../domain/services/annual-subscription.service';
 import { BillingPayerService } from '../domain/services/billing-payer.service';
 import { ReconciliationService } from '../domain/services/reconciliation.service';
 import { PlatformBillingController } from './platform-billing.controller';
@@ -41,7 +41,7 @@ function buildObligation(overrides: Partial<ISubscriptionObligation> = {}): ISub
 
 function setup(overrides: { obligations?: ISubscriptionObligation[] } = {}) {
   const billingSettingsRepository = { get: jest.fn().mockResolvedValue(DEFAULT_BILLING_SETTINGS), update: jest.fn() };
-  const billingPayerRepository = { findByRestaurantId: jest.fn().mockResolvedValue(null), save: jest.fn() };
+  const billingPayerRepository = { findByRestaurantId: jest.fn().mockResolvedValue({ id: 'payer-1', restaurantId: 'r-1', completedAt: new Date() }), save: jest.fn() };
   const obligationRepository = {
     findById: jest.fn().mockImplementation(async (id: string) => (overrides.obligations ?? [buildObligation()]).find((o) => o.id === id) ?? null),
     findByRestaurantId: jest.fn().mockResolvedValue(overrides.obligations ?? [buildObligation()]),
@@ -52,7 +52,7 @@ function setup(overrides: { obligations?: ISubscriptionObligation[] } = {}) {
     findActiveByRestaurantId: jest.fn().mockResolvedValue({ id: 'sub-1', restaurantId: 'r-1', renewalActive: true, joinedAt: new Date(), createdAt: new Date(), updatedAt: new Date() }),
   };
   const pixAvailabilityExceptionRepository = { findByObligationId: jest.fn().mockResolvedValue(null) };
-  const orderRepository = { findDeliveredByRestaurantBetween: jest.fn().mockResolvedValue([]) };
+  const orderRepository = { findBillableByRestaurantBetween: jest.fn().mockResolvedValue([]) };
 
   const billingPayerService = new BillingPayerService({ billingPayerRepository, asaasClient: { createCustomer: jest.fn() } } as never);
   jest.spyOn(billingPayerService, 'completePayer').mockResolvedValue({ id: 'payer-1' } as never);
@@ -61,18 +61,26 @@ function setup(overrides: { obligations?: ISubscriptionObligation[] } = {}) {
   jest.spyOn(annualSubscriptionService, 'subscribe').mockResolvedValue({ subscription: { id: 'sub-1' } as never, obligation: buildObligation() });
   jest.spyOn(annualSubscriptionService, 'cancelRenewal').mockResolvedValue({ id: 'sub-1', renewalActive: false } as never);
   jest.spyOn(annualSubscriptionService, 'withdrawUnpaidAnnual').mockResolvedValue(undefined);
+  jest.spyOn(annualSubscriptionService, 'findCurrent').mockResolvedValue(null);
+  jest.spyOn(annualSubscriptionService, 'reactivateRenewal').mockResolvedValue({ subscription: { id: 'sub-1', renewalActive: true } as never, coverageEnd: new Date('2027-11-27T03:00:00Z') });
 
   const reconciliationService = new ReconciliationService({} as never);
   jest.spyOn(reconciliationService, 'reconcile').mockResolvedValue(undefined);
 
+  const obligationIssuanceService = { issuePending: jest.fn().mockResolvedValue(undefined) };
+  const platformBillingCycleService = { recomputeAndPersist: jest.fn().mockResolvedValue(undefined) };
+  const restaurantRepository = {
+    findById: jest.fn().mockResolvedValue({ name: 'Pizzaria Teste', phone: '5585999990000', address: { street: 'Rua A', number: '1', neighborhood: 'Centro', city: 'Fortaleza', state: 'CE', zipCode: '60000000' } }),
+  };
   const restaurantOperatorMiddlewareWithoutBillingGuard = jest.fn();
   const { application, routes } = buildFakeApplication();
   new PlatformBillingController({
     restaurantOperatorMiddlewareWithoutBillingGuard, billingSettingsRepository, billingPayerRepository, obligationRepository,
     annualSubscriptionRepository, pixAvailabilityExceptionRepository, billingPayerService, annualSubscriptionService, reconciliationService, orderRepository,
+    obligationIssuanceService, restaurantRepository, platformBillingCycleService,
   } as never).initializeRoutes(application);
 
-  return { routes, obligationRepository, annualSubscriptionRepository, annualSubscriptionService, reconciliationService, billingPayerService };
+  return { routes, obligationRepository, annualSubscriptionRepository, annualSubscriptionService, reconciliationService, billingPayerService, billingPayerRepository, obligationIssuanceService, restaurantRepository, platformBillingCycleService };
 }
 
 describe('PlatformBillingController (specs/0175-cobranca-assinatura-asaas)', () => {
@@ -165,6 +173,47 @@ describe('PlatformBillingController (specs/0175-cobranca-assinatura-asaas)', () 
     expect(json).toHaveBeenCalledWith(201, expect.anything());
   });
 
+  it('specs/0175 T056: contratar o anual já dispara a emissão do Pix daquela loja (sem esperar o ciclo)', async () => {
+    const { routes, obligationIssuanceService } = setup();
+    const json = jest.fn();
+
+    await runChain(routes['POST /restaurants/me/billing/annual/subscribe'], { restaurantId: 'r-1', operatorRole: 'dono' as never, user: { uid: 'u-1' } }, { json });
+
+    expect(json).toHaveBeenCalledWith(201, expect.anything());
+    expect(obligationIssuanceService.issuePending).toHaveBeenCalledWith(expect.any(Date), 'r-1');
+  });
+
+  it('specs/0175 T056: falha na emissão imediata não derruba a contratação (fica pro ciclo)', async () => {
+    const { routes, obligationIssuanceService } = setup();
+    obligationIssuanceService.issuePending.mockRejectedValue(new Error('Asaas fora'));
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const json = jest.fn();
+
+    await runChain(routes['POST /restaurants/me/billing/annual/subscribe'], { restaurantId: 'r-1', operatorRole: 'dono' as never, user: { uid: 'u-1' } }, { json });
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(json).toHaveBeenCalledWith(201, expect.anything());
+    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('emissão imediata'), expect.any(Error));
+    errorSpy.mockRestore();
+  });
+
+  it('specs/0175 T050: contratar o anual sem pagador completo é recusado (409) e nada é criado', async () => {
+    const { routes, annualSubscriptionService, billingPayerRepository, obligationIssuanceService } = setup();
+    billingPayerRepository.findByRestaurantId.mockResolvedValue(null);
+
+    await expect(
+      runChain(routes['POST /restaurants/me/billing/annual/subscribe'], { restaurantId: 'r-1', operatorRole: 'dono' as never }, { json: jest.fn() }),
+    ).rejects.toMatchObject({ statusCode: 409 });
+    expect(annualSubscriptionService.subscribe).not.toHaveBeenCalled();
+    expect(obligationIssuanceService.issuePending).not.toHaveBeenCalled();
+
+    billingPayerRepository.findByRestaurantId.mockResolvedValue({ id: 'payer-1', restaurantId: 'r-1' });
+    await expect(
+      runChain(routes['POST /restaurants/me/billing/annual/subscribe'], { restaurantId: 'r-1', operatorRole: 'dono' as never }, { json: jest.fn() }),
+    ).rejects.toMatchObject({ statusCode: 409 });
+    expect(annualSubscriptionService.subscribe).not.toHaveBeenCalled();
+  });
+
   it('adesão duplicada vira 409', async () => {
     const { routes, annualSubscriptionService } = setup();
     jest.spyOn(annualSubscriptionService, 'subscribe').mockRejectedValue(new AnnualAdhesionAlreadyActiveError());
@@ -201,12 +250,46 @@ describe('PlatformBillingController (specs/0175-cobranca-assinatura-asaas)', () 
     expect(json).toHaveBeenCalledWith(200, { kind: 'withdrawn' });
   });
 
+  it('T062: desistir de um anual VENCIDO recalcula e grava o acesso na hora (libera sem esperar o ciclo)', async () => {
+    const overdueAnnual = buildObligation({ status: 'overdue' });
+    const { routes, obligationRepository, annualSubscriptionService, platformBillingCycleService } = setup({ obligations: [overdueAnnual] });
+    obligationRepository.findById.mockResolvedValue(overdueAnnual);
+
+    await runChain(routes['POST /restaurants/me/billing/annual/cancel'], { restaurantId: 'r-1', operatorRole: 'dono' as never, user: { uid: 'u-1', email: 'dono@primepizza.com' } }, { json: jest.fn() });
+
+    expect(platformBillingCycleService.recomputeAndPersist).toHaveBeenCalledWith('r-1', expect.any(Date));
+    expect((annualSubscriptionService.withdrawUnpaidAnnual as jest.Mock).mock.invocationCallOrder[0])
+      .toBeLessThan(platformBillingCycleService.recomputeAndPersist.mock.invocationCallOrder[0]);
+  });
+
   it('REQ-33: Gerente/Caixa não cancelam a assinatura anual (403)', async () => {
     const { routes } = setup();
 
     await expect(
       runChain(routes['POST /restaurants/me/billing/annual/cancel'], { restaurantId: 'r-1', operatorRole: 'financeiro' as never }, { json: jest.fn() }),
     ).rejects.toMatchObject({ statusCode: 403 });
+  });
+
+  it('T060: sem pagador cadastrado, o resumo traz a sugestão a partir do perfil + e-mail de quem está logado', async () => {
+    const { routes, billingPayerRepository } = setup();
+    billingPayerRepository.findByRestaurantId.mockResolvedValue(null);
+    const json = jest.fn();
+
+    await runChain(routes['GET /restaurants/me/billing/summary'], { restaurantId: 'r-1', operatorRole: 'dono' as never, user: { uid: 'u-1', email: 'dono@exemplo.com' } } as never, { json });
+
+    expect(json).toHaveBeenCalledWith(200, expect.objectContaining({
+      payerSuggestion: expect.objectContaining({ legalName: 'Pizzaria Teste', email: 'dono@exemplo.com', phone: '85999990000', address: expect.objectContaining({ street: 'Rua A', zipCode: '60000000' }) }),
+    }));
+  });
+
+  it('T060: com pagador já cadastrado, não manda sugestão (nem consulta o perfil)', async () => {
+    const { routes, restaurantRepository } = setup();
+    const json = jest.fn();
+
+    await runChain(routes['GET /restaurants/me/billing/summary'], { restaurantId: 'r-1', operatorRole: 'dono' as never }, { json });
+
+    expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ payerSuggestion: null }));
+    expect(restaurantRepository.findById).not.toHaveBeenCalled();
   });
 
   it('REQ-26: resumo inclui o accessStatus recalculado ao vivo (não espera o próximo ciclo)', async () => {
@@ -229,5 +312,40 @@ describe('PlatformBillingController (specs/0175-cobranca-assinatura-asaas)', () 
     await runChain(routes['GET /restaurants/me/billing/summary'], { restaurantId: 'r-1', operatorRole: 'financeiro' as never }, { json });
 
     expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ operatorRole: 'financeiro' }));
+  });
+
+  // specs/0175 REQ-37/REQ-38 — achado na homologação (28/11/2026).
+  it('AC-27: resumo devolve a assinatura com a renovação cancelada e o fim do ano pago', async () => {
+    const { routes, annualSubscriptionService } = setup();
+    const cancelled = { id: 'sub-1', restaurantId: 'r-1', renewalActive: false, joinedAt: new Date(), createdAt: new Date(), updatedAt: new Date() };
+    const coverageEnd = new Date('2027-11-27T03:00:00Z');
+    jest.spyOn(annualSubscriptionService, 'findCurrent').mockResolvedValue({ subscription: cancelled, coverageEnd });
+    const json = jest.fn();
+
+    await runChain(routes['GET /restaurants/me/billing/summary'], { restaurantId: 'r-1', operatorRole: 'dono' as never }, { json });
+
+    expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ annualSubscription: cancelled, annualCoverageEnd: coverageEnd }));
+  });
+
+  it('AC-28: POST annual/reactivate (Dono) religa a renovação', async () => {
+    const { routes, annualSubscriptionService } = setup();
+    const json = jest.fn();
+
+    await runChain(routes['POST /restaurants/me/billing/annual/reactivate'], { restaurantId: 'r-1', operatorRole: 'dono' as never, user: { uid: 'u-1' } }, { json });
+
+    expect(annualSubscriptionService.reactivateRenewal).toHaveBeenCalledWith('r-1', expect.any(Date));
+    expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ accessUntil: new Date('2027-11-27T03:00:00Z') }));
+  });
+
+  it('AC-28: reativar sem renovação cancelada/ano pago vira 409; Gerente/Caixa não reativam (403)', async () => {
+    const { routes, annualSubscriptionService } = setup();
+    jest.spyOn(annualSubscriptionService, 'reactivateRenewal').mockRejectedValue(new AnnualRenewalNotReactivatableError());
+
+    await expect(
+      runChain(routes['POST /restaurants/me/billing/annual/reactivate'], { restaurantId: 'r-1', operatorRole: 'dono' as never }, { json: jest.fn() }),
+    ).rejects.toMatchObject({ statusCode: 409 });
+    await expect(
+      runChain(routes['POST /restaurants/me/billing/annual/reactivate'], { restaurantId: 'r-1', operatorRole: 'financeiro' as never }, { json: jest.fn() }),
+    ).rejects.toMatchObject({ statusCode: 403 });
   });
 });

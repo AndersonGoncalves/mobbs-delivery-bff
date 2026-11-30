@@ -3,6 +3,12 @@ import { IOrderRepository } from '../repositories/order.repository.interface';
 import { IPaymentRepository } from '../repositories/payment.repository.interface';
 import { IRestaurantRepository } from '../../../restaurants/domain/repositories/restaurant.repository.interface';
 import { IWhatsAppNotificationService } from '../../../notifications/domain/services/i-whatsapp-notification.service';
+import { isPaidBeforeDelivery } from '../is-paid-before-delivery';
+
+/** specs/0042 T024 — recálculo da faixa de faturamento (`RecomputeRestaurantBillingUseCase`). */
+export interface RestaurantBillingRecomputer {
+  call(restaurantId: string): Promise<void>;
+}
 
 /**
  * specs/0140-confirmacao-automatica-pix REQ-1 (renomeado de `ConfirmPixPaymentService` em
@@ -36,6 +42,7 @@ export class ConfirmOnlinePaymentService {
     private readonly orderRepository: IOrderRepository,
     private readonly restaurantRepository: IRestaurantRepository,
     private readonly whatsAppNotificationService: IWhatsAppNotificationService,
+    private readonly recomputeRestaurantBilling?: RestaurantBillingRecomputer,
   ) {}
 
   async confirm(order: IOrder, options: { manual?: boolean } = {}): Promise<{ order: IOrder; payment: IPayment }> {
@@ -61,6 +68,13 @@ export class ConfirmOnlinePaymentService {
         void this.whatsAppNotificationService.sendOrderStatusUpdate(updatedOrder).catch((error) => {
           console.error(`[whatsapp] erro inesperado enviando confirmação automática do pedido ${updatedOrder.id}:`, error);
         });
+        // Pedido pago antes da entrega passa a contar no faturamento na confirmação (mesma regra do
+        // caixa) — recalcula a faixa já aqui, sem esperar a entrega.
+        if (this.recomputeRestaurantBilling && updatedOrder.orderType !== 'table' && isPaidBeforeDelivery(updatedOrder)) {
+          void this.recomputeRestaurantBilling.call(updatedOrder.restaurantId).catch((error) => {
+            console.error(`[billing] falha ao recalcular faturamento do restaurante ${updatedOrder.restaurantId}:`, error);
+          });
+        }
       }
     }
 

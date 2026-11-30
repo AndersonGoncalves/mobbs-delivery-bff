@@ -1,8 +1,29 @@
 import type { IBillingPayer, IBillingPayerAddress } from '../entities/billing-payer.entity';
 import type { IBillingPayerRepository } from '../repositories/billing-payer.repository.interface';
 
+export interface PlatformAsaasCustomerDetails {
+  email: string;
+  mobilePhone: string;
+  postalCode: string;
+  address: string;
+  addressNumber: string;
+  province: string;
+}
+
 export interface PlatformAsaasCustomerClient {
-  createCustomer(name: string, cpfCnpj: string): Promise<{ id: string }>;
+  createCustomer(name: string, cpfCnpj: string, details?: PlatformAsaasCustomerDetails): Promise<{ id: string }>;
+  updateCustomer(customerId: string, name: string, cpfCnpj: string, details?: PlatformAsaasCustomerDetails): Promise<void>;
+}
+
+function toAsaasDetails(input: CompletePayerInput): PlatformAsaasCustomerDetails {
+  return {
+    email: input.email,
+    mobilePhone: input.phone,
+    postalCode: input.address.zipCode,
+    address: input.address.street,
+    addressNumber: input.address.number,
+    province: input.address.neighborhood,
+  };
 }
 
 export interface CompletePayerInput {
@@ -37,7 +58,16 @@ export class BillingPayerService {
 
   async completePayer(restaurantId: string, input: CompletePayerInput, now: Date): Promise<IBillingPayer> {
     const existing = await this.deps.billingPayerRepository.findByRestaurantId(restaurantId);
-    const asaasCustomerId = existing?.asaasCustomerId ?? (await this.deps.asaasClient.createCustomer(input.legalName, input.document)).id;
+    // specs/0175 T060 — já existe cliente no Asaas: "Alterar dados" atualiza ele lá ANTES de gravar
+    // aqui (se o Asaas recusar, nada muda localmente). Antes só nome/documento iam ao Asaas, na criação.
+    const details = toAsaasDetails(input);
+    let asaasCustomerId: string;
+    if (existing?.asaasCustomerId) {
+      await this.deps.asaasClient.updateCustomer(existing.asaasCustomerId, input.legalName, input.document, details);
+      asaasCustomerId = existing.asaasCustomerId;
+    } else {
+      asaasCustomerId = (await this.deps.asaasClient.createCustomer(input.legalName, input.document, details)).id;
+    }
 
     return this.deps.billingPayerRepository.save(restaurantId, {
       asaasCustomerId,

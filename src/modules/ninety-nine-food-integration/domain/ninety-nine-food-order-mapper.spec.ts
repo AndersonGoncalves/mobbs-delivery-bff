@@ -1,4 +1,4 @@
-import { mapNinetyNineFoodOrderToNewOrderInput, NinetyNineFoodOrderInfo } from './ninety-nine-food-order-mapper';
+import { mapNinetyNineFoodOrderToNewOrderInput, NinetyNineFoodOrderInfo, parsePoiAddress } from './ninety-nine-food-order-mapper';
 
 function buildOrderInfo(overrides: Partial<NinetyNineFoodOrderInfo> = {}): NinetyNineFoodOrderInfo {
   return {
@@ -33,15 +33,16 @@ describe('mapNinetyNineFoodOrderToNewOrderInput (specs/0122-integracao-99food RE
       source: '99food',
       ninetyNineFoodOrderId: '5764656197621845665',
       deliveryAddress: 'R. Congonhas, 405 - Belo Horizonte - MG',
-      subtotal: 2000,
-      deliveryFee: 500,
+      // specs/0122 T018 — a 99Food manda centavos: 2000 = R$ 20,00.
+      subtotal: 20,
+      deliveryFee: 5,
       discount: 0,
-      total: 2500,
+      total: 25,
       paymentMethod: 'creditCardOnline',
       notes: 'sem cebola',
     });
     expect(input.items).toEqual([
-      { id: 'item-1', productId: 'item-1', productName: 'X-Burguer', quantity: 2, unitPrice: 1000, notes: 'sem cebola' },
+      { id: 'item-1', productId: 'item-1', productName: 'X-Burguer', quantity: 2, unitPrice: 10, notes: 'sem cebola' },
     ]);
   });
 
@@ -58,7 +59,7 @@ describe('mapNinetyNineFoodOrderToNewOrderInput (specs/0122-integracao-99food RE
 
     const input = mapNinetyNineFoodOrderToNewOrderInput(orderInfo, 'restaurant-1', 'customer-1');
 
-    expect(input.total).toBe(2300);
+    expect(input.total).toBe(23);
   });
 
   it('sem real_pay_price nem customer_need_paying_money, usa order_price como total', () => {
@@ -66,7 +67,7 @@ describe('mapNinetyNineFoodOrderToNewOrderInput (specs/0122-integracao-99food RE
 
     const input = mapNinetyNineFoodOrderToNewOrderInput(orderInfo, 'restaurant-1', 'customer-1');
 
-    expect(input.total).toBe(2000);
+    expect(input.total).toBe(20);
   });
 
   it('soma items_discount + delivery_discount em discount', () => {
@@ -74,7 +75,7 @@ describe('mapNinetyNineFoodOrderToNewOrderInput (specs/0122-integracao-99food RE
 
     const input = mapNinetyNineFoodOrderToNewOrderInput(orderInfo, 'restaurant-1', 'customer-1');
 
-    expect(input.discount).toBe(150);
+    expect(input.discount).toBe(1.5);
   });
 
   it('nunca gera um pedido de mesa (fulfillment_mode só tem 0/1)', () => {
@@ -144,6 +145,67 @@ describe('mapNinetyNineFoodOrderToNewOrderInput (specs/0122-integracao-99food RE
       const input = mapNinetyNineFoodOrderToNewOrderInput(orderInfo, 'restaurant-1', 'customer-1');
 
       expect(input.ninetyNineFoodDeliveryAddress).toBeUndefined();
+    });
+  });
+
+  // specs/0122 T018 — pedido real do sandbox (#24 da pizzaria em homologação, 30/11/2026).
+  it('converte os centavos da 99Food em reais (pedido real do sandbox)', () => {
+    const orderInfo = buildOrderInfo({
+      price: { order_price: 18500, delivery_price: 100, real_pay_price: 19299, items_discount: 0, delivery_discount: 0 },
+      order_items: [
+        { app_item_id: 'p-1', name: 'Pizza Calabresa', amount: 1, sku_price: 4700 },
+        { app_item_id: 'p-2', name: 'Pizza Margherita Especial', amount: 1, sku_price: 4500 },
+        { app_item_id: 'p-3', name: 'Pizza Atum', amount: 1, sku_price: 4200 },
+      ],
+    });
+
+    const input = mapNinetyNineFoodOrderToNewOrderInput(orderInfo, 'restaurant-1', 'customer-1');
+
+    expect(input).toMatchObject({ subtotal: 185, deliveryFee: 1, total: 192.99, discount: 0 });
+    expect(input.items.map((item) => item.unitPrice)).toEqual([47, 45, 42]);
+  });
+
+  // specs/0130 T017 — formato real do sandbox: campos estruturados presentes, mas alguns vazios (CEP).
+  describe('endereço estruturado (specs/0130 T017)', () => {
+    const POI = 'Avenida T-2, 1918 - St. Bueno, Goiânia - GO, 74215-010';
+
+    it('CEP vazio no campo próprio: completa pelo poi_address em vez de descartar o endereço', () => {
+      const input = mapNinetyNineFoodOrderToNewOrderInput(
+        buildOrderInfo({
+          receive_address: { poi_address: POI, street_name: 'Avenida T-2', street_number: '', house_number: '1918', district: 'St. Bueno', city: 'Goiânia', state: 'GO', postal_code: '', poi_lat: -16.69, poi_lng: -49.27 },
+        }),
+        'restaurant-1',
+        'customer-1',
+      );
+
+      expect(input.ninetyNineFoodDeliveryAddress).toEqual({
+        street: 'Avenida T-2', number: '1918', complement: undefined, neighborhood: 'St. Bueno', city: 'Goiânia', state: 'GO',
+        country: 'BRASIL', zipCode: '74215-010', lat: -16.69, lng: -49.27,
+      });
+    });
+
+    it('vários campos vazios: monta tudo a partir do poi_address', () => {
+      const input = mapNinetyNineFoodOrderToNewOrderInput(
+        buildOrderInfo({ receive_address: { poi_address: POI, street_name: '', district: '', city: '', state: '', postal_code: '' } }),
+        'restaurant-1',
+        'customer-1',
+      );
+
+      expect(input.ninetyNineFoodDeliveryAddress).toMatchObject({ street: 'Avenida T-2', number: '1918', neighborhood: 'St. Bueno', city: 'Goiânia', state: 'GO', zipCode: '74215-010' });
+    });
+
+    it('sem dados suficientes (nem campos nem poi_address no formato): não monta endereço', () => {
+      const input = mapNinetyNineFoodOrderToNewOrderInput(
+        buildOrderInfo({ receive_address: { poi_address: 'Endereço sendo processado', street_name: '', postal_code: '' } }),
+        'restaurant-1',
+        'customer-1',
+      );
+
+      expect(input.ninetyNineFoodDeliveryAddress).toBeUndefined();
+    });
+
+    it('parsePoiAddress lê o formato da 99 (rua, número - bairro, cidade - UF, CEP)', () => {
+      expect(parsePoiAddress(POI)).toEqual({ street: 'Avenida T-2', number: '1918', neighborhood: 'St. Bueno', city: 'Goiânia', state: 'GO', zipCode: '74215-010' });
     });
   });
 });

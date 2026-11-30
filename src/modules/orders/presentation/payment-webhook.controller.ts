@@ -8,7 +8,7 @@ import { requireOperatorRole } from '../../../shared/http/require-operator-role.
 import { IWhatsAppNotificationService } from '../../notifications/domain/services/i-whatsapp-notification.service';
 import { IRestaurantRepository } from '../../restaurants/domain/repositories/restaurant.repository.interface';
 import { IPayment } from '../domain/entities/order.entity';
-import { ConfirmOnlinePaymentService } from '../domain/services/confirm-online-payment.service';
+import { ConfirmOnlinePaymentService, RestaurantBillingRecomputer } from '../domain/services/confirm-online-payment.service';
 import { IOrderRepository } from '../domain/repositories/order.repository.interface';
 import { IPaymentRepository } from '../domain/repositories/payment.repository.interface';
 import { pixConfirmedWebhookSchema } from './orders.schemas';
@@ -33,6 +33,7 @@ export class PaymentWebhookController extends BaseRouter {
     private readonly whatsAppNotificationService: IWhatsAppNotificationService,
     private readonly paymentWebhookApiKeyMiddleware: AsyncHandler,
     private readonly restaurantOperatorMiddleware: AsyncHandler,
+    private readonly recomputeRestaurantBilling?: RestaurantBillingRecomputer,
   ) {
     super();
   }
@@ -85,6 +86,7 @@ export class PaymentWebhookController extends BaseRouter {
         this.orderRepository,
         this.restaurantRepository,
         this.whatsAppNotificationService,
+        this.recomputeRestaurantBilling,
       ).confirm(order);
 
       res.json(200, { ...updatedOrder, payment: this.toPaymentSummary(updatedPayment) });

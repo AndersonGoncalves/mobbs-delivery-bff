@@ -29,6 +29,9 @@ function toEntity(doc: ObligationLeanDocument): ISubscriptionObligation {
     pixPayload: doc.pixPayload,
     pixExpiresAt: doc.pixExpiresAt,
     refundedChargeIds: doc.refundedChargeIds,
+    partialRefundCents: doc.partialRefundCents,
+    partialRefundAcknowledgedCents: doc.partialRefundAcknowledgedCents,
+    originObligationId: doc.originObligationId,
     createdAt: doc.createdAt,
     updatedAt: doc.updatedAt,
   };
@@ -57,11 +60,12 @@ export class SubscriptionObligationMongooseRepository implements ISubscriptionOb
   // Achado de auditoria pré-produção (31/10/2026) — "painel administrativo da plataforma (1
   // query por restaurante cadastrado)": agregação ÚNICA pra TODOS os restaurantes, em vez de
   // `findOpenByRestaurantId` chamada uma vez por restaurante (`PlatformController.buildBillingRow`).
-  async getOpenSummaryByRestaurant(): Promise<Map<string, { openObligationsCount: number; totalDueCents: number; hasPendingTechnicalIssue: boolean }>> {
+  async getOpenSummaryByRestaurant(): Promise<Map<string, { openObligationsCount: number; totalDueCents: number; overdueCents: number; hasPendingTechnicalIssue: boolean }>> {
     const results = await SubscriptionObligationModel.aggregate<{
       _id: string;
       openObligationsCount: number;
       totalDueCents: number;
+      overdueCents: number;
       hasPendingTechnicalIssue: boolean;
     }>([
       { $match: { status: { $in: OPEN_STATUSES } } },
@@ -70,6 +74,8 @@ export class SubscriptionObligationMongooseRepository implements ISubscriptionOb
           _id: '$restaurantId',
           openObligationsCount: { $sum: 1 },
           totalDueCents: { $sum: '$amountCents' },
+          // specs/0175 T053 — só o que já venceu (o resto do total está "a vencer").
+          overdueCents: { $sum: { $cond: [{ $eq: ['$status', 'overdue'] }, '$amountCents', 0] } },
           hasPendingTechnicalIssue: { $max: { $eq: ['$status', 'issue_failed'] } },
         },
       },
@@ -77,9 +83,14 @@ export class SubscriptionObligationMongooseRepository implements ISubscriptionOb
     return new Map(
       results.map((result) => [
         result._id,
-        { openObligationsCount: result.openObligationsCount, totalDueCents: result.totalDueCents, hasPendingTechnicalIssue: result.hasPendingTechnicalIssue },
+        { openObligationsCount: result.openObligationsCount, totalDueCents: result.totalDueCents, overdueCents: result.overdueCents ?? 0, hasPendingTechnicalIssue: result.hasPendingTechnicalIssue },
       ]),
     );
+  }
+
+  async findAnnualNotCancelled(): Promise<ISubscriptionObligation[]> {
+    const docs = await SubscriptionObligationModel.find({ kind: { $in: ['annual-initial', 'annual-renewal'] }, status: { $ne: 'cancelled' } }).lean<ObligationLeanDocument[]>();
+    return docs.map(toEntity);
   }
 
   async findEligibleForIssuance(restaurantId?: string): Promise<ISubscriptionObligation[]> {
@@ -183,8 +194,13 @@ export class SubscriptionObligationMongooseRepository implements ISubscriptionOb
     return toEntity(doc as ObligationLeanDocument);
   }
 
+  async recordAsaasCharge(id: string, asaasChargeId: string): Promise<void> {
+    await SubscriptionObligationModel.updateOne({ _id: id }, { $set: { asaasChargeId } });
+  }
+
   async markPaid(id: string, paidAt: Date): Promise<ISubscriptionObligation> {
-    const doc = await SubscriptionObligationModel.findByIdAndUpdate(id, { $set: { status: 'paid', paidAt } }, { new: true }).lean<ObligationLeanDocument>();
+    // specs/0175 T055 — paga: o motivo de uma falha de emissão anterior não vale mais (ficava "tempo esgotado").
+    const doc = await SubscriptionObligationModel.findByIdAndUpdate(id, { $set: { status: 'paid', paidAt }, $unset: { issueFailureReason: 1 } }, { new: true }).lean<ObligationLeanDocument>();
     return toEntity(doc as ObligationLeanDocument);
   }
 
@@ -220,9 +236,32 @@ export class SubscriptionObligationMongooseRepository implements ISubscriptionOb
     return doc ? toEntity(doc) : null;
   }
 
-  async markPartiallyRefunded(id: string): Promise<ISubscriptionObligation> {
-    const doc = await SubscriptionObligationModel.findByIdAndUpdate(id, { $set: { status: 'partially_refunded' } }, { new: true }).lean<ObligationLeanDocument>();
+  async markPartiallyRefunded(id: string, refundedCents: number): Promise<ISubscriptionObligation> {
+    const doc = await SubscriptionObligationModel.findByIdAndUpdate(
+      id,
+      { $set: { status: 'partially_refunded', partialRefundCents: refundedCents } },
+      { new: true },
+    ).lean<ObligationLeanDocument>();
     return toEntity(doc as ObligationLeanDocument);
+  }
+
+  async resolvePartialRefund(id: string): Promise<ISubscriptionObligation | null> {
+    // Condicional em `partially_refunded` — duas decisões simultâneas nunca resolvem duas vezes.
+    const current = await SubscriptionObligationModel.findOne({ _id: id, status: 'partially_refunded' }).lean<ObligationLeanDocument>();
+    if (!current) return null;
+    const doc = await SubscriptionObligationModel.findOneAndUpdate(
+      { _id: id, status: 'partially_refunded' },
+      { $set: { status: 'paid', partialRefundAcknowledgedCents: current.partialRefundCents ?? 0 } },
+      { new: true },
+    ).lean<ObligationLeanDocument>();
+    return doc ? toEntity(doc) : null;
+  }
+
+  async createRefundDifference(input: {
+    restaurantId: string; originObligationId: string; tier: ISubscriptionObligation['tier']; settingsVersionId: string; amountCents: number; dueDate: Date;
+  }): Promise<ISubscriptionObligation> {
+    const doc = await SubscriptionObligationModel.create({ ...input, kind: 'refund-difference', status: 'awaiting_issue' });
+    return toEntity(doc.toObject() as ObligationLeanDocument);
   }
 
   async markCancelled(id: string): Promise<ISubscriptionObligation> {

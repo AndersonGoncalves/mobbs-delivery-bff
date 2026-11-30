@@ -1,10 +1,11 @@
 import { randomBytes } from 'crypto';
 
-import { INinetyNineFoodDeliveryAddress, IOrder, IOrderEntregaDelivery, IOrderFiscal, IOrderItem, IOrderUberDelivery, ISalesSummary, OrderStatus, OrderType, PaymentMethod } from '../../domain/entities/order.entity';
+import { INinetyNineFoodDeliveryAddress, IOrder, IOrderEntregaDelivery, IOrderFiscal, IOrderItem, IOrderIFoodDispute, IOrderUberDelivery, ISalesSummary, OrderStatus, OrderType, PaymentMethod } from '../../domain/entities/order.entity';
 import { IOrderRepository, NewOrderInput } from '../../domain/repositories/order.repository.interface';
 import { OrderCounterModel } from '../models/order-counter.mongoose.model';
 import { OrderModel } from '../models/order.mongoose.model';
 import { PaymentModel } from '../models/payment.mongoose.model';
+import { initialPaymentStatus } from '../../domain/marketplace-order';
 
 interface OrderLeanDocument {
   _id: string;
@@ -51,6 +52,8 @@ interface OrderLeanDocument {
   fiscal?: IOrderFiscal;
   uberDelivery?: IOrderUberDelivery;
   entregaDelivery?: IOrderEntregaDelivery;
+  ifoodDeliveredBy?: string;
+  ifoodDispute?: IOrderIFoodDispute;
 }
 
 function toEntity(doc: OrderLeanDocument): IOrder {
@@ -104,8 +107,27 @@ function toEntity(doc: OrderLeanDocument): IOrder {
     fiscal: doc.fiscal,
     uberDelivery: doc.uberDelivery,
     entregaDelivery: doc.entregaDelivery,
+    ifoodDeliveredBy: doc.ifoodDeliveredBy,
+    ifoodDispute: doc.ifoodDispute,
   };
 }
+
+/**
+ * Pedido que conta no faturamento do mês (faixa de cobrança, card "Faturamento do mês", painel da
+ * plataforma, fechamento mensal): entregue, OU já pago antes da entrega (Pix / cartão online do
+ * app — mesma regra de `isPaidBeforeDelivery` e do caixa, specs/0213/0234) a partir da
+ * confirmação. Pedido de mesa segue só por "entregue" (fechamento da comanda); cancelado nunca entra.
+ */
+const BILLABLE_ORDER_FILTER = {
+  $or: [
+    { status: 'entregue' },
+    {
+      status: { $in: ['confirmado', 'emPreparo', 'saiuParaEntrega'] },
+      orderType: { $ne: 'table' },
+      $or: [{ paymentMethod: 'pix' }, { paymentMethod: 'creditCardOnline', source: { $in: [null] } }],
+    },
+  ],
+};
 
 export class OrderMongooseRepository implements IOrderRepository {
   async create(input: NewOrderInput): Promise<IOrder> {
@@ -124,6 +146,7 @@ export class OrderMongooseRepository implements IOrderRepository {
       orderType: input.orderType,
       source: input.source,
       ninetyNineFoodOrderId: input.ninetyNineFoodOrderId,
+      ifoodDeliveredBy: input.ifoodDeliveredBy,
       ninetyNineFoodDeliveryAddress: input.ninetyNineFoodDeliveryAddress,
       keetaOrderViewId: input.keetaOrderViewId,
       operatorId: input.operatorId,
@@ -159,7 +182,8 @@ export class OrderMongooseRepository implements IOrderRepository {
         orderId: doc.id,
         method: input.paymentMethod,
         cardBrand: input.cardBrand,
-        status: 'pendente',
+        // specs/0090 T016 — pedido de marketplace (iFood/99Food/Keeta) já chega pago pela plataforma.
+        status: initialPaymentStatus(input),
         amount: input.total,
       });
     }
@@ -216,6 +240,15 @@ export class OrderMongooseRepository implements IOrderRepository {
     return toEntity(doc as OrderLeanDocument);
   }
 
+  async transitionStatus(id: string, from: OrderStatus, to: OrderStatus, changedBy?: string, reason?: string): Promise<IOrder | null> {
+    const doc = await OrderModel.findOneAndUpdate(
+      { _id: id, status: from },
+      { $set: { status: to }, $push: { statusHistory: { status: to, changedAt: new Date(), changedBy, reason } } },
+      { new: true },
+    ).lean<OrderLeanDocument>();
+    return doc ? toEntity(doc) : null;
+  }
+
   async assignDeliveryMotoboy(id: string, motoboy?: { id: string; name: string }): Promise<IOrder> {
     const update = motoboy ? { $set: { deliveryMotoboy: motoboy } } : { $unset: { deliveryMotoboy: 1 } };
     const doc = await OrderModel.findByIdAndUpdate(id, update, { new: true }).lean<OrderLeanDocument>();
@@ -225,6 +258,11 @@ export class OrderMongooseRepository implements IOrderRepository {
   async updateFiscal(id: string, fiscal: IOrderFiscal): Promise<IOrder> {
     const doc = await OrderModel.findByIdAndUpdate(id, { $set: { fiscal } }, { new: true }).lean<OrderLeanDocument>();
     return toEntity(doc as OrderLeanDocument);
+  }
+
+  async updateIFoodDispute(id: string, ifoodDispute: IOrderIFoodDispute): Promise<IOrder | null> {
+    const doc = await OrderModel.findByIdAndUpdate(id, { $set: { ifoodDispute } }, { new: true }).lean<OrderLeanDocument>();
+    return doc ? toEntity(doc) : null;
   }
 
   async updateUberDelivery(id: string, uberDelivery: IOrderUberDelivery): Promise<IOrder> {
@@ -331,13 +369,13 @@ export class OrderMongooseRepository implements IOrderRepository {
 
   // Achado crítico de auditoria pré-produção (31/10/2026) — "painel da plataforma: 1 query
   // completa por restaurante + soma em JS": agregação ÚNICA pra TODOS os restaurantes, em vez
-  // de `findDeliveredByRestaurantBetween` chamada uma vez por restaurante só pra somar `total`
+  // de `findBillableByRestaurantBetween` chamada uma vez por restaurante só pra somar `total`
   // em JS (`PlatformController.buildRow`/`buildRows`). `$round` arredonda cada pedido pra
   // centavos ANTES do `$sum` — mesmo papel de `Math.round` por pedido em `sumRevenueCents`
   // (`billing.ts`), nunca soma os `total` crus e arredonda só no final.
   async getMonthlyRevenueCentsByRestaurant(start: Date, end: Date): Promise<Map<string, number>> {
     const results = await OrderModel.aggregate<{ _id: string; revenueCents: number }>([
-      { $match: { status: 'entregue', createdAt: { $gte: start, $lt: end } } },
+      { $match: { ...BILLABLE_ORDER_FILTER, createdAt: { $gte: start, $lt: end } } },
       { $group: { _id: '$restaurantId', revenueCents: { $sum: { $round: [{ $multiply: ['$total', 100] }, 0] } } } },
     ]);
     return new Map(results.map((result) => [result._id, result.revenueCents]));
@@ -353,8 +391,8 @@ export class OrderMongooseRepository implements IOrderRepository {
     return new Map(results.map((result) => [result._id, result.lastDeliveredAt]));
   }
 
-  async findDeliveredByRestaurantBetween(restaurantId: string, start: Date, end: Date): Promise<IOrder[]> {
-    const docs = await OrderModel.find({ restaurantId, status: 'entregue', createdAt: { $gte: start, $lt: end } })
+  async findBillableByRestaurantBetween(restaurantId: string, start: Date, end: Date): Promise<IOrder[]> {
+    const docs = await OrderModel.find({ restaurantId, ...BILLABLE_ORDER_FILTER, createdAt: { $gte: start, $lt: end } })
       .sort({ createdAt: 1 })
       .lean<OrderLeanDocument[]>();
     return docs.map(toEntity);
@@ -563,11 +601,12 @@ export class OrderMongooseRepository implements IOrderRepository {
    * `saiuParaEntrega`/`entregue`) ou sido cancelado depois; quem consome decide o que fazer com
    * cada caso a partir do `status` atual devolvido.
    */
-  async findConfirmedPixSalesBetween(restaurantId: string, from: Date, to: Date): Promise<IOrder[]> {
+  async findPaidBeforeDeliverySalesBetween(restaurantId: string, from: Date, to: Date): Promise<IOrder[]> {
     const docs = await OrderModel.find({
       restaurantId,
       orderType: { $ne: 'table' },
-      paymentMethod: 'pix',
+      // specs/0234 — mesma regra de `isPaidBeforeDelivery`: Pix, ou cartão online do app (sem `source`).
+      $or: [{ paymentMethod: 'pix' }, { paymentMethod: 'creditCardOnline', source: { $in: [null] } }],
       statusHistory: { $elemMatch: { status: 'confirmado', changedAt: { $gte: from, $lt: to } } },
     }).lean<OrderLeanDocument[]>();
     return docs.map(toEntity);

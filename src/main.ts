@@ -368,6 +368,7 @@ const annualSubscriptionService = new AnnualSubscriptionService({
   annualSubscriptionRepository,
   obligationRepository,
   closeMonthlyBillingService,
+  asaasClient: platformAsaasClient,
 });
 const obligationIssuanceService = new ObligationIssuanceService({
   obligationRepository,
@@ -406,6 +407,9 @@ const ifoodPollingWorker = new IFoodPollingWorker(
   orderRepository,
   ifoodAuthService,
   ifoodClient,
+  // specs/0235 REQ-5 — sincroniza status vindos do iFood (sem chamar o iFood de volta). `ordersController`
+  // é declarado mais abaixo; a função só roda depois do boot, quando o worker começa.
+  { applyMarketplaceStatus: (orderId, target, reason) => ordersController.applyMarketplaceStatus(orderId, target, reason) },
 );
 // specs/0122-integracao-99food — diferente do iFood acima: modelo é webhook (não polling), por
 // isso não há worker aqui, só o cliente/serviço de auth compartilhados entre os 2 controllers
@@ -474,6 +478,16 @@ const uberDeliveryDispatchService = new UberDeliveryDispatchService(
   new UberDirectClient(environment.uberDirect.testMode),
 );
 
+// specs/0042 — usado pelo `OrdersController` (entrega/confirmação) e pelos webhooks de pagamento
+// (confirmação automática de Pix/cartão online, que conta no faturamento já na confirmação).
+const recomputeRestaurantBilling = new RecomputeRestaurantBillingUseCase({
+  restaurantRepository,
+  orderRepository,
+  notifier: new BillingNotifier(whatsAppConnectionService),
+  billingSettingsRepository,
+  annualSubscriptionRepository,
+});
+
 // specs/0121-integracao-uber-entregas REQ-6 — `UberDeliveryWebhookController` precisa chamar
 // `ordersController.markDeliveredViaExternalCourier` (reusa os mesmos efeitos colaterais do PATCH
 // /status), por isso a instância é guardada numa constante em vez de criada só dentro do array
@@ -492,14 +506,8 @@ const ordersController = new OrdersController(
   // specs/0137-papeis-garcom-motoboy REQ-6 — atribuição de motoboy ao pedido agora valida
   // contra `RestaurantOperator` (papel `motoboy`), não mais contra `IMotoboyRepository`.
   restaurantOperatorRepository,
-  // specs/0042 — faixa de faturamento recalculada a cada pedido entregue.
-  new RecomputeRestaurantBillingUseCase({
-    restaurantRepository,
-    orderRepository,
-    notifier: new BillingNotifier(whatsAppConnectionService),
-    billingSettingsRepository,
-    annualSubscriptionRepository,
-  }),
+  // specs/0042 — faixa de faturamento recalculada a cada pedido entregue (e na confirmação de pedido já pago).
+  recomputeRestaurantBilling,
   new RestaurantTableMongooseRepository(),
   rawMaterialRepository,
   blockedCustomerRepository,
@@ -620,14 +628,15 @@ server
       whatsAppNotificationService,
       buildPaymentWebhookApiKeyMiddleware(restaurantRepository),
       restaurantOperatorMiddleware,
+      recomputeRestaurantBilling,
     ),
     // specs/0101-integracao-asaas (fase 1) — cobrança de Pix via gateway real.
     new AsaasOnboardingController(restaurantRepository, restaurantOperatorMiddleware, platformConfigRepository),
-    new AsaasWebhookController(orderRepository, paymentRepository, restaurantRepository, whatsAppNotificationService),
+    new AsaasWebhookController(orderRepository, paymentRepository, restaurantRepository, whatsAppNotificationService, recomputeRestaurantBilling),
     // specs/0170-integracao-mercado-pago — cobrança de cartão de crédito via Checkout Pro.
     new MercadoPagoOAuthController(restaurantRepository, restaurantOperatorMiddleware, paymentRepository, platformConfigRepository),
     new InstagramAutomationController(restaurantRepository, instagramPostRepository, restaurantOperatorMiddleware),
-    new MercadoPagoWebhookController(orderRepository, paymentRepository, restaurantRepository, whatsAppNotificationService),
+    new MercadoPagoWebhookController(orderRepository, paymentRepository, restaurantRepository, whatsAppNotificationService, recomputeRestaurantBilling),
     // specs/0106 — painel da plataforma, restrito à lista PLATFORM_ADMIN_EMAILS.
     new PlatformController(
       restaurantRepository,
@@ -699,6 +708,9 @@ server
       annualSubscriptionService,
       reconciliationService,
       orderRepository,
+      obligationIssuanceService,
+      restaurantRepository,
+      platformBillingCycleService,
     }),
     new PlatformBillingWebhookController({
       obligationRepository,
@@ -706,6 +718,7 @@ server
       platformBillingCycleService,
       webhookToken: environment.platformBilling.webhookToken ?? '',
       observers: [resellerCommissionObligationObserver],
+      reconciliationService,
     }),
     // specs/0113-parametrizacao-faixas-cobranca.
     new BillingSettingsController(
@@ -809,6 +822,8 @@ server
       ninetyNineFoodEntregaDispatchService,
       ninetyNineFoodClient,
       restaurantOperatorMiddleware,
+      // specs/0130 T019 — renova o auth_token da loja antes das chamadas do 99 Entrega.
+      ninetyNineFoodAuthService,
     ),
     // specs/0212-integracao-keeta REQ-1/REQ-2.
     new KeetaOnboardingController(

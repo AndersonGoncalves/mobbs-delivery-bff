@@ -12,11 +12,21 @@ import { fetchWithTimeout } from '../../../shared/utils/fetch-with-timeout';
  * `FacebookGraphClient.createMediaContainer`: uma única instância é compartilhada (injetada),
  * já que o token muda por restaurante/credencial, não por processo do BFF.
  */
+/** specs/0090 T017 — motivo de cancelamento aceito pelo iFood (`cancelCodeId`/`description`). */
+export interface IFoodCancellationReason {
+  code: string;
+  description: string;
+}
+
 export interface IFoodEvent {
   id: string;
   code: string;
+  /** specs/0235 — código por extenso (`HANDSHAKE_DISPUTE`, `CANCELLED`...). */
+  fullCode?: string;
   orderId: string;
   createdAt: string;
+  /** specs/0235 — dados extras do evento (ex.: a negociação de cancelamento em `HANDSHAKE_DISPUTE`). */
+  metadata?: Record<string, unknown>;
 }
 
 export interface IFoodOrderCustomer {
@@ -37,6 +47,8 @@ export interface IFoodOrderItem {
 }
 
 export interface IFoodOrderDelivery {
+  /** specs/0235 — `IFOOD` (entregador do iFood) ou `MERCHANT` (o próprio restaurante). */
+  deliveredBy?: string;
   deliveryAddress?: {
     formattedAddress?: string;
     streetName?: string;
@@ -113,9 +125,43 @@ export class IFoodClient {
     await this.request(accessToken, 'POST', `/order/v1.0/orders/${orderId}/confirm`);
   }
 
+  /** specs/0090 T017 — `GET /order/v1.0/orders/:id/cancellationReasons`: motivos de cancelamento
+   * aceitos pelo iFood PARA ESTE pedido (a lista varia por pedido). */
+  async getCancellationReasons(accessToken: string, orderId: string): Promise<IFoodCancellationReason[]> {
+    const result = await this.request<{ cancelCodeId: string; description: string }[] | null>(
+      accessToken,
+      'GET',
+      `/order/v1.0/orders/${orderId}/cancellationReasons`,
+    );
+    return (result ?? []).map((reason) => ({ code: reason.cancelCodeId, description: reason.description }));
+  }
+
   /** `POST /order/v1.0/orders/:id/requestCancellation` — cancelamento do operador propagado pro
-   * iFood, com motivo (REQ-6). */
-  async requestCancellation(accessToken: string, orderId: string, reason: string): Promise<void> {
-    await this.request(accessToken, 'POST', `/order/v1.0/orders/${orderId}/requestCancellation`, { reason });
+   * iFood, com motivo (REQ-6). specs/0090 T017 — o iFood exige `cancellationCode` (um dos códigos de
+   * `getCancellationReasons`); sem ele responde 400 "cancellationCode is required". */
+  async requestCancellation(accessToken: string, orderId: string, reason: string, cancellationCode: string): Promise<void> {
+    await this.request(accessToken, 'POST', `/order/v1.0/orders/${orderId}/requestCancellation`, { reason, cancellationCode });
+  }
+
+  /** specs/0235 REQ-1 — `POST /order/v1.0/orders/:id/readyToPickup`: pedido pronto (retirada ou coleta). */
+  async readyToPickup(accessToken: string, orderId: string): Promise<void> {
+    await this.request(accessToken, 'POST', `/order/v1.0/orders/${orderId}/readyToPickup`);
+  }
+
+  /** specs/0235 REQ-1 — `POST /order/v1.0/orders/:id/dispatch`: saiu para entrega (entrega própria),
+   * sempre depois de `readyToPickup`. */
+  async dispatch(accessToken: string, orderId: string): Promise<void> {
+    await this.request(accessToken, 'POST', `/order/v1.0/orders/${orderId}/dispatch`);
+  }
+
+  /** specs/0235 REQ-3 — `POST /order/v1.0/disputes/:id/accept`: aceita a negociação (cancelamento).
+   * `reason` só quando o evento trouxe `acceptCancellationReasons` (e precisa ser um deles). */
+  async acceptDispute(accessToken: string, disputeId: string, reason?: string): Promise<void> {
+    await this.request(accessToken, 'POST', `/order/v1.0/disputes/${disputeId}/accept`, reason ? { reason } : undefined);
+  }
+
+  /** specs/0235 REQ-3 — `POST /order/v1.0/disputes/:id/reject`: recusa a negociação, com motivo. */
+  async rejectDispute(accessToken: string, disputeId: string, reason: string): Promise<void> {
+    await this.request(accessToken, 'POST', `/order/v1.0/disputes/${disputeId}/reject`, { reason });
   }
 }

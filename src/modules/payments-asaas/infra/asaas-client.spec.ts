@@ -50,6 +50,36 @@ describe('AsaasClient (specs/0101-integracao-asaas, fase 1)', () => {
     expect(result).toEqual({ id: 'cus_1' });
   });
 
+  it('createCustomer com detalhes: envia contato/endereço e desliga as notificações do Asaas (specs/0175 T060)', async () => {
+    mockFetchOnce(200, { id: 'cus_1' });
+    const details = { email: 'a@b.com', mobilePhone: '85999990000', postalCode: '60320360', address: 'Rua X', addressNumber: '5', province: 'Ellery' };
+
+    await client.createCustomer('Ana', '12345678900', details);
+
+    const [, options] = (global.fetch as jest.Mock).mock.calls[0];
+    expect(JSON.parse(options.body)).toEqual({ name: 'Ana', cpfCnpj: '12345678900', ...details, notificationDisabled: true });
+  });
+
+  it('updateCustomer: POST /customers/:id com todos os dados (specs/0175 T060)', async () => {
+    mockFetchOnce(200, { id: 'cus_1' });
+    const details = { email: 'a@b.com', mobilePhone: '85999990000', postalCode: '60320360', address: 'Rua X', addressNumber: '5', province: 'Ellery' };
+
+    await client.updateCustomer('cus_1', 'Ana Ltda', '12345678900', details);
+
+    const [url, options] = (global.fetch as jest.Mock).mock.calls[0];
+    expect(url).toBe('https://api-sandbox.asaas.com/v3/customers/cus_1');
+    expect(options.method).toBe('POST');
+    expect(JSON.parse(options.body)).toEqual({ name: 'Ana Ltda', cpfCnpj: '12345678900', ...details, notificationDisabled: true });
+  });
+
+  it('deletePayment: DELETE /payments/:id (specs/0175 T061)', async () => {
+    mockFetchOnce(200, { deleted: true, id: 'pay_1' });
+
+    await client.deletePayment('pay_1');
+
+    expect(global.fetch).toHaveBeenCalledWith('https://api-sandbox.asaas.com/v3/payments/pay_1', expect.objectContaining({ method: 'DELETE' }));
+  });
+
   it('createPixCharge: POST /payments com billingType PIX e externalReference', async () => {
     mockFetchOnce(200, { id: 'pay_1', status: 'PENDING' });
 
@@ -58,6 +88,15 @@ describe('AsaasClient (specs/0101-integracao-asaas, fase 1)', () => {
     const [, options] = (global.fetch as jest.Mock).mock.calls[0];
     expect(JSON.parse(options.body)).toEqual({ customer: 'cus_1', billingType: 'PIX', value: 30, dueDate: '2026-10-22', externalReference: 'o-1' });
     expect(result).toEqual({ id: 'pay_1', status: 'PENDING' });
+  });
+
+  it('createPixCharge: envia a descrição quando informada (specs/0175 T059)', async () => {
+    mockFetchOnce(200, { id: 'pay_1', status: 'PENDING' });
+
+    await client.createPixCharge('cus_1', 100, '2026-12-03', 'ob-1', 'BsDelivery — diferença de estorno parcial da assinatura');
+
+    const [, options] = (global.fetch as jest.Mock).mock.calls[0];
+    expect(JSON.parse(options.body).description).toBe('BsDelivery — diferença de estorno parcial da assinatura');
   });
 
   it('getPixQrCode: GET /payments/:id/pixQrCode devolve só o payload', async () => {
@@ -147,7 +186,14 @@ describe('AsaasClient (specs/0101-integracao-asaas, fase 1)', () => {
     const result = await client.getPayment('pay_1');
 
     expect(global.fetch).toHaveBeenCalledWith('https://api-sandbox.asaas.com/v3/payments/pay_1', expect.objectContaining({ method: 'GET' }));
-    expect(result).toEqual({ id: 'pay_1', status: 'CONFIRMED' });
+    expect(result).toEqual({ id: 'pay_1', status: 'CONFIRMED', value: undefined, refundedValue: 0 });
+  });
+
+  // specs/0175 T058 — estorno parcial: a cobrança continua RECEIVED e os estornos vêm em `refunds`.
+  it('getPayment: soma só os estornos concluídos (DONE) em refundedValue', async () => {
+    mockFetchOnce(200, { id: 'pay_1', status: 'RECEIVED', value: 799, refunds: [{ status: 'DONE', value: 100 }, { status: 'PENDING', value: 50 }] });
+
+    expect(await client.getPayment('pay_1')).toEqual({ id: 'pay_1', status: 'RECEIVED', value: 799, refundedValue: 100 });
   });
 
   it('getBalance: GET /finance/balance', async () => {

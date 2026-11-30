@@ -1,3 +1,5 @@
+import type { IRestaurant } from '../../restaurants/domain/entities/restaurant.entity';
+import { buildPayerSuggestion } from '../domain/payer-suggestion';
 import type { Request, Response, Server } from 'restify';
 import { ConflictError, NotFoundError } from 'restify-errors';
 
@@ -13,7 +15,7 @@ import type { IPixAvailabilityExceptionRepository } from '../domain/repositories
 import type { ISubscriptionObligationRepository } from '../domain/repositories/subscription-obligation.repository.interface';
 import type { IBillingPayerRepository } from '../domain/repositories/billing-payer.repository.interface';
 import type { AnnualSubscriptionService } from '../domain/services/annual-subscription.service';
-import { AnnualAdhesionAlreadyActiveError } from '../domain/services/annual-subscription.service';
+import { AnnualAdhesionAlreadyActiveError, AnnualRenewalNotReactivatableError } from '../domain/services/annual-subscription.service';
 import type { BillingPayerService } from '../domain/services/billing-payer.service';
 import type { ReconciliationService } from '../domain/services/reconciliation.service';
 import { completeBillingPayerSchema } from './platform-billing.schemas';
@@ -51,7 +53,13 @@ export class PlatformBillingController extends BaseRouter {
       billingPayerService: BillingPayerService;
       annualSubscriptionService: AnnualSubscriptionService;
       reconciliationService: ReconciliationService;
-      orderRepository: { findDeliveredByRestaurantBetween(restaurantId: string, start: Date, end: Date): Promise<{ total: number }[]> };
+      orderRepository: { findBillableByRestaurantBetween(restaurantId: string, start: Date, end: Date): Promise<{ total: number }[]> };
+      /** specs/0175 T056 — emissão imediata do Pix ao contratar (opcional; sem ele fica pro ciclo de 5 min). */
+      obligationIssuanceService?: { issuePending(now: Date, restaurantId?: string): Promise<void> };
+      /** specs/0175 T060 — pré-preenchimento do pagador a partir do perfil (opcional; sem ele, sugestão vazia). */
+      restaurantRepository?: { findById(id: string): Promise<Pick<IRestaurant, 'name' | 'document' | 'phone' | 'address'> | null> };
+      /** specs/0175 T062 — recalcula e grava o acesso logo depois de desistir/cancelar (opcional; sem ele, fica pro ciclo de 5 min). */
+      platformBillingCycleService?: { recomputeAndPersist(restaurantId: string, now: Date): Promise<void> };
     },
   ) {
     super();
@@ -91,7 +99,7 @@ export class PlatformBillingController extends BaseRouter {
       const now = new Date();
       const month = monthKeyOf(now);
       const { start } = monthRange(month);
-      const orders = await this.deps.orderRepository.findDeliveredByRestaurantBetween(req.restaurantId!, start, now);
+      const orders = await this.deps.orderRepository.findBillableByRestaurantBetween(req.restaurantId!, start, now);
       const revenueCents = sumRevenueCents(orders);
       const currentTier = computeBillingTier(revenueCents, settings);
 
@@ -110,10 +118,12 @@ export class PlatformBillingController extends BaseRouter {
     application.get('/restaurants/me/billing/summary', ...financialAuthenticated, async (req: Request, res: Response) => {
       const restaurantId = req.restaurantId!;
       const now = new Date();
-      const [payer, openObligations, subscription] = await Promise.all([
+      // specs/0175 REQ-37 — assinatura VIGENTE (inclui a renovação cancelada com ano pago em vigor) +
+      // fim do ano pago, pra regularização e planos mostrarem o anual em vez de "Gratuito".
+      const [payer, openObligations, currentAnnual] = await Promise.all([
         this.deps.billingPayerRepository.findByRestaurantId(restaurantId),
         this.deps.obligationRepository.findOpenByRestaurantId(restaurantId),
-        this.deps.annualSubscriptionRepository.findActiveByRestaurantId(restaurantId),
+        this.deps.annualSubscriptionService.findCurrent(restaurantId, now),
       ]);
       const exceptions = (
         await Promise.all(openObligations.map((o) => this.deps.pixAvailabilityExceptionRepository.findByObligationId(o.id)))
@@ -124,7 +134,19 @@ export class PlatformBillingController extends BaseRouter {
       // /restaurants/me/operators/me` pra saber o papel (essa rota passa pelo middleware COM o
       // guard de billing, bloquearia de novo); devolve aqui, resolvido pelo mesmo middleware SEM
       // o guard que já autenticou esta rota.
-      res.json(200, { payer, openObligations: openObligations.map(withoutClosedPix), annualSubscription: subscription, accessStatus, operatorRole: req.operatorRole });
+      // specs/0175 T060 — só enquanto o pagador não foi cadastrado: sugestão a partir do perfil.
+      const payerSuggestion = payer?.completedAt
+        ? null
+        : buildPayerSuggestion((await this.deps.restaurantRepository?.findById(restaurantId)) ?? null, req.user?.email);
+      res.json(200, {
+        payer,
+        payerSuggestion,
+        openObligations: openObligations.map(withoutClosedPix),
+        annualSubscription: currentAnnual?.subscription ?? null,
+        annualCoverageEnd: currentAnnual?.coverageEnd ?? null,
+        accessStatus,
+        operatorRole: req.operatorRole,
+      });
     });
 
     // REQ-32 (histórico completo, não só o em aberto) — mesmo critério financeiro de acesso.
@@ -156,11 +178,33 @@ export class PlatformBillingController extends BaseRouter {
 
     // REQ-13/AC-7 — só o Dono contrata (REQ-33).
     application.post('/restaurants/me/billing/annual/subscribe', ...ownerAuthenticated, async (req: Request, res: Response) => {
+      // specs/0175 REQ-4 / T050 (achado na homologação, 28/11/2026) — sem pagador completo o Asaas não
+      // emite o Pix: a adesão criava uma fatura de R$ 799 presa em "Aguardando emissão". Pede os dados antes.
+      const payer = await this.deps.billingPayerRepository.findByRestaurantId(req.restaurantId!);
+      if (!payer?.completedAt) throw new ConflictError('Complete os dados do pagador antes de contratar o plano anual.');
       try {
         const { obligation } = await this.deps.annualSubscriptionService.subscribe(req.restaurantId!, new Date());
         res.json(201, obligation);
+        // specs/0175 T056 (pedido do usuário, 28/11/2026) — tenta emitir o Pix já, sem esperar o ciclo de
+        // 5 min. Em segundo plano: o QR do Asaas pode demorar; a tela atualiza a fatura sozinha. Falha fica
+        // registrada na fatura e o ciclo tenta de novo, como sempre.
+        const restaurantId = req.restaurantId!;
+        void this.deps.obligationIssuanceService?.issuePending(new Date(), restaurantId).catch((error: unknown) => {
+          console.error(`[platform-billing] emissão imediata após contratar o anual falhou (restaurante ${restaurantId}):`, error);
+        });
       } catch (error) {
         if (error instanceof AnnualAdhesionAlreadyActiveError) throw new ConflictError(error.message);
+        throw error;
+      }
+    });
+
+    // specs/0175 REQ-38 — "Reativar renovação" (só o Dono): renovação cancelada + ano pago em vigor.
+    application.post('/restaurants/me/billing/annual/reactivate', ...ownerAuthenticated, async (req: Request, res: Response) => {
+      try {
+        const { subscription, coverageEnd } = await this.deps.annualSubscriptionService.reactivateRenewal(req.restaurantId!, new Date());
+        res.json(200, { subscription, accessUntil: coverageEnd });
+      } catch (error) {
+        if (error instanceof AnnualRenewalNotReactivatableError) throw new ConflictError(error.message);
         throw error;
       }
     });
@@ -186,6 +230,9 @@ export class PlatformBillingController extends BaseRouter {
         res.json(200, { kind: 'renewal_cancelled', subscription: updated, accessUntil: refreshed.coveragePeriod?.end });
       } else {
         await this.deps.annualSubscriptionService.withdrawUnpaidAnnual(subscription, refreshed!, now, actor);
+        // specs/0175 T062 — desistir de um anual VENCIDO tira a única dívida: libera a retaguarda e o app
+        // na hora (antes o bloqueio gravado só caía no próximo ciclo, até 5 min depois).
+        await this.deps.platformBillingCycleService?.recomputeAndPersist(restaurantId, now);
         res.json(200, { kind: 'withdrawn' });
       }
     });

@@ -85,6 +85,17 @@ describe('NinetyNineFoodClient (specs/0122-integracao-99food)', () => {
       );
     });
 
+    it('specs/0130 T016: deactivateEntregaService: POST /v3/entrega/authorization/deauthorize com auth_token', async () => {
+      mockFetchOnce(200, { errno: 0, errmsg: 'ok', data: {} });
+
+      await client.deactivateEntregaService('token-abc');
+
+      expect(global.fetch).toHaveBeenCalledWith(
+        'https://openapi.99food.com/v3/entrega/authorization/deauthorize',
+        expect.objectContaining({ method: 'POST', body: JSON.stringify({ auth_token: 'token-abc' }) }),
+      );
+    });
+
     it('estimateEntregaPrice: POST /v3/entrega/order/estimation, sempre entrega_moto', async () => {
       mockFetchOnce(200, { errno: 0, errmsg: 'ok', data: { id: 'estimate-1', fee: 600, currency: 'R$', created_time: 1, expires_time: 2, delivery_distance: 0, delivery_duration: 10 } });
 

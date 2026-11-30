@@ -19,7 +19,7 @@ export interface RecomputeBillingRestaurantRepository {
 }
 
 export interface RecomputeBillingOrderRepository {
-  findDeliveredByRestaurantBetween(restaurantId: string, start: Date, end: Date): Promise<IOrder[]>;
+  findBillableByRestaurantBetween(restaurantId: string, start: Date, end: Date): Promise<IOrder[]>;
 }
 
 /** Envia uma mensagem ao próprio restaurante. Nunca lança: falha de WhatsApp não quebra o pedido. */
@@ -61,7 +61,7 @@ export class RecomputeRestaurantBillingUseCase {
     const settings = await this.deps.billingSettingsRepository.get();
     const month = monthKeyOf(now);
     const { start, end } = monthRange(month);
-    const orders = await this.deps.orderRepository.findDeliveredByRestaurantBetween(restaurantId, start, end);
+    const orders = await this.deps.orderRepository.findBillableByRestaurantBetween(restaurantId, start, end);
     const revenueCents = sumRevenueCents(orders);
 
     const current = restaurant.billing;

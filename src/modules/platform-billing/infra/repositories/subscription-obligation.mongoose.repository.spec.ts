@@ -94,8 +94,8 @@ describe('SubscriptionObligationMongooseRepository.getOpenSummaryByRestaurant (a
     const result = await repository.getOpenSummaryByRestaurant();
 
     expect(aggregateSpy).toHaveBeenCalledTimes(1);
-    expect(result.get('r-1')).toEqual({ openObligationsCount: 2, totalDueCents: 15980, hasPendingTechnicalIssue: true });
-    expect(result.get('r-2')).toEqual({ openObligationsCount: 1, totalDueCents: 5000, hasPendingTechnicalIssue: false });
+    expect(result.get('r-1')).toEqual({ openObligationsCount: 2, totalDueCents: 15980, overdueCents: 0, hasPendingTechnicalIssue: true });
+    expect(result.get('r-2')).toEqual({ openObligationsCount: 1, totalDueCents: 5000, overdueCents: 0, hasPendingTechnicalIssue: false });
     expect(result.has('r-3')).toBe(false);
   });
 });
@@ -170,5 +170,22 @@ describe('SubscriptionObligationMongooseRepository.reopenForReissue (specs/0175 
     expect(Object.keys(update.$unset)).toEqual(expect.arrayContaining(['asaasChargeId', 'pixPayload', 'issuedAt', 'paidAt']));
     expect(result).toMatchObject({ status: 'awaiting_issue' });
     expect(result?.paidAt).toBeUndefined();
+  });
+});
+
+// specs/0175 T055 — achado na homologação (28/11/2026): a fatura paga continuava com o motivo da falha de
+// emissão anterior ("The operation was aborted due to timeout").
+describe('SubscriptionObligationMongooseRepository.markPaid (specs/0175 T055)', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it('marca paga e apaga o motivo de falha de emissão anterior', async () => {
+    const update = jest.spyOn(SubscriptionObligationModel, 'findByIdAndUpdate').mockReturnValue({
+      lean: jest.fn().mockResolvedValue({ _id: 'ob-1', status: 'paid' }),
+    } as never);
+    const paidAt = new Date('2026-11-28T16:45:04Z');
+
+    await new SubscriptionObligationMongooseRepository().markPaid('ob-1', paidAt);
+
+    expect(update).toHaveBeenCalledWith('ob-1', { $set: { status: 'paid', paidAt }, $unset: { issueFailureReason: 1 } }, { new: true });
   });
 });

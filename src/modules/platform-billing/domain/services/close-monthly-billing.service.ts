@@ -6,7 +6,7 @@ import type { IBillingSettingsVersionRepository } from '../repositories/billing-
 import type { ISubscriptionObligationRepository } from '../repositories/subscription-obligation.repository.interface';
 
 export interface CloseMonthlyBillingOrderRepository {
-  findDeliveredByRestaurantBetween(restaurantId: string, start: Date, end: Date): Promise<{ total: number }[]>;
+  findBillableByRestaurantBetween(restaurantId: string, start: Date, end: Date): Promise<{ total: number }[]>;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -49,7 +49,7 @@ export class CloseMonthlyBillingService {
    * aniversário" na renovação, REQ-15, sem fechar uma competência mensal separada por isso). */
   async evaluateRevenueTier(restaurantId: string, start: Date, end: Date, settingsAsOf: Date): Promise<{ revenueCents: number; tier: ISubscriptionObligation['tier']; settingsVersion: IBillingSettingsVersion }> {
     const settingsVersion = await this.requireSettingsVersion(settingsAsOf);
-    const orders = await this.deps.orderRepository.findDeliveredByRestaurantBetween(restaurantId, start, end);
+    const orders = await this.deps.orderRepository.findBillableByRestaurantBetween(restaurantId, start, end);
     const revenueCents = sumRevenueCents(orders);
     const tier = computeBillingTier(revenueCents, settingsVersion);
     return { revenueCents, tier, settingsVersion };

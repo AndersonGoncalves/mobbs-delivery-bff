@@ -20,6 +20,8 @@ import type { ObligationIssuanceService } from '../../platform-billing/domain/se
 import type { PlatformBillingCycleService } from '../../platform-billing/domain/services/platform-billing-cycle.service';
 import type { ReconciliationService } from '../../platform-billing/domain/services/reconciliation.service';
 import { addDaysCorridos, localMidnight } from '../../platform-billing/domain/billing-calendar';
+import { annualStandingOf, type AnnualStanding } from '../../platform-billing/domain/annual-standing';
+import type { ISubscriptionObligation } from '../../platform-billing/domain/entities/subscription-obligation.entity';
 
 type AsyncHandler = (req: Request, res: Response) => Promise<void>;
 
@@ -31,8 +33,9 @@ type AsyncHandler = (req: Request, res: Response) => Promise<void>;
 const billingChangeSchema = z.object({ status: z.enum(['ok', 'blocked']) });
 
 // specs/0175 REQ-23 (opção C) — decisão do administrador sobre uma fatura estornada.
+// specs/0175 T058 (opção B) — estorno PARCIAL: "Cobrar a diferença" (`charge_difference`) ou "Ciente" (`acknowledge`).
 const refundDecisionSchema = z.object({
-  decision: z.enum(['charge_again', 'forgive']),
+  decision: z.enum(['charge_again', 'forgive', 'charge_difference', 'acknowledge']),
   reason: z.string().trim().max(500).optional(),
 });
 
@@ -54,10 +57,21 @@ export interface PlatformRestaurantRow {
   slug: string;
   tier: 'free' | 'pro' | 'premium';
   status: 'ok' | 'blocked';
+  /** specs/0175 T053 — `annual` só com ano anual PAGO em vigor (mesmo com a renovação cancelada). */
   cycle: 'monthly' | 'annual';
+  /** specs/0175 T053 — `awaiting_payment`: contratou o anual e ainda não pagou. */
+  annualStatus: 'none' | 'active' | 'awaiting_payment';
+  /** Faixa do anual (pago ou a pagar); ausente sem anual. */
+  annualTier?: 'free' | 'pro' | 'premium';
   revenueCents: number;
   lastDeliveredAt: string | null;
   blocked: boolean;
+}
+
+function groupByRestaurant(obligations: ISubscriptionObligation[]): Map<string, ISubscriptionObligation[]> {
+  const grouped = new Map<string, ISubscriptionObligation[]>();
+  for (const obligation of obligations) grouped.set(obligation.restaurantId, [...(grouped.get(obligation.restaurantId) ?? []), obligation]);
+  return grouped;
 }
 
 /**
@@ -86,14 +100,15 @@ export class PlatformController extends BaseRouter {
 
   private async buildRow(restaurant: IRestaurant, month: string, settings: BillingSettings): Promise<PlatformRestaurantRow> {
     const { start, end } = monthRange(month);
-    const orders = await this.orderRepository.findDeliveredByRestaurantBetween(restaurant.id, start, end);
+    const orders = await this.orderRepository.findBillableByRestaurantBetween(restaurant.id, start, end);
     const revenueCents = sumRevenueCents(orders);
     const lastDelivered = await this.orderRepository.findLastDeliveredAt(restaurant.id);
     // Ajuste explícito do usuário (02/11/2026) — mesmo achado do `cycle` em `buildRows`/`toRow`
     // abaixo: aqui é só 1 restaurante, então `findActiveByRestaurantId` direto em vez do Set em
     // lote.
-    const isAnnual = Boolean(await this.annualSubscriptionRepository.findActiveByRestaurantId(restaurant.id));
-    return this.toRow(restaurant, month, settings, revenueCents, lastDelivered, isAnnual);
+    // specs/0175 T053 — situação anual pelas faturas (ano pago em vigor x contratado sem pagar).
+    const standing = annualStandingOf(await this.obligationRepository.findByRestaurantId(restaurant.id), new Date());
+    return this.toRow(restaurant, month, settings, revenueCents, lastDelivered, standing);
   }
 
   // Achado crítico de auditoria pré-produção (31/10/2026) — "painel da plataforma: 1 query
@@ -105,11 +120,13 @@ export class PlatformController extends BaseRouter {
   // N+1 não existe.
   private async buildRows(restaurants: IRestaurant[], month: string, settings: BillingSettings): Promise<PlatformRestaurantRow[]> {
     const { start, end } = monthRange(month);
-    const [revenueByRestaurant, lastDeliveredByRestaurant, activeAnnualRestaurantIds] = await Promise.all([
+    const [revenueByRestaurant, lastDeliveredByRestaurant, annualObligations] = await Promise.all([
       this.orderRepository.getMonthlyRevenueCentsByRestaurant(start, end),
       this.orderRepository.getLastDeliveredAtByRestaurant(),
-      this.annualSubscriptionRepository.getActiveRestaurantIds(),
+      this.obligationRepository.findAnnualNotCancelled(),
     ]);
+    const annualByRestaurant = groupByRestaurant(annualObligations);
+    const now = new Date();
     return restaurants.map((restaurant) =>
       this.toRow(
         restaurant,
@@ -117,7 +134,7 @@ export class PlatformController extends BaseRouter {
         settings,
         revenueByRestaurant.get(restaurant.id) ?? 0,
         lastDeliveredByRestaurant.get(restaurant.id) ?? null,
-        activeAnnualRestaurantIds.has(restaurant.id),
+        annualStandingOf(annualByRestaurant.get(restaurant.id) ?? [], now),
       ),
     );
   }
@@ -128,7 +145,7 @@ export class PlatformController extends BaseRouter {
     settings: BillingSettings,
     revenueCents: number,
     lastDelivered: Date | null,
-    isAnnual: boolean,
+    standing: AnnualStanding | null,
   ): PlatformRestaurantRow {
     const billing = restaurant.billing ?? defaultBilling(month);
     return {
@@ -143,7 +160,11 @@ export class PlatformController extends BaseRouter {
       // nele, então um restaurante com assinatura anual REAL continuava aparecendo "Mensal"
       // aqui. `IAnnualSubscriptionRepository` (mesma fonte de `hasLegacyAnnualConflict` em
       // `buildBillingRows`) é quem manda de verdade.
-      cycle: isAnnual ? 'annual' : 'monthly',
+      // specs/0175 T053 — e só com o ano PAGO em vigor: contratado sem pagar continua mensal
+      // (`annualStatus: 'awaiting_payment'`), e a renovação cancelada com ano pago continua anual.
+      cycle: standing?.status === 'active' ? 'annual' : 'monthly',
+      annualStatus: standing?.status ?? 'none',
+      ...(standing ? { annualTier: standing.tier } : {}),
       revenueCents,
       lastDeliveredAt: lastDelivered ? lastDelivered.toISOString() : null,
       blocked: isBillingBlocked(restaurant.billing),
@@ -211,16 +232,24 @@ export class PlatformController extends BaseRouter {
       const [payer, obligations, annualSubscription] = await Promise.all([
         this.billingPayerRepository.findByRestaurantId(restaurant.id),
         this.obligationRepository.findByRestaurantId(restaurant.id),
-        this.annualSubscriptionRepository.findActiveByRestaurantId(restaurant.id),
+        // specs/0175 T053 — com a renovação cancelada a assinatura continua aparecendo ("renovação
+        // cancelada") — antes sumia do detalhe.
+        this.annualSubscriptionRepository.findActiveByRestaurantId(restaurant.id).then(
+          async (active) => active ?? (await this.annualSubscriptionRepository.findByRestaurantId(restaurant.id))[0] ?? null,
+        ),
       ]);
       const obligationsWithEvents = await Promise.all(
         obligations.map(async (obligation) => ({ ...obligation, events: await this.subscriptionEventRepository.listByObligation(obligation.id) })),
       );
 
+      // specs/0175 T055 — o painel mostra o Ciclo pela situação real do anual (ano pago x aguardando).
+      const standing = annualStandingOf(obligations, new Date());
       res.json(200, {
         restaurant: { id: restaurant.id, name: restaurant.name, slug: restaurant.slug, billing: restaurant.billing },
         payer,
         annualSubscription,
+        annualStatus: standing?.status ?? 'none',
+        annualCoverageEnd: standing?.status === 'active' ? standing.coverageEnd : null,
         obligations: obligationsWithEvents,
       });
     });
@@ -254,8 +283,44 @@ export class PlatformController extends BaseRouter {
       const input = parseBody(refundDecisionSchema, req.body);
       const obligation = await this.obligationRepository.findById(req.params.id);
       if (!obligation) throw new NotFoundError('Obrigação não encontrada');
+
+      // specs/0175 T058 (opção B, decisão do usuário 28/11/2026) — estorno PARCIAL.
+      if (obligation.status === 'partially_refunded') {
+        if (input.decision !== 'charge_difference' && input.decision !== 'acknowledge') {
+          throw new ConflictError('Estorno parcial: as decisões são "Cobrar a diferença" ou "Ciente"');
+        }
+        const now = new Date();
+        const differenceCents = (obligation.partialRefundCents ?? 0) - (obligation.partialRefundAcknowledgedCents ?? 0);
+        const resolved = await this.obligationRepository.resolvePartialRefund(obligation.id);
+        if (!resolved) throw new ConflictError('A fatura mudou de estado — atualize a página');
+        await this.subscriptionEventRepository.append({
+          obligationId: obligation.id,
+          type: 'refund_decision',
+          payload: { decision: input.decision, reason: input.reason, partialRefundCents: obligation.partialRefundCents, differenceCents },
+          actor: req.user!.email!,
+        });
+        if (input.decision === 'charge_difference' && differenceCents > 0) {
+          await this.obligationRepository.createRefundDifference({
+            restaurantId: obligation.restaurantId,
+            originObligationId: obligation.id,
+            tier: obligation.tier,
+            settingsVersionId: obligation.settingsVersionId,
+            amountCents: differenceCents,
+            // Mesmo prazo do Pix da adesão anual (5 dias corridos, ajuste de 02/11/2026).
+            dueDate: addDaysCorridos(localMidnight(now), 5),
+          });
+          await this.obligationIssuanceService.issuePending(now, obligation.restaurantId);
+        }
+        await this.platformBillingCycleService.recomputeAndPersist(obligation.restaurantId, now);
+        res.json(200, await this.obligationRepository.findById(obligation.id));
+        return;
+      }
+
       if (obligation.status !== 'refunded') {
         throw new ConflictError('Só uma fatura estornada (aguardando decisão) pode ser cobrada de novo ou perdoada');
+      }
+      if (input.decision !== 'charge_again' && input.decision !== 'forgive') {
+        throw new ConflictError('Estorno total: as decisões são "Cobrar de novo" ou "Perdoar"');
       }
 
       const now = new Date();
@@ -278,6 +343,15 @@ export class PlatformController extends BaseRouter {
           await this.pixAvailabilityExceptionRepository.setAdminOverride(obligation.id, addDaysCorridos(now, 3), now);
         }
         await this.obligationIssuanceService.issuePending(now, obligation.restaurantId);
+      }
+      // specs/0175 T055 (achado na homologação, 28/11/2026) — perdoar o ÚNICO ano anual (estornado)
+      // deixava a assinatura com a renovação ativa: o anual "continuava" e, no aniversário, sairia a
+      // cobrança de renovação de um ano nunca pago. Sem ano pago em vigor, encerra a assinatura (mesmo
+      // efeito da desistência antes de pagar).
+      if (input.decision === 'forgive' && (obligation.kind === 'annual-initial' || obligation.kind === 'annual-renewal')) {
+        const standing = annualStandingOf(await this.obligationRepository.findByRestaurantId(obligation.restaurantId), now);
+        const activeSubscription = standing?.status === 'active' ? null : await this.annualSubscriptionRepository.findActiveByRestaurantId(obligation.restaurantId);
+        if (activeSubscription) await this.annualSubscriptionRepository.cancelRenewal(activeSubscription.id, now, req.user!.email!);
       }
       await this.platformBillingCycleService.recomputeAndPersist(obligation.restaurantId, now);
 
@@ -314,16 +388,21 @@ export class PlatformController extends BaseRouter {
    * `findOpenByRestaurantId`/`findActiveByRestaurantId` por restaurante.
    */
   private async buildBillingRows(restaurants: IRestaurant[]) {
-    const [openSummaryByRestaurant, activeAnnualRestaurantIds] = await Promise.all([
+    const [openSummaryByRestaurant, activeAnnualRestaurantIds, annualObligations] = await Promise.all([
       this.obligationRepository.getOpenSummaryByRestaurant(),
       this.annualSubscriptionRepository.getActiveRestaurantIds(),
+      this.obligationRepository.findAnnualNotCancelled(),
     ]);
+    const annualByRestaurant = groupByRestaurant(annualObligations);
+    const now = new Date();
     return restaurants.map((restaurant) => {
       const openSummary = openSummaryByRestaurant.get(restaurant.id);
+      const standing = annualStandingOf(annualByRestaurant.get(restaurant.id) ?? [], now);
       // REQ-34/AC-25 — `cycle: 'annual'` legado (anterior a esta integração) sem
       // `IAnnualSubscription` real por trás nunca é convertido automaticamente; aparece aqui
       // como pendência pro administrador conferir manualmente.
-      const hasLegacyAnnualConflict = restaurant.billing?.cycle === 'annual' && !activeAnnualRestaurantIds.has(restaurant.id);
+      // specs/0175 T053 — ano pago em vigor também conta (renovação cancelada não é conflito).
+      const hasLegacyAnnualConflict = restaurant.billing?.cycle === 'annual' && !activeAnnualRestaurantIds.has(restaurant.id) && standing?.status !== 'active';
       return {
         id: restaurant.id,
         name: restaurant.name,
@@ -331,9 +410,11 @@ export class PlatformController extends BaseRouter {
         status: restaurant.billing?.status ?? 'ok',
         // Ajuste explícito do usuário (02/11/2026) — mesmo achado de `toRow` acima: `cycle` de
         // verdade vem da assinatura anual real, não do campo legado `restaurant.billing.cycle`.
-        cycle: activeAnnualRestaurantIds.has(restaurant.id) ? 'annual' : 'monthly',
+        cycle: standing?.status === 'active' ? 'annual' : 'monthly',
+        annualStatus: standing?.status ?? 'none',
         openObligationsCount: openSummary?.openObligationsCount ?? 0,
         totalDueCents: openSummary?.totalDueCents ?? 0,
+        overdueCents: openSummary?.overdueCents ?? 0,
         hasPendingTechnicalIssue: openSummary?.hasPendingTechnicalIssue ?? false,
         hasLegacyAnnualConflict,
       };

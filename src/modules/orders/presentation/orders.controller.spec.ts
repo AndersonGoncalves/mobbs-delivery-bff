@@ -303,6 +303,7 @@ describe('OrdersController', () => {
       fiscalEmissionService?: { emitForOrder: jest.Mock; cancelDocument?: jest.Mock };
       platformConfigRepository?: IPlatformConfigRepository;
       fiscalConfigRepository?: Partial<IFiscalConfigRepository>;
+      recomputeRestaurantBilling?: { call: jest.Mock };
     } = {},
   ) {
     const orderRepository: Partial<IOrderRepository> = {
@@ -327,6 +328,15 @@ describe('OrdersController', () => {
       findByRestaurantBetween: jest.fn().mockResolvedValue([]),
       assignDeliveryMotoboy: jest.fn().mockImplementation(async (_id, deliveryMotoboy) => ({ ...buildOrder(), deliveryMotoboy })),
       updateStatus: jest.fn().mockImplementation(async (id, status, changedBy, reason) => ({
+        ...buildOrder(),
+        status,
+        statusHistory: [
+          ...buildOrder().statusHistory,
+          { status, changedAt: new Date().toISOString(), changedBy, reason },
+        ],
+      })),
+      updateIFoodDispute: jest.fn().mockImplementation(async (_id, ifoodDispute) => ({ ...buildOrder({ source: 'ifood' }), ifoodDispute })),
+      transitionStatus: jest.fn().mockImplementation(async (id, _from, status, changedBy, reason) => ({
         ...buildOrder(),
         status,
         statusHistory: [
@@ -475,7 +485,7 @@ describe('OrdersController', () => {
       stockMovementRepository as IStockMovementRepository,
       customerRepository as ICustomerRepository,
       restaurantOperatorRepository as IRestaurantOperatorRepository,
-      undefined,
+      overrides.recomputeRestaurantBilling,
       tableRepository as IRestaurantTableRepository,
       rawMaterialRepository as IRawMaterialRepository,
       blockedCustomerRepository as IBlockedCustomerRepository,
@@ -1595,6 +1605,7 @@ describe('OrdersController', () => {
       MockedIFoodAuthService.prototype.getAccessToken = jest.fn().mockResolvedValue('token-1');
       MockedIFoodClient.prototype.confirmOrder = jest.fn().mockResolvedValue(undefined);
       MockedIFoodClient.prototype.requestCancellation = jest.fn().mockResolvedValue(undefined);
+      MockedIFoodClient.prototype.getCancellationReasons = jest.fn().mockResolvedValue([{ code: '503', description: 'Item indisponível/desatualizado' }]);
     });
 
     it('AC-3: confirmar um pedido de origem iFood chama IFoodClient.confirmOrder', async () => {
@@ -1640,11 +1651,68 @@ describe('OrdersController', () => {
 
       await runOperatorChain(
         routes['PATCH /restaurants/me/orders/:id/cancel'],
+        { restaurantId: 'r-1', params: { id: 'o-1' }, body: { reason: 'Produto em falta', ifoodCancellationCode: '503' } },
+        { json: jest.fn() },
+      );
+
+      expect(MockedIFoodClient.prototype.requestCancellation).toHaveBeenCalledWith('token-1', 'o-1', 'Produto em falta', '503');
+    });
+
+    // specs/0090 T017 — sem o código do motivo o iFood recusa (400); o cancelamento fica só local.
+    it('specs/0090 T017: cancelar pedido do iFood sem código de motivo cancela só local, sem chamar o iFood', async () => {
+      const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { orderRepository, routes } = setup({
+        orderRepository: {
+          findById: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', status: 'confirmado' })),
+          updateStatus: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', status: 'cancelado' })),
+        },
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ ifoodClientId: 'client-1', ifoodClientSecret: 'secret-1' })) },
+      });
+
+      await runOperatorChain(
+        routes['PATCH /restaurants/me/orders/:id/cancel'],
         { restaurantId: 'r-1', params: { id: 'o-1' }, body: { reason: 'Produto em falta' } },
         { json: jest.fn() },
       );
 
-      expect(MockedIFoodClient.prototype.requestCancellation).toHaveBeenCalledWith('token-1', 'o-1', 'Produto em falta');
+      expect(orderRepository.updateStatus).toHaveBeenCalledWith('o-1', 'cancelado', 'r-1', 'Produto em falta');
+      expect(MockedIFoodClient.prototype.requestCancellation).not.toHaveBeenCalled();
+      errorSpy.mockRestore();
+    });
+
+    it('specs/0090 T017: GET .../ifood-cancellation-reasons devolve os motivos do iFood para o pedido', async () => {
+      const { routes } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', status: 'confirmado' })) },
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ ifoodClientId: 'client-1', ifoodClientSecret: 'secret-1' })) },
+      });
+      const json = jest.fn();
+
+      await runOperatorChain(routes['GET /restaurants/me/orders/:id/ifood-cancellation-reasons'], { restaurantId: 'r-1', params: { id: 'o-1' } }, { json });
+
+      expect(MockedIFoodClient.prototype.getCancellationReasons).toHaveBeenCalledWith('token-1', 'o-1');
+      expect(json).toHaveBeenCalledWith(200, { reasons: [{ code: '503', description: 'Item indisponível/desatualizado' }] });
+    });
+
+    it('specs/0090 T017: GET .../ifood-cancellation-reasons de pedido que não é do iFood responde 400', async () => {
+      const { routes } = setup({ orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ source: undefined })) } });
+
+      await expect(
+        runOperatorChain(routes['GET /restaurants/me/orders/:id/ifood-cancellation-reasons'], { restaurantId: 'r-1', params: { id: 'o-1' } }, { json: jest.fn() }),
+      ).rejects.toThrow('Pedido não é do iFood');
+    });
+
+    it('specs/0090 T017: falha do iFood ao listar motivos responde 503 com mensagem clara', async () => {
+      const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      MockedIFoodClient.prototype.getCancellationReasons = jest.fn().mockRejectedValue(new Error('iFood fora do ar'));
+      const { routes } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', status: 'confirmado' })) },
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ ifoodClientId: 'client-1', ifoodClientSecret: 'secret-1' })) },
+      });
+
+      await expect(
+        runOperatorChain(routes['GET /restaurants/me/orders/:id/ifood-cancellation-reasons'], { restaurantId: 'r-1', params: { id: 'o-1' } }, { json: jest.fn() }),
+      ).rejects.toThrow('Não foi possível carregar os motivos do iFood');
+      errorSpy.mockRestore();
     });
 
     it('falha ao confirmar no iFood não impede a confirmação local (erro só logado)', async () => {
@@ -1963,6 +2031,149 @@ describe('OrdersController', () => {
     );
 
     expect(cashRegisterService.addAutomaticEntry).not.toHaveBeenCalled();
+  });
+
+  // specs/0042 T024 — pedido já pago (Pix/cartão online do app) conta no faturamento desde a
+  // confirmação, então a faixa é recalculada já ali; dinheiro continua só na entrega.
+  it.each(['pix', 'creditCardOnline'] as const)('specs/0042 T024: "confirmado" com %s recalcula a faixa de faturamento', async (paymentMethod) => {
+    const recomputeRestaurantBilling = { call: jest.fn().mockResolvedValue(undefined) };
+    const { routes } = setup({
+      recomputeRestaurantBilling,
+      orderRepository: {
+        findById: jest.fn().mockResolvedValue(buildOrder({ status: 'aguardandoConfirmacao', paymentMethod })),
+        updateStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'confirmado', paymentMethod })),
+      },
+    });
+
+    await runOperatorChain(
+      routes['PATCH /restaurants/me/orders/:id/status'],
+      { restaurantId: 'r-1', params: { id: 'o-1' }, body: { status: 'confirmado' } },
+      { json: jest.fn() },
+    );
+
+    expect(recomputeRestaurantBilling.call).toHaveBeenCalledWith('r-1');
+  });
+
+  it('specs/0042 T024: "confirmado" com dinheiro NÃO recalcula (só conta na entrega)', async () => {
+    const recomputeRestaurantBilling = { call: jest.fn().mockResolvedValue(undefined) };
+    const { routes } = setup({
+      recomputeRestaurantBilling,
+      orderRepository: {
+        findById: jest.fn().mockResolvedValue(buildOrder({ status: 'aguardandoConfirmacao', paymentMethod: 'cash' })),
+        updateStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'confirmado', paymentMethod: 'cash' })),
+      },
+    });
+
+    await runOperatorChain(
+      routes['PATCH /restaurants/me/orders/:id/status'],
+      { restaurantId: 'r-1', params: { id: 'o-1' }, body: { status: 'confirmado' } },
+      { json: jest.fn() },
+    );
+
+    expect(recomputeRestaurantBilling.call).not.toHaveBeenCalled();
+  });
+
+  it('specs/0042: "entregue" com dinheiro continua recalculando', async () => {
+    const recomputeRestaurantBilling = { call: jest.fn().mockResolvedValue(undefined) };
+    const { routes } = setup({
+      recomputeRestaurantBilling,
+      orderRepository: {
+        findById: jest.fn().mockResolvedValue(buildOrder({ status: 'saiuParaEntrega', paymentMethod: 'cash' })),
+        updateStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'entregue', paymentMethod: 'cash' })),
+      },
+    });
+
+    await runOperatorChain(
+      routes['PATCH /restaurants/me/orders/:id/status'],
+      { restaurantId: 'r-1', params: { id: 'o-1' }, body: { status: 'entregue' } },
+      { json: jest.fn() },
+    );
+
+    expect(recomputeRestaurantBilling.call).toHaveBeenCalledWith('r-1');
+  });
+
+  // specs/0234 — cartão online do app (Mercado Pago, sem `source`) segue a regra do Pix; o dos
+  // marketplaces (com `source`) continua na entrega.
+  it('specs/0234 AC-1: "confirmado" com cartão online do app lança no caixa', async () => {
+    const { cashRegisterService, routes } = setup({
+      orderRepository: {
+        findById: jest.fn().mockResolvedValue(buildOrder({ status: 'aguardandoConfirmacao', paymentMethod: 'creditCardOnline' })),
+        updateStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'confirmado', paymentMethod: 'creditCardOnline' })),
+      },
+    });
+
+    await runOperatorChain(
+      routes['PATCH /restaurants/me/orders/:id/status'],
+      { restaurantId: 'r-1', params: { id: 'o-1' }, body: { status: 'confirmado' } },
+      { json: jest.fn() },
+    );
+
+    expect(cashRegisterService.addAutomaticEntry).toHaveBeenCalledWith({
+      restaurantId: 'r-1', orderId: 'o-1', orderNumber: 1, amount: 30, paymentMethod: 'creditCardOnline',
+    });
+  });
+
+  it('specs/0234 AC-2: "entregue" com cartão online do app NÃO lança de novo', async () => {
+    const { cashRegisterService, routes } = setup({
+      orderRepository: {
+        findById: jest.fn().mockResolvedValue(buildOrder({ status: 'saiuParaEntrega', paymentMethod: 'creditCardOnline' })),
+        updateStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'entregue', paymentMethod: 'creditCardOnline' })),
+      },
+    });
+
+    await runOperatorChain(
+      routes['PATCH /restaurants/me/orders/:id/status'],
+      { restaurantId: 'r-1', params: { id: 'o-1' }, body: { status: 'entregue' } },
+      { json: jest.fn() },
+    );
+
+    expect(cashRegisterService.addAutomaticEntry).not.toHaveBeenCalled();
+  });
+
+  it('specs/0234 AC-5: cartão online do iFood NÃO lança em "confirmado" e lança em "entregue"', async () => {
+    const confirm = setup({
+      orderRepository: {
+        findById: jest.fn().mockResolvedValue(buildOrder({ status: 'aguardandoConfirmacao', paymentMethod: 'creditCardOnline', source: 'ifood' })),
+        updateStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'confirmado', paymentMethod: 'creditCardOnline', source: 'ifood' })),
+      },
+    });
+    await runOperatorChain(
+      confirm.routes['PATCH /restaurants/me/orders/:id/status'],
+      { restaurantId: 'r-1', params: { id: 'o-1' }, body: { status: 'confirmado' } },
+      { json: jest.fn() },
+    );
+    expect(confirm.cashRegisterService.addAutomaticEntry).not.toHaveBeenCalled();
+
+    const deliver = setup({
+      orderRepository: {
+        findById: jest.fn().mockResolvedValue(buildOrder({ status: 'saiuParaEntrega', paymentMethod: 'creditCardOnline', source: 'ifood' })),
+        updateStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'entregue', paymentMethod: 'creditCardOnline', source: 'ifood' })),
+      },
+    });
+    await runOperatorChain(
+      deliver.routes['PATCH /restaurants/me/orders/:id/status'],
+      { restaurantId: 'r-1', params: { id: 'o-1' }, body: { status: 'entregue' } },
+      { json: jest.fn() },
+    );
+    expect(deliver.cashRegisterService.addAutomaticEntry).toHaveBeenCalledWith(expect.objectContaining({ paymentMethod: 'creditCardOnline' }));
+  });
+
+  it('specs/0234 AC-3: cancelar pedido confirmado com cartão online do app lança o estorno do caixa', async () => {
+    const { cashRegisterService, routes } = setup({
+      orderRepository: {
+        findById: jest.fn().mockResolvedValue(buildOrder({ status: 'confirmado', paymentMethod: 'creditCardOnline' })),
+      },
+    });
+
+    await runOperatorChain(
+      routes['PATCH /restaurants/me/orders/:id/cancel'],
+      { restaurantId: 'r-1', params: { id: 'o-1' }, body: { reason: 'Cliente desistiu' } },
+      { json: jest.fn() },
+    );
+
+    expect(cashRegisterService.addAutomaticReversalEntry).toHaveBeenCalledWith({
+      restaurantId: 'r-1', orderId: 'o-1', orderNumber: 1, amount: 30, paymentMethod: 'creditCardOnline',
+    });
   });
 
   it('specs/0014-financeiro REQ-5: falha no lançamento automático de caixa não impede a resposta 200 da mudança de status', async () => {
@@ -3251,6 +3462,18 @@ describe('OrdersController', () => {
       expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ checkoutUrl: 'https://www.mercadopago.com.br/checkout/v1/redirect?pref_id=pref-1' }));
     });
 
+    it('specs/0226 REQ-A20: GET /orders/:id expõe checkoutUrl com o cartão RECUSADO (tentar outro cartão)', async () => {
+      const { routes } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ paymentMethod: 'creditCardOnline' })) },
+        paymentRepository: { findByOrderId: jest.fn().mockResolvedValue(buildPayment({ method: 'creditCardOnline', status: 'recusado', checkoutUrl: 'https://www.mercadopago.com.br/checkout/v1/redirect?pref_id=pref-1' })) },
+      });
+      const json = jest.fn();
+
+      await runAuthenticatedChain(routes['GET /orders/:id'], { params: { id: 'o-1' }, user: { uid: 'customer-1' } }, { json });
+
+      expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ checkoutUrl: 'https://www.mercadopago.com.br/checkout/v1/redirect?pref_id=pref-1' }));
+    });
+
     it('GET /orders/:id não expõe checkoutUrl quando o pagamento já foi aprovado', async () => {
       const { routes } = setup({
         orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ paymentMethod: 'creditCardOnline' })) },
@@ -3630,6 +3853,139 @@ describe('OrdersController', () => {
   // specs/0121-integracao-uber-entregas REQ-6 — chamado pelo webhook da Uber Direct quando a
   // entrega é marcada como "delivered" (fora do fluxo normal de PATCH /status, que é só do
   // operador logado).
+  // specs/0235 — requisitos da homologação do iFood.
+  describe('specs/0235 — iFood: pronto/despacho, negociação e sincronização', () => {
+    const MockedIFoodAuthService = IFoodAuthService as jest.MockedClass<typeof IFoodAuthService>;
+    const MockedIFoodClient = IFoodClient as jest.MockedClass<typeof IFoodClient>;
+    const ifoodRestaurant = () => buildRestaurant({ ifoodClientId: 'client-1', ifoodClientSecret: 'secret-1' });
+
+    beforeEach(() => {
+      MockedIFoodAuthService.prototype.getAccessToken = jest.fn().mockResolvedValue('token-1');
+      MockedIFoodClient.prototype.readyToPickup = jest.fn().mockResolvedValue(undefined);
+      MockedIFoodClient.prototype.dispatch = jest.fn().mockResolvedValue(undefined);
+      MockedIFoodClient.prototype.acceptDispute = jest.fn().mockResolvedValue(undefined);
+      MockedIFoodClient.prototype.rejectDispute = jest.fn().mockResolvedValue(undefined);
+      MockedIFoodClient.prototype.requestCancellation = jest.fn().mockResolvedValue(undefined);
+    });
+
+    async function markOutForDelivery(orderOverrides: Record<string, unknown>) {
+      const { routes } = setup({
+        orderRepository: {
+          findById: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', status: 'emPreparo', ...orderOverrides })),
+          updateStatus: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', status: 'saiuParaEntrega', ...orderOverrides })),
+        },
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(ifoodRestaurant()) },
+      });
+      await runOperatorChain(routes['PATCH /restaurants/me/orders/:id/status'], { restaurantId: 'r-1', params: { id: 'o-1' }, body: { status: 'saiuParaEntrega' } }, { json: jest.fn() });
+    }
+
+    it('AC-1: entrega própria → readyToPickup e depois dispatch', async () => {
+      await markOutForDelivery({ orderType: 'delivery' });
+      expect(MockedIFoodClient.prototype.readyToPickup).toHaveBeenCalledWith('token-1', 'o-1');
+      expect(MockedIFoodClient.prototype.dispatch).toHaveBeenCalledWith('token-1', 'o-1');
+      expect((MockedIFoodClient.prototype.readyToPickup as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan((MockedIFoodClient.prototype.dispatch as jest.Mock).mock.invocationCallOrder[0]);
+    });
+
+    it.each([
+      ['retirada', { orderType: 'pickup' }],
+      ['entrega feita pelo iFood', { orderType: 'delivery', ifoodDeliveredBy: 'IFOOD' }],
+    ])('AC-1: %s → só readyToPickup', async (_label, overrides) => {
+      await markOutForDelivery(overrides);
+      expect(MockedIFoodClient.prototype.readyToPickup).toHaveBeenCalled();
+      expect(MockedIFoodClient.prototype.dispatch).not.toHaveBeenCalled();
+    });
+
+    it('pedido que não é do iFood não chama o iFood ao sair para entrega', async () => {
+      await markOutForDelivery({ source: undefined });
+      expect(MockedIFoodClient.prototype.readyToPickup).not.toHaveBeenCalled();
+    });
+
+    it('AC-4: CAN cancela o pedido local sem chamar o iFood de volta', async () => {
+      const { controller, orderRepository } = setup({ orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', status: 'confirmado' })) } });
+
+      await controller.applyMarketplaceStatus('o-1', 'cancelado', 'Cancelado no iFood');
+
+      expect(orderRepository.transitionStatus).toHaveBeenCalledWith('o-1', 'confirmado', 'cancelado', 'r-1', 'Cancelado no iFood');
+      expect(MockedIFoodClient.prototype.requestCancellation).not.toHaveBeenCalled();
+    });
+
+    it('AC-4: CON com o pedido confirmado avança etapa por etapa até entregue, sem avisar o iFood', async () => {
+      const { controller, orderRepository } = setup({ orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', status: 'confirmado' })) } });
+
+      await controller.applyMarketplaceStatus('o-1', 'entregue');
+
+      expect((orderRepository.transitionStatus as jest.Mock).mock.calls.map((call) => [call[1], call[2]])).toEqual([
+        ['confirmado', 'emPreparo'],
+        ['emPreparo', 'saiuParaEntrega'],
+        ['saiuParaEntrega', 'entregue'],
+      ]);
+      expect(MockedIFoodClient.prototype.readyToPickup).not.toHaveBeenCalled();
+    });
+
+    it('AC-4: CFM de pedido já confirmado não muda nada', async () => {
+      const { controller, orderRepository } = setup({ orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', status: 'confirmado' })) } });
+      await controller.applyMarketplaceStatus('o-1', 'confirmado');
+      expect(orderRepository.transitionStatus).not.toHaveBeenCalled();
+    });
+
+    const pendingDispute = (extra: Record<string, unknown> = {}) => ({ disputeId: 'd-1', status: 'pending', ...extra });
+
+    it('AC-2: aceitar com motivo da lista do iFood responde ao iFood e marca como aceita', async () => {
+      const { orderRepository, routes } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', ifoodDispute: pendingDispute({ acceptReasons: ['R1'] }) })) },
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(ifoodRestaurant()) },
+      });
+      const json = jest.fn();
+
+      await runOperatorChain(routes['POST /restaurants/me/orders/:id/ifood-dispute/accept'], { restaurantId: 'r-1', params: { id: 'o-1' }, body: { reason: 'R1' } }, { json });
+
+      expect(MockedIFoodClient.prototype.acceptDispute).toHaveBeenCalledWith('token-1', 'd-1', 'R1');
+      expect(orderRepository.updateIFoodDispute).toHaveBeenCalledWith('o-1', expect.objectContaining({ disputeId: 'd-1', status: 'accepted' }));
+      expect(json).toHaveBeenCalledWith(200, expect.anything());
+    });
+
+    it('aceitar sem motivo quando o iFood mandou lista: 400', async () => {
+      const { routes } = setup({ orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', ifoodDispute: pendingDispute({ acceptReasons: ['R1'] }) })) } });
+      await expect(
+        runOperatorChain(routes['POST /restaurants/me/orders/:id/ifood-dispute/accept'], { restaurantId: 'r-1', params: { id: 'o-1' }, body: {} }, { json: jest.fn() }),
+      ).rejects.toThrow('Escolha um dos motivos de aceite enviados pelo iFood');
+    });
+
+    it('recusar responde ao iFood com o motivo e marca como recusada', async () => {
+      const { orderRepository, routes } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', ifoodDispute: pendingDispute() })) },
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(ifoodRestaurant()) },
+      });
+
+      await runOperatorChain(routes['POST /restaurants/me/orders/:id/ifood-dispute/reject'], { restaurantId: 'r-1', params: { id: 'o-1' }, body: { reason: 'Pedido já saiu' } }, { json: jest.fn() });
+
+      expect(MockedIFoodClient.prototype.rejectDispute).toHaveBeenCalledWith('token-1', 'd-1', 'Pedido já saiu');
+      expect(orderRepository.updateIFoodDispute).toHaveBeenCalledWith('o-1', expect.objectContaining({ status: 'rejected' }));
+    });
+
+    it('iFood recusou a resposta (prazo acabou): mensagem clara e nada muda aqui', async () => {
+      const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      MockedIFoodClient.prototype.rejectDispute = jest.fn().mockRejectedValue(new Error('iFood 409'));
+      const { orderRepository, routes } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', ifoodDispute: pendingDispute() })) },
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(ifoodRestaurant()) },
+      });
+
+      await expect(
+        runOperatorChain(routes['POST /restaurants/me/orders/:id/ifood-dispute/reject'], { restaurantId: 'r-1', params: { id: 'o-1' }, body: { reason: 'x' } }, { json: jest.fn() }),
+      ).rejects.toThrow('O iFood não aceitou a resposta agora');
+      expect(orderRepository.updateIFoodDispute).not.toHaveBeenCalled();
+      errorSpy.mockRestore();
+    });
+
+    it('sem negociação pendente: 400', async () => {
+      const { routes } = setup({ orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood' })) } });
+      await expect(
+        runOperatorChain(routes['POST /restaurants/me/orders/:id/ifood-dispute/reject'], { restaurantId: 'r-1', params: { id: 'o-1' }, body: { reason: 'x' } }, { json: jest.fn() }),
+      ).rejects.toThrow('não tem pedido de cancelamento do iFood');
+    });
+  });
+
   describe('markDeliveredViaExternalCourier (specs/0121-integracao-uber-entregas REQ-6)', () => {
     it('AC-5: pedido em "saiuParaEntrega" avança pra "entregue" e roda os mesmos efeitos colaterais (WhatsApp/caixa)', async () => {
       const { controller, orderRepository, whatsAppNotificationService, cashRegisterService } = setup({
@@ -3638,7 +3994,8 @@ describe('OrdersController', () => {
 
       await controller.markDeliveredViaExternalCourier('o-1', 'r-1');
 
-      expect(orderRepository.updateStatus).toHaveBeenCalledWith('o-1', 'entregue', 'r-1');
+      expect(orderRepository.transitionStatus).toHaveBeenCalledWith('o-1', 'saiuParaEntrega', 'entregue', 'r-1');
+      expect(orderRepository.updateStatus).not.toHaveBeenCalled();
       expect(whatsAppNotificationService.sendOrderStatusUpdate).toHaveBeenCalled();
       expect(cashRegisterService.addAutomaticEntry).toHaveBeenCalled();
     });
@@ -3650,7 +4007,7 @@ describe('OrdersController', () => {
 
       await controller.markDeliveredViaExternalCourier('o-1', 'r-1');
 
-      expect(orderRepository.updateStatus).not.toHaveBeenCalled();
+      expect(orderRepository.transitionStatus).not.toHaveBeenCalled();
       expect(whatsAppNotificationService.sendOrderStatusUpdate).not.toHaveBeenCalled();
     });
 
@@ -3661,7 +4018,70 @@ describe('OrdersController', () => {
 
       await controller.markDeliveredViaExternalCourier('o-1', 'r-1');
 
+      expect(orderRepository.transitionStatus).not.toHaveBeenCalled();
+    });
+
+    it('specs/0121 T016: aviso simultâneo que perdeu a corrida (já entregue por outro) não repete WhatsApp/caixa', async () => {
+      const { controller, orderRepository, whatsAppNotificationService, cashRegisterService } = setup({
+        orderRepository: {
+          findById: jest.fn().mockResolvedValue(buildOrder({ status: 'saiuParaEntrega' })),
+          transitionStatus: jest.fn().mockResolvedValue(null),
+        },
+      });
+
+      await controller.markDeliveredViaExternalCourier('o-1', 'r-1');
+
+      expect(orderRepository.transitionStatus).toHaveBeenCalledTimes(1);
+      expect(whatsAppNotificationService.sendOrderStatusUpdate).not.toHaveBeenCalled();
+      expect(cashRegisterService.addAutomaticEntry).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('markOutForDeliveryViaExternalCourier (specs/0121 T013)', () => {
+    it('pedido em "emPreparo" vai pra "saiuParaEntrega" com os efeitos colaterais (WhatsApp)', async () => {
+      const { controller, orderRepository, whatsAppNotificationService } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ status: 'emPreparo' })) },
+      });
+
+      await controller.markOutForDeliveryViaExternalCourier('o-1', 'r-1');
+
+      expect(orderRepository.transitionStatus).toHaveBeenCalledWith('o-1', 'emPreparo', 'saiuParaEntrega', 'r-1');
       expect(orderRepository.updateStatus).not.toHaveBeenCalled();
+      expect(whatsAppNotificationService.sendOrderStatusUpdate).toHaveBeenCalled();
+    });
+
+    it.each(['saiuParaEntrega', 'entregue', 'cancelado', 'confirmado'])('pedido em "%s" é no-op', async (status) => {
+      const { controller, orderRepository } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ status })) },
+      });
+
+      await controller.markOutForDeliveryViaExternalCourier('o-1', 'r-1');
+
+      expect(orderRepository.transitionStatus).not.toHaveBeenCalled();
+    });
+
+    it('pedido de outro restaurante nunca é alterado', async () => {
+      const { controller, orderRepository } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ status: 'emPreparo', restaurantId: 'r-2' })) },
+      });
+
+      await controller.markOutForDeliveryViaExternalCourier('o-1', 'r-1');
+
+      expect(orderRepository.transitionStatus).not.toHaveBeenCalled();
+    });
+
+    it('specs/0121 T016: aviso simultâneo que perdeu a corrida (já saiu por outro) não repete o WhatsApp', async () => {
+      const { controller, orderRepository, whatsAppNotificationService } = setup({
+        orderRepository: {
+          findById: jest.fn().mockResolvedValue(buildOrder({ status: 'emPreparo' })),
+          transitionStatus: jest.fn().mockResolvedValue(null),
+        },
+      });
+
+      await controller.markOutForDeliveryViaExternalCourier('o-1', 'r-1');
+
+      expect(orderRepository.transitionStatus).toHaveBeenCalledTimes(1);
+      expect(whatsAppNotificationService.sendOrderStatusUpdate).not.toHaveBeenCalled();
     });
   });
 

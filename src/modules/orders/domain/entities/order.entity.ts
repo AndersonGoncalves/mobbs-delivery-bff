@@ -91,6 +91,18 @@ export interface ITableOrderAdjustment {
  * ver `specs/0005-checkout/tasks.md`, nota de implementação) — quando `0011` chegar, revisitar
  * pra usar `IRestaurantAddress`-like shape em vez de string livre.
  */
+/** specs/0235 — ver `IOrder.ifoodDispute`. */
+export interface IOrderIFoodDispute {
+  disputeId: string;
+  action?: string;
+  message?: string;
+  expiresAt?: string;
+  timeoutAction?: string;
+  acceptReasons?: string[];
+  status: 'pending' | 'accepted' | 'rejected' | 'settled';
+  respondedAt?: string;
+}
+
 export interface IOrder {
   id: string;
   orderNumber: number;
@@ -214,6 +226,13 @@ export interface IOrder {
    * `delivered`→`entregue`, `canceled`/`returned`→`cancelado`.
    */
   uberDelivery?: IOrderUberDelivery;
+  /** specs/0235 REQ-1 — quem entrega o pedido do iFood (`delivery.deliveredBy` do iFood): `IFOOD` =
+   * entregador do iFood (só `readyToPickup`); `MERCHANT`/ausente = o restaurante (`readyToPickup` +
+   * `dispatch`). Só em pedidos `source === 'ifood'`. */
+  ifoodDeliveredBy?: string;
+  /** specs/0235 REQ-2/REQ-3/REQ-4 — negociação de cancelamento pedida pelo cliente/iFood
+   * (`HANDSHAKE_DISPUTE`), respondida pelo operador na retaguarda. */
+  ifoodDispute?: IOrderIFoodDispute;
   /**
    * specs/0122-integracao-99food — id do pedido no sistema da 99Food (inteiro de 64 bits,
    * guardado como string pra não perder precisão — `json-bigint` no webhook). Só presente quando
@@ -351,7 +370,8 @@ export interface IOrderFiscal {
   xmlUrl?: string;
 }
 
-export type UberDeliveryStatus = 'solicitado' | 'aceito' | 'a_caminho' | 'entregue' | 'cancelado';
+/** specs/0121 T015 — `coletado`: o entregador já pegou o pedido (`pickup_complete` da Uber). */
+export type UberDeliveryStatus = 'solicitado' | 'aceito' | 'coletado' | 'a_caminho' | 'entregue' | 'cancelado';
 
 export interface IOrderUberDelivery {
   status: UberDeliveryStatus;

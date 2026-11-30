@@ -44,6 +44,46 @@ export interface NinetyNineFoodOrderInfo {
 }
 
 /**
+ * specs/0122 T018 (achado de homologação 30/11/2026, pedido #24 da pizzaria) — a 99Food manda TODOS os
+ * valores em centavos (pizza 4700 = R$ 47,00; total 19299 = R$ 192,99), mesmo padrão da API de
+ * 99 Entrega. Antes eram gravados como reais (total R$ 19.299,00).
+ */
+function centsToReais(cents: number): number {
+  return Math.round(cents) / 100;
+}
+
+/**
+ * specs/0130 T017 (achado de homologação 30/11/2026, pedidos #24/#25 da pizzaria) — o sandbox manda os campos
+ * estruturados do endereço, mas alguns VAZIOS (o CEP, pelo menos); antes um único campo vazio descartava o
+ * endereço inteiro e o 99 Entrega não podia ser despachado. Fallback: o `poi_address` em texto corrido no
+ * formato da 99 ("Avenida T-2, 1918 - St. Bueno, Goiânia - GO, 74215-010") completa o que faltar.
+ */
+const POI_ADDRESS_PATTERN = /^\s*(.+?),\s*([^,]+?)\s+-\s+([^,]+?),\s*([^,]+?)\s+-\s+([A-Za-z]{2})\b(?:,\s*(\d{5}-?\d{3}))?/;
+const ZIP_CODE_PATTERN = /\b(\d{5}-?\d{3})\b/;
+
+interface ParsedPoiAddress {
+  street?: string;
+  number?: string;
+  neighborhood?: string;
+  city?: string;
+  state?: string;
+  zipCode?: string;
+}
+
+export function parsePoiAddress(poiAddress: string | undefined): ParsedPoiAddress {
+  if (!poiAddress) return {};
+  const match = POI_ADDRESS_PATTERN.exec(poiAddress);
+  const zipCode = ZIP_CODE_PATTERN.exec(poiAddress)?.[1];
+  if (!match) return { zipCode };
+  return { street: match[1], number: match[2], neighborhood: match[3], city: match[4], state: match[5].toUpperCase(), zipCode: match[6] ?? zipCode };
+}
+
+/** Campo do endereço preenchido de verdade (a 99 manda string vazia em vez de omitir). */
+function filled(value: string | undefined): string | undefined {
+  return value && value.trim() ? value.trim() : undefined;
+}
+
+/**
  * specs/0122-integracao-99food REQ-4 — mapeia o `order_info` embutido no webhook `orderNew` pro
  * `NewOrderInput` interno. Mesmo espírito de `mapIFoodOrderToNewOrderInput`, mas **sempre** grava
  * `ninetyNineFoodOrderId` (ver `plan.md`, "Risco real encontrado no código existente" — o
@@ -60,34 +100,40 @@ export function mapNinetyNineFoodOrderToNewOrderInput(
     productId: item.app_item_id,
     productName: item.name,
     quantity: item.amount,
-    unitPrice: item.sku_price,
+    unitPrice: centsToReais(item.sku_price),
     notes: item.remark,
   }));
 
-  const subtotal = orderInfo.price.order_price;
-  const deliveryFee = orderInfo.price.delivery_price ?? 0;
+  const subtotal = centsToReais(orderInfo.price.order_price);
+  const deliveryFee = centsToReais(orderInfo.price.delivery_price ?? 0);
   // Doc ("Price Model 1/2/3") não deixa claro qual modelo nosso contrato vai usar — tenta na
   // ordem de probabilidade, documentado como risco em `plan.md`.
-  const total = orderInfo.price.real_pay_price ?? orderInfo.price.customer_need_paying_money ?? orderInfo.price.order_price;
+  const total = centsToReais(orderInfo.price.real_pay_price ?? orderInfo.price.customer_need_paying_money ?? orderInfo.price.order_price);
 
   // specs/0130-integracao-99-entrega — endereço estruturado pra `dropoff_info` da Entrega; só
   // existe se os campos mínimos (logradouro, bairro, cidade, estado, CEP) vierem presentes —
   // ausentes na variante "Being Processed" da Política de Privacidade da 99Food
   // (`plan.md`, "Riscos"), caso em que o despacho de Entrega não poderá ser feito pra este pedido.
   const address = orderInfo.receive_address;
+  const parsed = parsePoiAddress(address?.poi_address);
+  const street = filled(address?.street_name) ?? parsed.street;
+  const neighborhood = filled(address?.district) ?? parsed.neighborhood;
+  const city = filled(address?.city) ?? parsed.city;
+  const state = filled(address?.state) ?? parsed.state;
+  const zipCode = filled(address?.postal_code) ?? parsed.zipCode;
   const ninetyNineFoodDeliveryAddress: INinetyNineFoodDeliveryAddress | undefined =
-    address?.street_name && address?.district && address?.city && address?.state && address?.postal_code
+    street && neighborhood && city && state && zipCode
       ? {
-          street: address.street_name,
-          number: address.street_number || address.house_number,
-          complement: address.complement,
-          neighborhood: address.district,
-          city: address.city,
-          state: address.state,
-          country: address.country || 'BRASIL',
-          zipCode: address.postal_code,
-          lat: address.poi_lat,
-          lng: address.poi_lng,
+          street,
+          number: filled(address?.street_number) ?? filled(address?.house_number) ?? parsed.number,
+          complement: filled(address?.complement),
+          neighborhood,
+          city,
+          state,
+          country: filled(address?.country) || 'BRASIL',
+          zipCode,
+          lat: address?.poi_lat,
+          lng: address?.poi_lng,
         }
       : undefined;
 
@@ -104,7 +150,7 @@ export function mapNinetyNineFoodOrderToNewOrderInput(
     notes: orderInfo.remark,
     subtotal,
     deliveryFee,
-    discount: (orderInfo.price.items_discount ?? 0) + (orderInfo.price.delivery_discount ?? 0),
+    discount: centsToReais((orderInfo.price.items_discount ?? 0) + (orderInfo.price.delivery_discount ?? 0)),
     total,
     // Pedido do 99Food já vem pago/garantido pela própria plataforma deles (nunca cobrado por
     // nós de novo) — mesmo raciocínio de `mapIFoodOrderToNewOrderInput`.

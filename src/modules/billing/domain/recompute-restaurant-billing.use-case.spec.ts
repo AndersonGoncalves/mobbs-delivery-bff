@@ -24,7 +24,7 @@ function setup(options: { orders: IOrder[]; restaurant?: IRestaurant; hasActiveA
       return buildRestaurant({ billing });
     }),
   };
-  const orderRepository = { findDeliveredByRestaurantBetween: jest.fn().mockResolvedValue(options.orders) };
+  const orderRepository = { findBillableByRestaurantBetween: jest.fn().mockResolvedValue(options.orders) };
   const notifier = { notifyRestaurant: jest.fn().mockResolvedValue(undefined) };
   // specs/0113-parametrizacao-faixas-cobranca — sem configuração salva nestes testes: usa o default.
   const billingSettingsRepository = { get: jest.fn().mockResolvedValue(DEFAULT_BILLING_SETTINGS), update: jest.fn() };

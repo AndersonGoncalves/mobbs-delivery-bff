@@ -1,5 +1,8 @@
 import { fetchWithTimeout } from '../../../shared/utils/fetch-with-timeout';
 
+/** specs/0175 T054 — tempo de espera próprio do QR do Pix (o Asaas pode demorar para gerá-lo). */
+const PIX_QR_CODE_TIMEOUT_MS = 45_000;
+
 /**
  * specs/0101-integracao-asaas (fase 1, só Pix) — cliente HTTP pro Asaas, `fetch` nativo (mesmo
  * padrão de `GooglePlacesService`, sem SDK/axios). Contrato conferido na documentação oficial
@@ -76,6 +79,9 @@ export interface AsaasCheckoutResult {
 export interface AsaasPaymentResult {
   id: string;
   status: string;
+  /** specs/0175 T058 — valor da cobrança e total já devolvido (estornos `DONE`), em reais. Só no `getPayment`. */
+  value?: number;
+  refundedValue?: number;
 }
 
 export interface AsaasBalanceResult {
@@ -93,18 +99,34 @@ export interface AsaasTransferResult {
   description?: string;
 }
 
+/** specs/0175 T060 — contato e endereço do cliente (pagador da assinatura da plataforma). */
+export interface AsaasCustomerDetails {
+  email: string;
+  mobilePhone: string;
+  postalCode: string;
+  address: string;
+  addressNumber: string;
+  province: string;
+}
+
+/** `notificationDisabled: true` — com o e-mail cadastrado o Asaas passaria a mandar os avisos de
+ * cobrança DELE ao restaurante; continua desligado, como era antes (sem e-mail nenhum lá). */
+function customerDetailsBody(details?: AsaasCustomerDetails): Record<string, unknown> {
+  return details ? { ...details, notificationDisabled: true } : {};
+}
+
 export class AsaasClient {
   constructor(
     private readonly apiKey: string,
     private readonly baseUrl: string,
   ) {}
 
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  private async request<T>(method: string, path: string, body?: unknown, timeoutMs?: number): Promise<T> {
     const response = await fetchWithTimeout(`${this.baseUrl}${path}`, {
       method,
       headers: { 'Content-Type': 'application/json', access_token: this.apiKey },
       body: body === undefined ? undefined : JSON.stringify(body),
-    });
+    }, timeoutMs);
 
     if (!response.ok) {
       const responseBody = await response.text().catch(() => '');
@@ -136,21 +158,29 @@ export class AsaasClient {
     return { id: result.id, walletId: result.walletId, apiKey: result.accessToken.apiKey };
   }
 
-  /** `POST /v3/customers` — `name`/`cpfCnpj` são os únicos campos obrigatórios. */
-  async createCustomer(name: string, cpfCnpj: string): Promise<AsaasCustomerResult> {
-    const result = await this.request<{ id: string }>('POST', '/customers', { name, cpfCnpj });
+  /** `POST /v3/customers` — `name`/`cpfCnpj` são os únicos campos obrigatórios. specs/0175 T060 —
+   * `details` (opcional) leva contato e endereço do pagador da assinatura. */
+  async createCustomer(name: string, cpfCnpj: string, details?: AsaasCustomerDetails): Promise<AsaasCustomerResult> {
+    const result = await this.request<{ id: string }>('POST', '/customers', { name, cpfCnpj, ...customerDetailsBody(details) });
     return { id: result.id };
   }
+  /** specs/0175 T060 — `POST /v3/customers/:id` (o Asaas atualiza cliente por POST): "Alterar dados" do pagador. */
+  async updateCustomer(customerId: string, name: string, cpfCnpj: string, details?: AsaasCustomerDetails): Promise<void> {
+    await this.request('POST', `/customers/${customerId}`, { name, cpfCnpj, ...customerDetailsBody(details) });
+  }
+
 
   /** `POST /v3/payments` — `externalReference` é o NOSSO id de pedido; o webhook devolve esse
    * mesmo valor, o que evita ter que resolver o pedido por `id` da cobrança do Asaas. */
-  async createPixCharge(customerId: string, value: number, dueDate: string, externalReference: string): Promise<AsaasPixChargeResult> {
+  async createPixCharge(customerId: string, value: number, dueDate: string, externalReference: string, description?: string): Promise<AsaasPixChargeResult> {
     const result = await this.request<{ id: string; status: string }>('POST', '/payments', {
       customer: customerId,
       billingType: 'PIX',
       value,
       dueDate,
       externalReference,
+      // specs/0175 T059 — aparece na fatura do Asaas; omitido quando não informado.
+      ...(description ? { description } : {}),
     });
     return { id: result.id, status: result.status };
   }
@@ -158,7 +188,9 @@ export class AsaasClient {
   /** `GET /v3/payments/:id/pixQrCode` — só `payload` (copia-e-cola) importa aqui: o app já
    * desenha o próprio QR a partir da string, igual já faz com o Pix local. */
   async getPixQrCode(chargeId: string): Promise<AsaasPixQrCodeResult> {
-    const result = await this.request<{ payload: string }>('GET', `/payments/${chargeId}/pixQrCode`);
+    // specs/0175 T054 — achado na homologação (28/11/2026): o QR pode levar ~30 s no Asaas (sandbox);
+    // com os 10 s padrão a resposta real (inclusive o erro) nunca chegava.
+    const result = await this.request<{ payload: string }>('GET', `/payments/${chargeId}/pixQrCode`, undefined, PIX_QR_CODE_TIMEOUT_MS);
     return { payload: result.payload };
   }
 
@@ -199,6 +231,11 @@ export class AsaasClient {
    * Diferente de `findPaymentByExternalReference` (só a primeira, sem status): uma fatura da
    * mensalidade reaberta por "Cobrar de novo" tem a cobrança estornada E a nova com a mesma
    * referência, e a emissão precisa escolher a que ainda vale. */
+  /** specs/0175 T061 — `DELETE /v3/payments/:id`: remove uma cobrança ainda não paga (o Pix dela deixa de valer). */
+  async deletePayment(chargeId: string): Promise<void> {
+    await this.request('DELETE', `/payments/${chargeId}`);
+  }
+
   async listPaymentsByExternalReference(externalReference: string): Promise<AsaasPaymentResult[]> {
     const result = await this.request<{ data: { id: string; status: string }[] }>(
       'GET',
@@ -228,8 +265,13 @@ export class AsaasClient {
    * específica, pra reconciliação (`ReconciliationService`): webhook perdido/atrasado,
    * pagamento durante indisponibilidade, estorno total/parcial. */
   async getPayment(chargeId: string): Promise<AsaasPaymentResult> {
-    const result = await this.request<{ id: string; status: string }>('GET', `/payments/${chargeId}`);
-    return { id: result.id, status: result.status };
+    const result = await this.request<{ id: string; status: string; value?: number; refunds?: { status?: string; value?: number }[] | null }>(
+      'GET',
+      `/payments/${chargeId}`,
+    );
+    // specs/0175 T058 — estorno parcial: o Asaas mantém a cobrança "RECEIVED" e lista os estornos em `refunds`.
+    const refundedValue = (result.refunds ?? []).filter((refund) => refund.status === 'DONE').reduce((sum, refund) => sum + (refund.value ?? 0), 0);
+    return { id: result.id, status: result.status, value: result.value, refundedValue };
   }
 
   /** `GET /v3/finance/balance` (fase 2, REQ-7) — saldo disponível da subconta. */

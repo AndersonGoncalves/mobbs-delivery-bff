@@ -3,7 +3,7 @@ import { randomUUID } from 'crypto';
 import { BillingBlockedError } from '../../../shared/http/billing-blocked.error';
 import { findDeliveryFeeZone } from '../../restaurants/domain/find-delivery-fee-zone';
 import type { Request, Response, Server } from 'restify';
-import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from 'restify-errors';
+import { BadRequestError, ConflictError, ForbiddenError, NotFoundError, ServiceUnavailableError } from 'restify-errors';
 
 import { BaseRouter } from '../../../shared/router/base.router';
 import { parseBody } from '../../../shared/http/validate';
@@ -36,12 +36,13 @@ import { FiscalEmissionService } from '../../fiscal-integration/domain/services/
 import { IFiscalConfigRepository } from '../../fiscal-integration/domain/repositories/fiscal-config.repository.interface';
 import { ConfirmOnlinePaymentService } from '../domain/services/confirm-online-payment.service';
 import { StockReservationService } from '../domain/services/stock-reservation.service';
-import { isOrderCancellableByOperator, isValidOrderStatusTransition } from '../domain/order-status-transitions';
+import { isOrderCancellableByOperator, isValidOrderStatusTransition, nextOrderStatus } from '../domain/order-status-transitions';
 import { isFiscalPrintMissed } from '../domain/is-fiscal-print-missed';
 import { isAutoPrintMissed } from '../domain/is-auto-print-missed';
 import { buildOrderPixCode } from '../domain/build-order-pix-code';
 import { computeOrderPricing } from '../domain/compute-order-pricing';
 import { resolveInitialOrderStatus } from '../domain/resolve-initial-order-status';
+import { isPaidBeforeDelivery } from '../domain/is-paid-before-delivery';
 import { resolveOrderItemLinkedProducts } from '../domain/resolve-order-item-linked-products';
 import { findOrderItemPriceMismatches } from '../domain/validate-order-item-price';
 import { IOrderRepository } from '../domain/repositories/order.repository.interface';
@@ -52,7 +53,7 @@ import { CustomerBalanceService } from '../../customer-balance/domain/services/c
 import type { IPlatformConfigRepository } from '../../platform-config/domain/platform-config.repository.interface';
 import { isValidCellphone } from '../../../shared/utils/is-valid-cellphone';
 import { normalizePhoneNumber } from '../../../shared/utils/normalize-phone-number';
-import { assignOrderMotoboySchema, cancelOrderWithReasonSchema, createOrderSchema, salesSummaryQuerySchema, updateOrderStatusSchema } from './orders.schemas';
+import { acceptIFoodDisputeSchema, assignOrderMotoboySchema, cancelOrderWithReasonSchema, createOrderSchema, rejectIFoodDisputeSchema, salesSummaryQuerySchema, updateOrderStatusSchema } from './orders.schemas';
 
 type AsyncHandler = (req: Request, res: Response) => Promise<void>;
 
@@ -625,6 +626,10 @@ export class OrdersController extends BaseRouter {
           // specs/0212-integracao-keeta REQ-5 — mesmo raciocínio, API diferente.
           await this.tryConfirmOrderViaKeeta(updated);
         }
+        // specs/0235 REQ-1 — pedido iFood saindo: avisa "pronto" e, em entrega própria, "despachado".
+        if (status === 'saiuParaEntrega') {
+          await this.tryNotifyIFoodOutForDelivery(updated);
+        }
 
         await this.handleStatusChangeSideEffects(updated, status);
 
@@ -663,6 +668,60 @@ export class OrdersController extends BaseRouter {
       },
     );
 
+    // specs/0090 T017 — motivos de cancelamento aceitos pelo iFood para ESTE pedido (a lista varia
+    // por pedido). A retaguarda mostra a lista no diálogo de cancelamento e manda o código escolhido
+    // em `PATCH .../cancel` (`ifoodCancellationCode`).
+    application.get(
+      '/restaurants/me/orders/:id/ifood-cancellation-reasons',
+      ...operatorAuthenticated,
+      async (req: Request, res: Response) => {
+        const order = await this.findOwnedOrderForRestaurant(req.params.id, req.restaurantId!);
+        if (order.source !== 'ifood') throw new BadRequestError('Pedido não é do iFood');
+        const restaurant = await this.restaurantRepository.findById(order.restaurantId);
+        if (!restaurant?.ifoodClientId || !restaurant.ifoodClientSecret) throw new BadRequestError('Restaurante não está vinculado ao iFood');
+
+        try {
+          const accessToken = await this.ifoodAuthService.getAccessToken(restaurant.ifoodClientId, restaurant.ifoodClientSecret);
+          const reasons = await this.ifoodClient.getCancellationReasons(accessToken, order.id);
+          res.json(200, { reasons });
+        } catch (error) {
+          console.error(`[ifood-integration] erro buscando motivos de cancelamento do pedido ${order.id}:`, error);
+          throw new ServiceUnavailableError('Não foi possível carregar os motivos do iFood');
+        }
+      },
+    );
+
+    // specs/0235 REQ-3 — resposta do operador à negociação de cancelamento pedida pelo cliente/iFood
+    // (`HANDSHAKE_DISPUTE`). Se o iFood recusar a resposta, nada muda localmente.
+    application.post(
+      '/restaurants/me/orders/:id/ifood-dispute/accept',
+      ...operatorAuthenticated,
+      async (req: Request, res: Response) => {
+        const { reason } = parseBody(acceptIFoodDisputeSchema, req.body ?? {});
+        const order = await this.findOwnedOrderForRestaurant(req.params.id, req.restaurantId!);
+        const dispute = this.requirePendingIFoodDispute(order);
+        if (dispute.acceptReasons?.length && (!reason || !dispute.acceptReasons.includes(reason))) {
+          throw new BadRequestError('Escolha um dos motivos de aceite enviados pelo iFood');
+        }
+        await this.callIFoodDispute(order, (client, token) => client.acceptDispute(token, dispute.disputeId, dispute.acceptReasons?.length ? reason : undefined));
+        const updated = await this.orderRepository.updateIFoodDispute(order.id, { ...dispute, status: 'accepted', respondedAt: new Date().toISOString() });
+        res.json(200, updated);
+      },
+    );
+
+    application.post(
+      '/restaurants/me/orders/:id/ifood-dispute/reject',
+      ...operatorAuthenticated,
+      async (req: Request, res: Response) => {
+        const { reason } = parseBody(rejectIFoodDisputeSchema, req.body);
+        const order = await this.findOwnedOrderForRestaurant(req.params.id, req.restaurantId!);
+        const dispute = this.requirePendingIFoodDispute(order);
+        await this.callIFoodDispute(order, (client, token) => client.rejectDispute(token, dispute.disputeId, reason));
+        const updated = await this.orderRepository.updateIFoodDispute(order.id, { ...dispute, status: 'rejected', respondedAt: new Date().toISOString() });
+        res.json(200, updated);
+      },
+    );
+
     // REQ-3: cancelamento pela retaguarda exige motivo (registrado na linha do tempo) e é
     // permitido num conjunto de estados mais amplo que o autocancelamento do cliente
     // (`isOrderCancellableByOperator`, specs/0006 REQ-6 é mais restrito).
@@ -670,7 +729,7 @@ export class OrdersController extends BaseRouter {
       '/restaurants/me/orders/:id/cancel',
       ...operatorAuthenticated,
       async (req: Request, res: Response) => {
-        const { reason } = parseBody(cancelOrderWithReasonSchema, req.body);
+        const { reason, ifoodCancellationCode } = parseBody(cancelOrderWithReasonSchema, req.body);
         const order = await this.findOwnedOrderForRestaurant(req.params.id, req.restaurantId!);
 
         if (!isOrderCancellableByOperator(order.status)) {
@@ -695,7 +754,7 @@ export class OrdersController extends BaseRouter {
         await this.refundCashbackIfUsed(order);
         // specs/0090-integracao-ifood REQ-6 — cancelar na retaguarda um pedido de origem iFood
         // também solicita o cancelamento na API deles.
-        await this.tryCancelOrderViaIFood(updated, reason);
+        await this.tryCancelOrderViaIFood(updated, reason, ifoodCancellationCode);
         // specs/0122-integracao-99food REQ-5 — mesmo raciocínio, API diferente.
         await this.tryCancelOrderVia99Food(updated, reason);
         // specs/0212-integracao-keeta REQ-5 — mesmo raciocínio, API diferente.
@@ -750,6 +809,7 @@ export class OrdersController extends BaseRouter {
           this.orderRepository,
           this.restaurantRepository,
           this.whatsAppNotificationService,
+          this.recomputeRestaurantBilling,
         ).confirm(order, { manual: true });
 
         res.json(200, { ...updatedOrder, payment: this.toPaymentSummary(updatedPayment) });
@@ -937,7 +997,10 @@ export class OrdersController extends BaseRouter {
     // "entregue" (não há status separado pros dois). Pedido de mesa lança um movimento por
     // pagamento, no `TableOrderService`, e não de novo aqui. Sem sessão aberta o serviço
     // não grava nada. Protegido por try/catch: falha na contabilização não reverte o status.
-    if (status === 'entregue' && this.recomputeRestaurantBilling) {
+    // specs/0042 — pedido pago antes da entrega (Pix/cartão online) conta no faturamento já na
+    // confirmação (mesma regra do caixa), então a faixa também é recalculada nesse momento.
+    const affectsBilling = status === 'entregue' || (status === 'confirmado' && updated.orderType !== 'table' && isPaidBeforeDelivery(updated));
+    if (affectsBilling && this.recomputeRestaurantBilling) {
       void this.recomputeRestaurantBilling.call(updated.restaurantId).catch((error) => {
         console.error(`[billing] falha ao recalcular faturamento do restaurante ${updated.restaurantId}:`, error);
       });
@@ -946,10 +1009,11 @@ export class OrdersController extends BaseRouter {
     // dinheiro já caiu na conta do restaurante na confirmação), então lança no caixa em
     // "confirmado" em vez de "entregue"; as demais formas (dinheiro/cartão/cartão online)
     // continuam lançando só na entrega, como sempre, já que só existem fisicamente ali.
-    if (status === 'entregue' && updated.orderType !== 'table' && updated.paymentMethod !== 'pix') {
+    // specs/0234 — o cartão online do app (Mercado Pago) também já está pago na confirmação.
+    if (status === 'entregue' && updated.orderType !== 'table' && !isPaidBeforeDelivery(updated)) {
       await this.recordDeliverySaleInCashRegister(updated);
     }
-    if (status === 'confirmado' && updated.orderType !== 'table' && updated.paymentMethod === 'pix') {
+    if (status === 'confirmado' && updated.orderType !== 'table' && isPaidBeforeDelivery(updated)) {
       await this.recordDeliverySaleInCashRegister(updated);
     }
     // specs/0131-cashback-app REQ-2 / specs/0132-programa-fidelidade-app REQ-2/REQ-3 — mesmo
@@ -1051,7 +1115,8 @@ export class OrdersController extends BaseRouter {
    * aconteceu.
    */
   private async tryReverseAutomaticCashEntry(order: IOrder): Promise<void> {
-    if (order.orderType === 'table' || order.paymentMethod !== 'pix') return;
+    // specs/0234 — também o cartão online do app (Mercado Pago), que lança em "confirmado".
+    if (order.orderType === 'table' || !isPaidBeforeDelivery(order)) return;
     if (order.status === 'aguardandoConfirmacao') return;
     try {
       await this.cashRegisterService.addAutomaticReversalEntry({
@@ -1079,8 +1144,32 @@ export class OrdersController extends BaseRouter {
     if (!order || order.restaurantId !== restaurantId) return;
     if (!isValidOrderStatusTransition(order.status, 'entregue')) return;
 
-    const updated = await this.orderRepository.updateStatus(order.id, 'entregue', restaurantId);
+    // specs/0121 T016 — condicional: se outro aviso simultâneo já entregou, `null` → no-op (sem
+    // histórico/WhatsApp/caixa duplicados).
+    const updated = await this.orderRepository.transitionStatus(order.id, order.status, 'entregue', restaurantId);
+    if (!updated) return;
     await this.handleStatusChangeSideEffects(updated, 'entregue');
+  }
+
+  /**
+   * specs/0121-integracao-uber-entregas T013 — pedido do usuário (29/11/2026, homologação): quando a
+   * Uber avisa que o entregador COLETOU o pedido (`pickup_complete`/`dropoff`/`delivered`), o
+   * pedido vai sozinho de `emPreparo` pra `saiuParaEntrega`. Antes o operador tinha que clicar em
+   * "Saiu para entrega" — se esquecesse, o aviso "delivered" chegava com o pedido ainda em preparo
+   * e `markDeliveredViaExternalCourier` virava no-op. Só avança quando a transição é válida
+   * (`isValidOrderStatusTransition`) — já em `saiuParaEntrega`/`entregue`/cancelado, no-op.
+   */
+  async markOutForDeliveryViaExternalCourier(orderId: string, restaurantId: string): Promise<void> {
+    const order = await this.orderRepository.findById(orderId);
+    if (!order || order.restaurantId !== restaurantId) return;
+    if (order.status !== 'emPreparo' || !isValidOrderStatusTransition(order.status, 'saiuParaEntrega')) return;
+
+    // specs/0121 T016 — condicional: só o primeiro de vários avisos simultâneos avança.
+    const updated = await this.orderRepository.transitionStatus(order.id, 'emPreparo', 'saiuParaEntrega', restaurantId);
+    if (!updated) return;
+    // specs/0235 REQ-1 — mesmo aviso ao iFood quando a saída vem do entregador externo (Uber).
+    await this.tryNotifyIFoodOutForDelivery(updated);
+    await this.handleStatusChangeSideEffects(updated, 'saiuParaEntrega');
   }
 
   /** specs/0226 REQ-B9 — `provider` entra pra retaguarda indicar "Pix automático — Mercado Pago"
@@ -1116,7 +1205,9 @@ export class OrdersController extends BaseRouter {
 
     // specs/0170-integracao-mercado-pago (REQ-2) — some da resposta depois de aprovado, mesmo
     // raciocínio do `pixCode` acima (evita reabrir a WebView de um pagamento já concluído).
-    const checkoutUrl = order.paymentMethod === 'creditCardOnline' && payment.status === 'pendente' ? payment.checkoutUrl : undefined;
+    // specs/0226 REQ-A20 — também com o cartão RECUSADO: o cliente tenta outro cartão no mesmo checkout.
+    const canRetryCard = payment.status === 'pendente' || payment.status === 'recusado';
+    const checkoutUrl = order.paymentMethod === 'creditCardOnline' && canRetryCard ? payment.checkoutUrl : undefined;
 
     return { ...order, payment: this.toPaymentSummary(payment), pixCode, checkoutUrl };
   }
@@ -1214,6 +1305,80 @@ export class OrdersController extends BaseRouter {
   /** specs/0090-integracao-ifood REQ-5 — confirmação do operador na retaguarda propagada pro
    * iFood; nunca bloqueia a confirmação local (mesmo raciocínio de `tryRefundOrderPixViaAsaas`:
    * falha aqui é logada e engolida, o pedido já confirmou do nosso lado). */
+  /** specs/0235 REQ-1 — avisa o iFood que o pedido está pronto (`readyToPickup`) e, quando a entrega é
+   * do próprio restaurante, que saiu (`dispatch`, sempre depois do "pronto"). Nunca bloqueia a mudança
+   * local (mesmo padrão de `tryConfirmOrderViaIFood`). */
+  private async tryNotifyIFoodOutForDelivery(order: IOrder): Promise<void> {
+    if (order.source !== 'ifood') return;
+    const restaurant = await this.restaurantRepository.findById(order.restaurantId);
+    if (!restaurant?.ifoodClientId || !restaurant.ifoodClientSecret) return;
+    try {
+      const accessToken = await this.ifoodAuthService.getAccessToken(restaurant.ifoodClientId, restaurant.ifoodClientSecret);
+      await this.ifoodClient.readyToPickup(accessToken, order.id);
+      if (order.orderType === 'delivery' && order.ifoodDeliveredBy !== 'IFOOD') {
+        await this.ifoodClient.dispatch(accessToken, order.id);
+      }
+    } catch (error) {
+      console.error(`[ifood-integration] erro inesperado avisando pronto/despacho do pedido ${order.id} no iFood:`, error);
+    }
+  }
+
+  private requirePendingIFoodDispute(order: IOrder): NonNullable<IOrder['ifoodDispute']> {
+    if (order.source !== 'ifood' || !order.ifoodDispute || order.ifoodDispute.status !== 'pending') {
+      throw new BadRequestError('Este pedido não tem pedido de cancelamento do iFood aguardando resposta');
+    }
+    return order.ifoodDispute;
+  }
+
+  private async callIFoodDispute(order: IOrder, call: (client: IFoodClient, accessToken: string) => Promise<void>): Promise<void> {
+    const restaurant = await this.restaurantRepository.findById(order.restaurantId);
+    if (!restaurant?.ifoodClientId || !restaurant.ifoodClientSecret) throw new BadRequestError('Restaurante não está vinculado ao iFood');
+    try {
+      const accessToken = await this.ifoodAuthService.getAccessToken(restaurant.ifoodClientId, restaurant.ifoodClientSecret);
+      await call(this.ifoodClient, accessToken);
+    } catch (error) {
+      console.error(`[ifood-integration] erro respondendo a negociação do pedido ${order.id} no iFood:`, error);
+      throw new ServiceUnavailableError('O iFood não aceitou a resposta agora (o prazo pode ter acabado). Confira o pedido no portal do iFood.');
+    }
+  }
+
+  /**
+   * specs/0235 REQ-5 — status mudou do lado do marketplace (ex.: evento `CAN`/`CFM`/`DSP`/`CON` do iFood):
+   * leva o pedido local até `target` etapa por etapa (`transitionStatus` atômico + os mesmos efeitos de
+   * uma mudança pela retaguarda), SEM chamar o marketplace de volta. Já no status (ou além), nada muda.
+   */
+  async applyMarketplaceStatus(orderId: string, target: OrderStatus, reason?: string): Promise<void> {
+    const order = await this.orderRepository.findById(orderId);
+    if (!order || order.status === target || order.status === 'cancelado') return;
+
+    if (target === 'cancelado') {
+      if (order.status === 'entregue') return;
+      const updated = await this.orderRepository.transitionStatus(order.id, order.status, 'cancelado', order.restaurantId, reason);
+      if (!updated) return;
+      if (order.items.some((item) => (item.stockReservations?.length ?? 0) > 0)) {
+        await this.requireStockReservationService().releaseOrderReservations(order.restaurantId, order.id, order.items);
+      }
+      await this.tryReverseAutomaticCashEntry(order);
+      await this.refundCashbackIfUsed(order);
+      await this.cancelFiscalDocumentIfEmitted(order, reason ?? 'Cancelado no marketplace');
+      void this.whatsAppNotificationService.sendOrderStatusUpdate(updated, reason).catch((error) => {
+        console.error(`[whatsapp] erro inesperado enviando atualização de status do pedido ${updated.id}:`, error);
+      });
+      return;
+    }
+
+    let current = order;
+    for (let step = 0; step < 4 && current.status !== target; step++) {
+      const next = nextOrderStatus(current.status);
+      if (!next || next === 'cancelado') return;
+      const updated = await this.orderRepository.transitionStatus(current.id, current.status, next, current.restaurantId);
+      if (!updated) return;
+      await this.handleStatusChangeSideEffects(updated, next);
+      current = updated;
+      if (next === target) return;
+    }
+  }
+
   private async tryConfirmOrderViaIFood(order: IOrder): Promise<void> {
     if (order.source !== 'ifood') return;
     const restaurant = await this.restaurantRepository.findById(order.restaurantId);
@@ -1229,14 +1394,20 @@ export class OrdersController extends BaseRouter {
 
   /** specs/0090-integracao-ifood REQ-6 — mesmo raciocínio de `tryConfirmOrderViaIFood` acima,
    * pro cancelamento (com motivo). */
-  private async tryCancelOrderViaIFood(order: IOrder, reason: string): Promise<void> {
+  private async tryCancelOrderViaIFood(order: IOrder, reason: string, cancellationCode?: string): Promise<void> {
     if (order.source !== 'ifood') return;
     const restaurant = await this.restaurantRepository.findById(order.restaurantId);
     if (!restaurant?.ifoodClientId || !restaurant.ifoodClientSecret) return;
+    // specs/0090 T017 — o iFood exige o código do motivo; sem ele (ex. a lista do iFood não carregou
+    // na retaguarda) não adianta chamar: o cancelamento fica só local e é preciso cancelar no portal.
+    if (!cancellationCode) {
+      console.error(`[ifood-integration] pedido ${order.id} cancelado sem motivo do iFood — cancelamento só local, cancelar também no portal do iFood`);
+      return;
+    }
 
     try {
       const accessToken = await this.ifoodAuthService.getAccessToken(restaurant.ifoodClientId, restaurant.ifoodClientSecret);
-      await this.ifoodClient.requestCancellation(accessToken, order.id, reason);
+      await this.ifoodClient.requestCancellation(accessToken, order.id, reason, cancellationCode);
     } catch (error) {
       console.error(`[ifood-integration] erro inesperado cancelando o pedido ${order.id} no iFood:`, error);
     }

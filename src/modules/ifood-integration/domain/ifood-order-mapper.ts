@@ -12,7 +12,7 @@ export function mapIFoodOrderToNewOrderInput(
   ifoodOrder: IFoodOrderDetails,
   restaurantId: string,
   customerId: string,
-): Omit<NewOrderInput, 'customerId' | 'restaurantId' | 'id'> & { customerId: string; restaurantId: string } {
+): Omit<NewOrderInput, 'customerId' | 'restaurantId' | 'id'> & { id: string; customerId: string; restaurantId: string } {
   const items: IOrderItem[] = ifoodOrder.items.map((item) => ({
     id: item.id,
     productId: item.id,
@@ -27,6 +27,13 @@ export function mapIFoodOrderToNewOrderInput(
   const total = ifoodOrder.total.orderAmount;
 
   return {
+    // specs/0090 T015 (achado de homologação 30/11/2026) — o pedido interno usa o PRÓPRIO id do
+    // pedido no iFood: confirmar/cancelar na retaguarda mandam `order.id` pra API do iFood
+    // (`tryConfirmOrderViaIFood`/`tryCancelOrderViaIFood`), que antes recebia um id gerado por nós
+    // e recusava. De quebra, o mesmo pedido nunca é criado duas vezes (o id é a chave do Order).
+    id: ifoodOrder.id,
+    // specs/0235 REQ-1 — define se o despacho é avisado ao iFood (só entrega própria).
+    ifoodDeliveredBy: ifoodOrder.delivery?.deliveredBy,
     customerId,
     restaurantId,
     items,

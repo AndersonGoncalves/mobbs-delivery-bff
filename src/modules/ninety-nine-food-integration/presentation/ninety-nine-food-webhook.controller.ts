@@ -43,6 +43,9 @@ const DELIVERY_STATUS_MAP: Record<number, EntregaDeliveryStatus> = {
  * `UberDeliveryWebhookController`/Asaas/FocusNFe: devolver erro pra um evento que só não precisa
  * de ação faria a 99Food reentregar sem motivo.
  */
+/** specs/0122 T019 — confirmação de recebimento esperada pela 99 (mesmo envelope da API dela). */
+export const NINETY_NINE_FOOD_WEBHOOK_ACK = { errno: 0, errmsg: 'ok' } as const;
+
 export class NinetyNineFoodWebhookController extends BaseRouter {
   constructor(
     private readonly restaurantRepository: IRestaurantRepository,
@@ -92,7 +95,10 @@ export class NinetyNineFoodWebhookController extends BaseRouter {
         console.error(`[99food-integration] erro inesperado processando webhook "${payload.type}":`, error);
       }
 
-      res.send(200);
+      // specs/0122 T019 (achado de homologação 30/11/2026, log da API da 99) — a 99 marcava TODO aviso
+      // nosso como "Failure" e reenviava: ela espera o mesmo envelope das respostas da API dela
+      // (`{ errno: 0, errmsg: 'ok' }`), não um 200 vazio.
+      res.send(200, NINETY_NINE_FOOD_WEBHOOK_ACK);
     });
   }
 

@@ -75,16 +75,63 @@ describe('IFoodClient (specs/0090-integracao-ifood)', () => {
   it('requestCancellation: POST /order/v1.0/orders/:id/requestCancellation com o motivo', async () => {
     mockFetchOnce(200, undefined);
 
-    await client.requestCancellation('token-1', 'o-1', 'Produto em falta');
+    await client.requestCancellation('token-1', 'o-1', 'Produto em falta', '503');
 
     const [url, options] = (global.fetch as jest.Mock).mock.calls[0];
     expect(url).toBe('https://merchant-api.ifood.com.br/order/v1.0/orders/o-1/requestCancellation');
-    expect(JSON.parse(options.body)).toEqual({ reason: 'Produto em falta' });
+    // specs/0090 T017 — o iFood exige `cancellationCode`.
+    expect(JSON.parse(options.body)).toEqual({ reason: 'Produto em falta', cancellationCode: '503' });
+  });
+
+  it('specs/0090 T017: getCancellationReasons lista os motivos do pedido como { code, description }', async () => {
+    mockFetchOnce(200, [{ cancelCodeId: '501', description: 'Problemas de sistema na loja' }, { cancelCodeId: '503', description: 'Item indisponível/desatualizado' }]);
+
+    const reasons = await client.getCancellationReasons('token-1', 'o-1');
+
+    expect((global.fetch as jest.Mock).mock.calls[0][0]).toBe('https://merchant-api.ifood.com.br/order/v1.0/orders/o-1/cancellationReasons');
+    expect(reasons).toEqual([
+      { code: '501', description: 'Problemas de sistema na loja' },
+      { code: '503', description: 'Item indisponível/desatualizado' },
+    ]);
   });
 
   it('lança erro claro quando a API do iFood responde com falha', async () => {
     mockFetchOnce(500, { message: 'erro interno' });
 
     await expect(client.getOrderDetails('token-1', 'o-1')).rejects.toThrow('500');
+  });
+
+  // specs/0235 — pronto/despacho e negociação de cancelamento.
+  it.each([
+    ['readyToPickup', '/order/v1.0/orders/o-1/readyToPickup'],
+    ['dispatch', '/order/v1.0/orders/o-1/dispatch'],
+  ] as const)('specs/0235: %s faz POST em %s', async (method, path) => {
+    mockFetchOnce(202, undefined);
+
+    await client[method]('token-1', 'o-1');
+
+    const [url, options] = (global.fetch as jest.Mock).mock.calls[0];
+    expect(url).toBe(`https://merchant-api.ifood.com.br${path}`);
+    expect(options.method).toBe('POST');
+  });
+
+  it('specs/0235: acceptDispute manda o motivo só quando informado', async () => {
+    mockFetchOnce(202, undefined);
+    await client.acceptDispute('token-1', 'd-1', 'OUT_OF_STOCK');
+    const [url, options] = (global.fetch as jest.Mock).mock.calls[0];
+    expect(url).toBe('https://merchant-api.ifood.com.br/order/v1.0/disputes/d-1/accept');
+    expect(JSON.parse(options.body)).toEqual({ reason: 'OUT_OF_STOCK' });
+
+    mockFetchOnce(202, undefined);
+    await client.acceptDispute('token-1', 'd-1');
+    expect((global.fetch as jest.Mock).mock.calls.at(-1)[1].body).toBeUndefined();
+  });
+
+  it('specs/0235: rejectDispute manda o motivo', async () => {
+    mockFetchOnce(202, undefined);
+    await client.rejectDispute('token-1', 'd-1', 'Pedido já saiu');
+    const [url, options] = (global.fetch as jest.Mock).mock.calls[0];
+    expect(url).toBe('https://merchant-api.ifood.com.br/order/v1.0/disputes/d-1/reject');
+    expect(JSON.parse(options.body)).toEqual({ reason: 'Pedido já saiu' });
   });
 });

@@ -1,4 +1,4 @@
-import { INinetyNineFoodDeliveryAddress, IOrder, IOrderEntregaDelivery, IOrderFiscal, IOrderItem, IOrderUberDelivery, ISalesSummary, OrderStatus, OrderType, PaymentMethod } from '../entities/order.entity';
+import { INinetyNineFoodDeliveryAddress, IOrder, IOrderEntregaDelivery, IOrderFiscal, IOrderItem, IOrderIFoodDispute, IOrderUberDelivery, ISalesSummary, OrderStatus, OrderType, PaymentMethod } from '../entities/order.entity';
 
 /**
  * specs/0005-checkout REQ-2/REQ-5 — `create()` gera `orderNumber` (sequencial por
@@ -20,6 +20,8 @@ export interface NewOrderInput {
   source?: 'totem' | 'operador-web' | 'operador-extensao' | 'ifood' | 'comanda' | '99food' | 'keeta';
   /** specs/0122-integracao-99food — ver `IOrder.ninetyNineFoodOrderId`. */
   ninetyNineFoodOrderId?: string;
+  /** specs/0235 — ver `IOrder.ifoodDeliveredBy`. */
+  ifoodDeliveredBy?: string;
   /** specs/0130-integracao-99-entrega — ver `IOrder.ninetyNineFoodDeliveryAddress`. */
   ninetyNineFoodDeliveryAddress?: INinetyNineFoodDeliveryAddress;
   /** specs/0212-integracao-keeta — ver `IOrder.keetaOrderViewId`. */
@@ -73,6 +75,15 @@ export interface IOrderRepository {
    */
   updateStatus(id: string, status: OrderStatus, changedBy?: string, reason?: string): Promise<IOrder>;
 
+  /**
+   * specs/0121 T016 — transição **condicional e atômica**: só aplica `to` se o pedido ainda está
+   * em `from` no banco (um único `findOneAndUpdate` com o status no filtro). Retorna `null` quando
+   * outro processo já mudou o status antes — quem chama trata como "nada a fazer". Usado pelos
+   * avisos de entregador externo (Uber/99 Entrega), que podem chegar repetidos e simultâneos
+   * (vários webhooks na mesma conta, reenvio do provedor).
+   */
+  transitionStatus(id: string, from: OrderStatus, to: OrderStatus, changedBy?: string, reason?: string): Promise<IOrder | null>;
+
   /** specs/0125 — atribui ou remove o motoboy responsável por uma entrega. */
   assignDeliveryMotoboy(id: string, motoboy?: { id: string; name: string }): Promise<IOrder>;
 
@@ -121,8 +132,12 @@ export interface IOrderRepository {
   /** specs/0127 — entregas atualmente concluídas, cuja mudança para entregue ocorreu em [from,to). */
   findDeliveredByRestaurantCompletedBetween(restaurantId: string, from: Date, to: Date): Promise<IOrder[]>;
 
-  /** specs/0042 REQ-1/REQ-6 — pedidos `entregue` do restaurante criados no intervalo `[start, end)`. */
-  findDeliveredByRestaurantBetween(restaurantId: string, start: Date, end: Date): Promise<IOrder[]>;
+  /**
+   * specs/0042 REQ-1/REQ-6 + T024 — pedidos que contam no faturamento, criados no intervalo `[start, end)`:
+   * `entregue`, OU já pagos antes da entrega (Pix/cartão online do app, `isPaidBeforeDelivery`) a partir da
+   * confirmação — mesma regra do caixa. Cancelado nunca entra.
+   */
+  findBillableByRestaurantBetween(restaurantId: string, start: Date, end: Date): Promise<IOrder[]>;
 
   /** specs/0106 REQ-2 — data do pedido entregue mais recente do restaurante (ou `null`). */
   findLastDeliveredAt(restaurantId: string): Promise<Date | null>;
@@ -130,7 +145,7 @@ export interface IOrderRepository {
   /**
    * Achado crítico de auditoria pré-produção (31/10/2026) — "painel da plataforma: 1 query
    * completa por restaurante + soma em JS": `PlatformController.buildRow` chamava
-   * `findDeliveredByRestaurantBetween` (pedidos completos, só pra somar `total` em JS) + `findLastDeliveredAt`
+   * `findBillableByRestaurantBetween` (pedidos completos, só pra somar `total` em JS) + `findLastDeliveredAt`
    * — DUAS queries por restaurante, escalando com o número de restaurantes cadastrados na
    * plataforma. As duas agregações abaixo cobrem TODOS os restaurantes de uma vez, num só
    * round-trip ao Mongo cada. `revenueCents` arredonda cada pedido antes de somar (`$round` no
@@ -158,8 +173,11 @@ export interface IOrderRepository {
    * specs/0213-caixa-pix-na-confirmacao REQ-6/REQ-7 — pedidos delivery/retirada em Pix cujo
    * `statusHistory` passou por `'confirmado'` no período (status atual pode ser qualquer um —
    * ainda em andamento, entregue, ou cancelado depois de confirmado).
+   *
+   * specs/0234 — também o cartão online do app do cliente (sem `source`, Mercado Pago): mesma regra de
+   * `isPaidBeforeDelivery`.
    */
-  findConfirmedPixSalesBetween(restaurantId: string, from: Date, to: Date): Promise<IOrder[]>;
+  findPaidBeforeDeliverySalesBetween(restaurantId: string, from: Date, to: Date): Promise<IOrder[]>;
 
   /**
    * specs/0016-clientes-retaguarda REQ-3 — histórico de pedidos de um cliente **só neste
@@ -256,6 +274,9 @@ export interface IOrderRepository {
   /** specs/0121-integracao-uber-entregas — substitui `Order.uberDelivery` por completo (mesmo
    * padrão de `updateFiscal`, nunca PATCH/merge parcial). */
   updateUberDelivery(id: string, uberDelivery: IOrderUberDelivery): Promise<IOrder>;
+
+  /** specs/0235 — grava (ou substitui) a negociação de cancelamento do iFood do pedido. */
+  updateIFoodDispute(id: string, dispute: IOrderIFoodDispute): Promise<IOrder | null>;
 
   /** specs/0121-integracao-uber-entregas REQ-3 — resolve o pedido a partir do `delivery_id` que
    * a própria Uber escolhe (diferente da FocusNFe, cujo `ref` É o `Order.id` — aqui precisa de

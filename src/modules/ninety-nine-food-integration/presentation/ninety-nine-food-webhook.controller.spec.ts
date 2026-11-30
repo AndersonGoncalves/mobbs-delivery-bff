@@ -5,7 +5,7 @@ import { ICustomerRepository } from '../../customers/domain/repositories/custome
 import { IOrderRepository } from '../../orders/domain/repositories/order.repository.interface';
 import { IRestaurantRepository } from '../../restaurants/domain/repositories/restaurant.repository.interface';
 import { NinetyNineFoodAuthService } from '../infra/ninety-nine-food-auth.service';
-import { NinetyNineFoodWebhookController } from './ninety-nine-food-webhook.controller';
+import { NINETY_NINE_FOOD_WEBHOOK_ACK, NinetyNineFoodWebhookController } from './ninety-nine-food-webhook.controller';
 
 const APP_SECRET = 'app-secret-1';
 
@@ -118,7 +118,7 @@ describe('NinetyNineFoodWebhookController (specs/0122-integracao-99food REQ-1/RE
         authToken: 'token-novo',
         tokenExpiresAt: '2026-11-05T00:00:00.000Z',
       });
-      expect(send).toHaveBeenCalledWith(200);
+      expect(send).toHaveBeenCalledWith(200, NINETY_NINE_FOOD_WEBHOOK_ACK);
     });
 
     it('bindStatus "unbind" não persiste nada', async () => {
@@ -129,7 +129,7 @@ describe('NinetyNineFoodWebhookController (specs/0122-integracao-99food REQ-1/RE
       await routes['POST /webhooks/99food'].at(-1)!(signedRequest(rawBody), { send });
 
       expect(restaurantRepository.saveNinetyNineFoodBinding).not.toHaveBeenCalled();
-      expect(send).toHaveBeenCalledWith(200);
+      expect(send).toHaveBeenCalledWith(200, NINETY_NINE_FOOD_WEBHOOK_ACK);
     });
 
     it('sem nenhum restaurante pendente, responde 200 sem erro (nada pra casar)', async () => {
@@ -142,7 +142,7 @@ describe('NinetyNineFoodWebhookController (specs/0122-integracao-99food REQ-1/RE
       await routes['POST /webhooks/99food'].at(-1)!(signedRequest(rawBody), { send });
 
       expect(restaurantRepository.saveNinetyNineFoodBinding).not.toHaveBeenCalled();
-      expect(send).toHaveBeenCalledWith(200);
+      expect(send).toHaveBeenCalledWith(200, NINETY_NINE_FOOD_WEBHOOK_ACK);
     });
   });
 
@@ -170,7 +170,7 @@ describe('NinetyNineFoodWebhookController (specs/0122-integracao-99food REQ-1/RE
           ninetyNineFoodOrderId: '5764656197621845665',
         }),
       );
-      expect(send).toHaveBeenCalledWith(200);
+      expect(send).toHaveBeenCalledWith(200, NINETY_NINE_FOOD_WEBHOOK_ACK);
     });
 
     it('app_shop_id sem restaurante vinculado responde 200 sem criar pedido', async () => {
@@ -189,7 +189,7 @@ describe('NinetyNineFoodWebhookController (specs/0122-integracao-99food REQ-1/RE
       await routes['POST /webhooks/99food'].at(-1)!(signedRequest(rawBody), { send });
 
       expect(orderRepository.create).not.toHaveBeenCalled();
-      expect(send).toHaveBeenCalledWith(200);
+      expect(send).toHaveBeenCalledWith(200, NINETY_NINE_FOOD_WEBHOOK_ACK);
     });
 
     it('order_id já processado (reenvio do webhook pela 99Food) não cria pedido duplicado', async () => {
@@ -208,7 +208,7 @@ describe('NinetyNineFoodWebhookController (specs/0122-integracao-99food REQ-1/RE
       await routes['POST /webhooks/99food'].at(-1)!(signedRequest(rawBody), { send });
 
       expect(orderRepository.create).not.toHaveBeenCalled();
-      expect(send).toHaveBeenCalledWith(200);
+      expect(send).toHaveBeenCalledWith(200, NINETY_NINE_FOOD_WEBHOOK_ACK);
     });
   });
 
@@ -233,7 +233,7 @@ describe('NinetyNineFoodWebhookController (specs/0122-integracao-99food REQ-1/RE
 
       expect(orderRepository.updateEntregaDelivery).toHaveBeenCalledWith('order-1', expect.objectContaining({ status: 'entregue' }));
       expect(ordersController.markDeliveredViaExternalCourier).toHaveBeenCalledWith('order-1', 'restaurant-1');
-      expect(send).toHaveBeenCalledWith(200);
+      expect(send).toHaveBeenCalledWith(200, NINETY_NINE_FOOD_WEBHOOK_ACK);
     });
 
     it('delivery_status 140 (TAKEN) marca "a_caminho" sem chamar markDeliveredViaExternalCourier', async () => {
@@ -272,7 +272,7 @@ describe('NinetyNineFoodWebhookController (specs/0122-integracao-99food REQ-1/RE
       await routes['POST /webhooks/99food'].at(-1)!(signedRequest(rawBody), { send });
 
       expect(orderRepository.updateEntregaDelivery).not.toHaveBeenCalled();
-      expect(send).toHaveBeenCalledWith(200);
+      expect(send).toHaveBeenCalledWith(200, NINETY_NINE_FOOD_WEBHOOK_ACK);
     });
 
     it('order_id desconhecido responde 200 sem erro', async () => {
@@ -282,7 +282,7 @@ describe('NinetyNineFoodWebhookController (specs/0122-integracao-99food REQ-1/RE
 
       await routes['POST /webhooks/99food'].at(-1)!(signedRequest(rawBody), { send });
 
-      expect(send).toHaveBeenCalledWith(200);
+      expect(send).toHaveBeenCalledWith(200, NINETY_NINE_FOOD_WEBHOOK_ACK);
     });
   });
 
@@ -294,7 +294,7 @@ describe('NinetyNineFoodWebhookController (specs/0122-integracao-99food REQ-1/RE
     await routes['POST /webhooks/99food'].at(-1)!(signedRequest(rawBody), { send });
 
     expect(orderRepository.create).not.toHaveBeenCalled();
-    expect(send).toHaveBeenCalledWith(200);
+    expect(send).toHaveBeenCalledWith(200, NINETY_NINE_FOOD_WEBHOOK_ACK);
   });
 
   it('erro inesperado processando o payload ainda responde 200 (nunca faz a 99Food reentregar)', async () => {
@@ -313,6 +313,6 @@ describe('NinetyNineFoodWebhookController (specs/0122-integracao-99food REQ-1/RE
 
     await routes['POST /webhooks/99food'].at(-1)!(signedRequest(rawBody), { send });
 
-    expect(send).toHaveBeenCalledWith(200);
+    expect(send).toHaveBeenCalledWith(200, NINETY_NINE_FOOD_WEBHOOK_ACK);
   });
 });

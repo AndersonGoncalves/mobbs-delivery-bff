@@ -38,11 +38,11 @@ function setup(options: { restaurants: IRestaurant[]; ordersByRestaurant?: Recor
     updateBilling: jest.fn().mockImplementation(async (id: string, billing: unknown) => buildRestaurant({ id, billing: billing as IRestaurant['billing'] })),
   };
   const orderRepository = {
-    findDeliveredByRestaurantBetween: jest.fn().mockImplementation(async (id: string) => options.ordersByRestaurant?.[id] ?? []),
+    findBillableByRestaurantBetween: jest.fn().mockImplementation(async (id: string) => options.ordersByRestaurant?.[id] ?? []),
     findLastDeliveredAt: jest.fn().mockImplementation(async (id: string) => options.lastDelivered?.[id] ?? null),
     // Achado crítico de auditoria pré-produção (31/10/2026) — "painel da plataforma: 1 query
     // completa por restaurante + soma em JS": `GET /platform/restaurants` usa as duas
-    // agregações em lote abaixo (`buildRows`), não mais `findDeliveredByRestaurantBetween`/
+    // agregações em lote abaixo (`buildRows`), não mais `findBillableByRestaurantBetween`/
     // `findLastDeliveredAt` por restaurante (que continuam acima, só pra `PATCH .../billing`,
     // que precisa de UM restaurante por chamada).
     getMonthlyRevenueCentsByRestaurant: jest.fn().mockImplementation(async () => {
@@ -67,12 +67,17 @@ function setup(options: { restaurants: IRestaurant[]; ordersByRestaurant?: Recor
     // restaurante cadastrado)": `GET /platform/billing/restaurants` usa a agregação em lote
     // abaixo (`buildBillingRows`), não mais `findOpenByRestaurantId` por restaurante.
     getOpenSummaryByRestaurant: jest.fn().mockResolvedValue(new Map()),
+    findAnnualNotCancelled: jest.fn().mockResolvedValue([]),
     reopenForReissue: jest.fn(),
     cancelRefunded: jest.fn(),
+    resolvePartialRefund: jest.fn().mockResolvedValue({ id: 'ob-1', status: 'paid' }),
+    createRefundDifference: jest.fn().mockResolvedValue({ id: 'ob-diff', status: 'awaiting_issue' }),
   };
   const annualSubscriptionRepository = {
     findActiveByRestaurantId: jest.fn().mockResolvedValue(null),
     getActiveRestaurantIds: jest.fn().mockResolvedValue(new Set()),
+    findByRestaurantId: jest.fn().mockResolvedValue([]),
+    cancelRenewal: jest.fn().mockResolvedValue({ id: 'sub-1', renewalActive: false }),
   };
   const billingPayerRepository = { findByRestaurantId: jest.fn().mockResolvedValue(null) };
   const subscriptionEventRepository = { append: jest.fn().mockResolvedValue({ event: {}, wasAlreadyRecorded: false }), listByObligation: jest.fn().mockResolvedValue([]) };
@@ -112,7 +117,7 @@ describe('PlatformController (specs/0106)', () => {
   // Achado crítico de auditoria pré-produção (31/10/2026) — "painel da plataforma: 1 query
   // completa por restaurante + soma em JS": independente de quantos restaurantes existam,
   // GET /platform/restaurants chama as agregações em lote EXATAMENTE uma vez cada (nunca por
-  // restaurante) e nunca toca `findDeliveredByRestaurantBetween`/`findLastDeliveredAt`.
+  // restaurante) e nunca toca `findBillableByRestaurantBetween`/`findLastDeliveredAt`.
   it('achado de auditoria (2026-10-31): GET /platform/restaurants agrega faturamento/último pedido de TODOS os restaurantes num só round-trip cada (nunca 1 por restaurante)', async () => {
     const { orderRepository, routes } = setup({
       restaurants: [buildRestaurant({ id: 'r-1' }), buildRestaurant({ id: 'r-2', name: 'Burger', slug: 'burger' }), buildRestaurant({ id: 'r-3', name: 'Sushi', slug: 'sushi' })],
@@ -125,7 +130,7 @@ describe('PlatformController (specs/0106)', () => {
 
     expect(orderRepository.getMonthlyRevenueCentsByRestaurant).toHaveBeenCalledTimes(1);
     expect(orderRepository.getLastDeliveredAtByRestaurant).toHaveBeenCalledTimes(1);
-    expect(orderRepository.findDeliveredByRestaurantBetween).not.toHaveBeenCalled();
+    expect(orderRepository.findBillableByRestaurantBetween).not.toHaveBeenCalled();
     expect(orderRepository.findLastDeliveredAt).not.toHaveBeenCalled();
     const rows = json.mock.calls[0][1];
     expect(rows).toHaveLength(3);
@@ -364,6 +369,93 @@ describe('PlatformController (specs/0106)', () => {
         expect(subscriptionEventRepository.append).toHaveBeenCalledWith(expect.objectContaining({ type: 'refund_decision', payload: expect.objectContaining({ decision: 'forgive' }) }));
       });
 
+      // specs/0175 T055 — achado na homologação (28/11/2026, hamburgueria).
+      it('T055: perdoar o único ano anual encerra a assinatura (sem renovação de um ano nunca pago)', async () => {
+        const { routes, obligationRepository, annualSubscriptionRepository } = setup({ restaurants: [buildRestaurant()] });
+        obligationRepository.findById.mockResolvedValue(refunded({ kind: 'annual-initial' }));
+        obligationRepository.cancelRefunded.mockResolvedValue({ id: 'ob-1', status: 'cancelled' });
+        obligationRepository.findByRestaurantId.mockResolvedValue([{ id: 'ob-1', restaurantId: 'r-1', kind: 'annual-initial', status: 'cancelled', tier: 'pro' }]);
+        annualSubscriptionRepository.findActiveByRestaurantId.mockResolvedValue({ id: 'sub-1', restaurantId: 'r-1', renewalActive: true });
+
+        await run(routes[R], { params: { id: 'ob-1' }, body: { decision: 'forgive' }, user: admin }, { json: jest.fn() });
+
+        expect(annualSubscriptionRepository.cancelRenewal).toHaveBeenCalledWith('sub-1', expect.any(Date), 'admin@bsdelivery.com.br');
+      });
+
+      it('T055: perdoar com outro ano anual PAGO em vigor, ou uma fatura mensal, não mexe na assinatura', async () => {
+        const paidYear = { id: 'ob-0', restaurantId: 'r-1', kind: 'annual-initial', status: 'paid', tier: 'pro', coveragePeriod: { start: new Date(), end: new Date(Date.now() + 100 * 86_400_000) } };
+        const withPaidYear = setup({ restaurants: [buildRestaurant()] });
+        withPaidYear.obligationRepository.findById.mockResolvedValue(refunded({ kind: 'annual-renewal' }));
+        withPaidYear.obligationRepository.cancelRefunded.mockResolvedValue({ id: 'ob-1', status: 'cancelled' });
+        withPaidYear.obligationRepository.findByRestaurantId.mockResolvedValue([paidYear]);
+        withPaidYear.annualSubscriptionRepository.findActiveByRestaurantId.mockResolvedValue({ id: 'sub-1', renewalActive: true });
+        await run(withPaidYear.routes[R], { params: { id: 'ob-1' }, body: { decision: 'forgive' }, user: admin }, { json: jest.fn() });
+        expect(withPaidYear.annualSubscriptionRepository.cancelRenewal).not.toHaveBeenCalled();
+
+        const monthly = setup({ restaurants: [buildRestaurant()] });
+        monthly.obligationRepository.findById.mockResolvedValue(refunded({ kind: 'monthly' }));
+        monthly.obligationRepository.cancelRefunded.mockResolvedValue({ id: 'ob-1', status: 'cancelled' });
+        monthly.annualSubscriptionRepository.findActiveByRestaurantId.mockResolvedValue({ id: 'sub-1', renewalActive: true });
+        await run(monthly.routes[R], { params: { id: 'ob-1' }, body: { decision: 'forgive' }, user: admin }, { json: jest.fn() });
+        expect(monthly.annualSubscriptionRepository.cancelRenewal).not.toHaveBeenCalled();
+      });
+
+      // specs/0175 T058 (opção B) — estorno PARCIAL.
+      const partial = (overrides: Record<string, unknown> = {}) => refunded({
+        status: 'partially_refunded', kind: 'annual-initial', tier: 'pro', settingsVersionId: 'v1', amountCents: 79900, partialRefundCents: 10000, ...overrides,
+      });
+
+      it('T058: "Cobrar a diferença" resolve o estorno parcial, cria a fatura da diferença (R$ 100) e emite o Pix na hora', async () => {
+        const { routes, obligationRepository, obligationIssuanceService, subscriptionEventRepository, platformBillingCycleService } = setup({ restaurants: [buildRestaurant()] });
+        obligationRepository.findById.mockResolvedValue(partial());
+
+        await run(routes[R], { params: { id: 'ob-1' }, body: { decision: 'charge_difference' }, user: admin }, { json: jest.fn() });
+
+        expect(obligationRepository.resolvePartialRefund).toHaveBeenCalledWith('ob-1');
+        expect(obligationRepository.createRefundDifference).toHaveBeenCalledWith(expect.objectContaining({
+          restaurantId: 'r-1', originObligationId: 'ob-1', amountCents: 10000, tier: 'pro', settingsVersionId: 'v1', dueDate: expect.any(Date),
+        }));
+        expect(obligationIssuanceService.issuePending).toHaveBeenCalledWith(expect.any(Date), 'r-1');
+        expect(subscriptionEventRepository.append).toHaveBeenCalledWith(expect.objectContaining({ type: 'refund_decision', payload: expect.objectContaining({ decision: 'charge_difference', differenceCents: 10000 }) }));
+        expect(platformBillingCycleService.recomputeAndPersist).toHaveBeenCalledWith('r-1', expect.any(Date));
+      });
+
+      it('T058: "Ciente" resolve sem criar cobrança; só a diferença ainda não decidida é cobrada numa 2ª vez', async () => {
+        const ack = setup({ restaurants: [buildRestaurant()] });
+        ack.obligationRepository.findById.mockResolvedValue(partial());
+        await run(ack.routes[R], { params: { id: 'ob-1' }, body: { decision: 'acknowledge' }, user: admin }, { json: jest.fn() });
+        expect(ack.obligationRepository.resolvePartialRefund).toHaveBeenCalledWith('ob-1');
+        expect(ack.obligationRepository.createRefundDifference).not.toHaveBeenCalled();
+        expect(ack.obligationIssuanceService.issuePending).not.toHaveBeenCalled();
+
+        const second = setup({ restaurants: [buildRestaurant()] });
+        second.obligationRepository.findById.mockResolvedValue(partial({ partialRefundCents: 15000, partialRefundAcknowledgedCents: 10000 }));
+        await run(second.routes[R], { params: { id: 'ob-1' }, body: { decision: 'charge_difference' }, user: admin }, { json: jest.fn() });
+        expect(second.obligationRepository.createRefundDifference).toHaveBeenCalledWith(expect.objectContaining({ amountCents: 5000 }));
+      });
+
+      it('T058: decisões trocadas são recusadas (409) — parcial só aceita diferença/ciente; total só cobrar de novo/perdoar', async () => {
+        const p = setup({ restaurants: [buildRestaurant()] });
+        p.obligationRepository.findById.mockResolvedValue(partial());
+        await expect(run(p.routes[R], { params: { id: 'ob-1' }, body: { decision: 'forgive' }, user: admin }, { json: jest.fn() })).rejects.toMatchObject({ statusCode: 409 });
+        expect(p.obligationRepository.resolvePartialRefund).not.toHaveBeenCalled();
+
+        const t = setup({ restaurants: [buildRestaurant()] });
+        t.obligationRepository.findById.mockResolvedValue(refunded());
+        await expect(run(t.routes[R], { params: { id: 'ob-1' }, body: { decision: 'acknowledge' }, user: admin }, { json: jest.fn() })).rejects.toMatchObject({ statusCode: 409 });
+        expect(t.obligationRepository.cancelRefunded).not.toHaveBeenCalled();
+      });
+
+      it('T058: decisão concorrente sobre o estorno parcial é 409, sem auditar nem cobrar', async () => {
+        const { routes, obligationRepository, subscriptionEventRepository } = setup({ restaurants: [buildRestaurant()] });
+        obligationRepository.findById.mockResolvedValue(partial());
+        obligationRepository.resolvePartialRefund.mockResolvedValue(null);
+
+        await expect(run(routes[R], { params: { id: 'ob-1' }, body: { decision: 'charge_difference' }, user: admin }, { json: jest.fn() })).rejects.toMatchObject({ statusCode: 409 });
+        expect(subscriptionEventRepository.append).not.toHaveBeenCalled();
+        expect(obligationRepository.createRefundDifference).not.toHaveBeenCalled();
+      });
+
       it('AC-17b: decisão sobre fatura que não está estornada é recusada (409)', async () => {
         const { routes, obligationRepository } = setup({ restaurants: [buildRestaurant()] });
         obligationRepository.findById.mockResolvedValue(refunded({ status: 'paid' }));
@@ -401,6 +493,82 @@ describe('PlatformController (specs/0106)', () => {
       const req = { body: { obligationId: 'ob-1', reason: '', graceDeadline: '2026-11-15T03:00:00.000Z' }, user: { email: 'admin@bsdelivery.com.br' } };
 
       await expect(run(routes['POST /platform/billing/exceptions'], req, { json: jest.fn() })).rejects.toMatchObject({ statusCode: 400 });
+    });
+  });
+
+  // specs/0175 T053 — achado na homologação (28/11/2026): Plano/Ciclo/Dívida da lista não batiam com a
+  // situação real do anual.
+  describe('specs/0175 T053 — situação anual na lista da plataforma', () => {
+    const paidAnnual = (restaurantId: string, overrides: Record<string, unknown> = {}) => ({
+      id: `ob-${restaurantId}`, restaurantId, kind: 'annual-initial', tier: 'pro', status: 'paid', amountCents: 79900,
+      coveragePeriod: { start: new Date('2026-11-27T03:00:00Z'), end: new Date(Date.now() + 300 * 86_400_000) }, ...overrides,
+    });
+
+    it('anual pago → cycle annual/active com a faixa; contratado sem pagar → mensal/awaiting_payment; sem anual → none', async () => {
+      const { routes, obligationRepository } = setup({
+        restaurants: [buildRestaurant({ id: 'pago' }), buildRestaurant({ id: 'apagar', slug: 'b' }), buildRestaurant({ id: 'mensal', slug: 'c' })],
+      });
+      obligationRepository.findAnnualNotCancelled.mockResolvedValue([paidAnnual('pago'), paidAnnual('apagar', { status: 'issue_failed', coveragePeriod: undefined })]);
+      const json = jest.fn();
+
+      await run(routes['GET /platform/restaurants'], {}, { json });
+
+      const rows = json.mock.calls[0][1];
+      expect(rows[0]).toMatchObject({ id: 'pago', cycle: 'annual', annualStatus: 'active', annualTier: 'pro' });
+      expect(rows[1]).toMatchObject({ id: 'apagar', cycle: 'monthly', annualStatus: 'awaiting_payment', annualTier: 'pro' });
+      expect(rows[2]).toMatchObject({ id: 'mensal', cycle: 'monthly', annualStatus: 'none' });
+      expect(rows[2].annualTier).toBeUndefined();
+    });
+
+    it('renovação cancelada com o ano pago em vigor continua anual (antes voltava a "Mensal")', async () => {
+      const { routes, obligationRepository, annualSubscriptionRepository } = setup({ restaurants: [buildRestaurant({ id: 'r-1' })] });
+      annualSubscriptionRepository.getActiveRestaurantIds.mockResolvedValue(new Set());
+      obligationRepository.findAnnualNotCancelled.mockResolvedValue([paidAnnual('r-1')]);
+      const json = jest.fn();
+
+      await run(routes['GET /platform/restaurants'], {}, { json });
+
+      expect(json.mock.calls[0][1][0]).toMatchObject({ cycle: 'annual', annualStatus: 'active' });
+    });
+
+    it('lista de cobrança separa o vencido do total em aberto e não acusa conflito legado com o ano pago', async () => {
+      const billing = { referenceMonth: '2026-11', currentTier: 'free' as const, notified75Percent: false, notifiedTierUpgrade: false, status: 'ok' as const, cycle: 'annual' as const };
+      const { routes, obligationRepository } = setup({ restaurants: [buildRestaurant({ id: 'r-1', billing })] });
+      obligationRepository.getOpenSummaryByRestaurant.mockResolvedValue(
+        new Map([['r-1', { openObligationsCount: 2, totalDueCents: 87890, overdueCents: 7990, hasPendingTechnicalIssue: false }]]),
+      );
+      obligationRepository.findAnnualNotCancelled.mockResolvedValue([paidAnnual('r-1')]);
+      const json = jest.fn();
+
+      await run(routes['GET /platform/billing/restaurants'], {}, { json });
+
+      expect(json).toHaveBeenCalledWith(200, [
+        expect.objectContaining({ totalDueCents: 87890, overdueCents: 7990, cycle: 'annual', annualStatus: 'active', hasLegacyAnnualConflict: false }),
+      ]);
+    });
+
+    it('T055: detalhe devolve a situação anual (ano pago em vigor → active + fim; sem ano pago → none)', async () => {
+      const { routes, obligationRepository } = setup({ restaurants: [buildRestaurant({ id: 'r-1' })] });
+      obligationRepository.findByRestaurantId.mockResolvedValue([paidAnnual('r-1')]);
+      const json = jest.fn();
+      await run(routes['GET /platform/billing/restaurants/:id'], { params: { id: 'r-1' } }, { json });
+      expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ annualStatus: 'active', annualCoverageEnd: expect.any(Date) }));
+
+      obligationRepository.findByRestaurantId.mockResolvedValue([paidAnnual('r-1', { status: 'cancelled' })]);
+      const json2 = jest.fn();
+      await run(routes['GET /platform/billing/restaurants/:id'], { params: { id: 'r-1' } }, { json: json2 });
+      expect(json2).toHaveBeenCalledWith(200, expect.objectContaining({ annualStatus: 'none', annualCoverageEnd: null }));
+    });
+
+    it('detalhe devolve a assinatura com a renovação cancelada', async () => {
+      const { routes, annualSubscriptionRepository } = setup({ restaurants: [buildRestaurant({ id: 'r-1' })] });
+      const cancelled = { id: 'sub-1', restaurantId: 'r-1', renewalActive: false };
+      annualSubscriptionRepository.findByRestaurantId.mockResolvedValue([cancelled]);
+      const json = jest.fn();
+
+      await run(routes['GET /platform/billing/restaurants/:id'], { params: { id: 'r-1' } }, { json });
+
+      expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ annualSubscription: cancelled }));
     });
   });
 });
