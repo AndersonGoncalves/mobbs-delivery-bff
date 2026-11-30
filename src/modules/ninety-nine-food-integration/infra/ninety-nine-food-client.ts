@@ -17,6 +17,19 @@ interface NinetyNineFoodApiResponse<T> {
   data: T;
 }
 
+/** specs/0130 T018 — erro de negócio da API da 99 (`errno` diferente de 0), com o código pra quem chama
+ * traduzir em mensagem pro operador (ex. 12051 na cotação do 99 Entrega = trajeto fora da área). */
+export class NinetyNineFoodApiError extends Error {
+  constructor(
+    message: string,
+    readonly errno: number,
+    readonly path: string,
+  ) {
+    super(message);
+    this.name = 'NinetyNineFoodApiError';
+  }
+}
+
 export class NinetyNineFoodClient {
   constructor(private readonly baseUrl: string) {}
 
@@ -43,7 +56,7 @@ export class NinetyNineFoodClient {
 
     const result = (await response.json()) as NinetyNineFoodApiResponse<T>;
     if (result.errno !== 0) {
-      throw new Error(`99Food (${method} ${path}) respondeu errno ${result.errno}: ${result.errmsg}`);
+      throw new NinetyNineFoodApiError(`99Food (${method} ${path}) respondeu errno ${result.errno}: ${result.errmsg}`, result.errno, path);
     }
     return result.data;
   }

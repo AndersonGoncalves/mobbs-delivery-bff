@@ -1,5 +1,5 @@
 import type { Request, Response, Server } from 'restify';
-import { BadRequestError, ConflictError, NotFoundError } from 'restify-errors';
+import { BadRequestError, ConflictError, NotFoundError, ServiceUnavailableError } from 'restify-errors';
 
 import { BaseRouter } from '../../../shared/router/base.router';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
@@ -7,7 +7,9 @@ import { requireOperatorRole } from '../../../shared/http/require-operator-role.
 import { IOrderRepository } from '../../orders/domain/repositories/order.repository.interface';
 import { IRestaurantRepository } from '../../restaurants/domain/repositories/restaurant.repository.interface';
 import { NinetyNineFoodEntregaDispatchService } from '../domain/services/ninety-nine-food-entrega-dispatch.service';
-import { NinetyNineFoodClient } from '../infra/ninety-nine-food-client';
+import { NinetyNineFoodApiError, NinetyNineFoodClient } from '../infra/ninety-nine-food-client';
+import type { NinetyNineFoodAuthService } from '../infra/ninety-nine-food-auth.service';
+import type { IRestaurant } from '../../restaurants/domain/entities/restaurant.entity';
 
 type AsyncHandler = (req: Request, res: Response) => Promise<void>;
 
@@ -25,8 +27,31 @@ export class NinetyNineFoodEntregaController extends BaseRouter {
     private readonly dispatchService: NinetyNineFoodEntregaDispatchService,
     private readonly client: NinetyNineFoodClient,
     private readonly restaurantOperatorMiddleware: AsyncHandler,
+    // specs/0130 T019 (achado de homologação 30/11/2026) — o `auth_token` da loja vale ~50 min; sem
+    // renovar, todo despacho do 99 Entrega falhava ~1 h depois de vincular. Opcional só pros testes
+    // antigos; em produção sempre injetado (`main.ts`).
+    private readonly authService?: Pick<NinetyNineFoodAuthService, 'ensureFreshAuthToken'>,
   ) {
     super();
+  }
+
+  /** specs/0130 T019 — mesmo raciocínio de `OrdersController.ensureFresh99FoodAuthToken`: renova o
+   * `auth_token` perto de expirar e persiste; devolve o restaurante com o token válido. */
+  private async withFreshAuthToken(restaurant: IRestaurant): Promise<IRestaurant & { ninetyNineFoodAuthToken: string }> {
+    const current = restaurant.ninetyNineFoodAuthToken!;
+    if (!this.authService || !restaurant.ninetyNineFoodAppShopId) return { ...restaurant, ninetyNineFoodAuthToken: current };
+    const { authToken, refreshed } = await this.authService.ensureFreshAuthToken(restaurant.ninetyNineFoodAppShopId, {
+      authToken: current,
+      tokenExpiresAt: restaurant.ninetyNineFoodTokenExpiresAt,
+    });
+    if (refreshed) {
+      await this.restaurantRepository.saveNinetyNineFoodBinding(restaurant.id, {
+        appShopId: restaurant.ninetyNineFoodAppShopId,
+        authToken: refreshed.authToken,
+        tokenExpiresAt: refreshed.tokenExpiresAt,
+      });
+    }
+    return { ...restaurant, ninetyNineFoodAuthToken: authToken, ninetyNineFoodTokenExpiresAt: refreshed?.tokenExpiresAt ?? restaurant.ninetyNineFoodTokenExpiresAt };
   }
 
   initializeRoutes(application: Server): void {
@@ -42,7 +67,7 @@ export class NinetyNineFoodEntregaController extends BaseRouter {
         throw new BadRequestError('Conecte a integração 99Food antes de ativar o 99 Entrega');
       }
 
-      await this.client.activateEntregaService(restaurant.ninetyNineFoodAuthToken);
+      await this.client.activateEntregaService((await this.withFreshAuthToken(restaurant)).ninetyNineFoodAuthToken);
       const updated = await this.restaurantRepository.activateNinetyNineFoodEntrega(req.restaurantId!);
       res.json(200, { activated: Boolean(updated.ninetyNineFoodEntregaActivatedAt) });
     });
@@ -55,7 +80,7 @@ export class NinetyNineFoodEntregaController extends BaseRouter {
         throw new BadRequestError('Conecte a integração 99Food antes de desativar o 99 Entrega');
       }
 
-      await this.client.deactivateEntregaService(restaurant.ninetyNineFoodAuthToken);
+      await this.client.deactivateEntregaService((await this.withFreshAuthToken(restaurant)).ninetyNineFoodAuthToken);
       const updated = await this.restaurantRepository.deactivateNinetyNineFoodEntrega(req.restaurantId!);
       res.json(200, { activated: Boolean(updated.ninetyNineFoodEntregaActivatedAt) });
     });
@@ -79,7 +104,15 @@ export class NinetyNineFoodEntregaController extends BaseRouter {
         throw new BadRequestError('Ative o 99 Entrega em Integrações > 99Food antes de despachar');
       }
 
-      const updated = await this.dispatchService.dispatch(order, restaurant);
+      // specs/0130 T018 (pedido do usuário, 30/11/2026) — antes o operador via o erro técnico cru
+      // ("Error: 99Food (POST /v3/entrega/order/estimation) respondeu errno 12051..."); agora uma
+      // mensagem que ele entende, e o detalhe técnico fica só no log.
+      let updated;
+      try {
+        updated = await this.dispatchService.dispatch(order, await this.withFreshAuthToken(restaurant));
+      } catch (error) {
+        throw toEntregaDispatchError(error, order.id);
+      }
       res.json(200, updated);
     });
 
@@ -91,9 +124,30 @@ export class NinetyNineFoodEntregaController extends BaseRouter {
       const restaurant = await this.restaurantRepository.findById(req.restaurantId!);
       if (!restaurant?.ninetyNineFoodAuthToken) throw new BadRequestError('Restaurante sem integração 99Food conectada');
 
-      await this.client.cancelEntregaOrder(restaurant.ninetyNineFoodAuthToken, { entregaOrderId: order.entregaDelivery.entregaOrderId });
+      await this.client.cancelEntregaOrder((await this.withFreshAuthToken(restaurant)).ninetyNineFoodAuthToken, { entregaOrderId: order.entregaDelivery.entregaOrderId });
       const updated = await this.orderRepository.updateEntregaDelivery(order.id, { ...order.entregaDelivery, status: 'cancelado' });
       res.json(200, updated);
     });
   }
 }
+
+/** errno da cotação do 99 Entrega quando o trajeto não é atendido (coleta e entrega fora da área). */
+const ENTREGA_ROUTE_NOT_SERVED_ERRNO = 12051;
+
+/** specs/0130 T018 — traduz a falha do despacho em mensagem pro operador (detalhe técnico só no log). */
+export function toEntregaDispatchError(error: unknown, orderId: string): Error {
+  console.error(`[99food-entrega] falha ao despachar o pedido ${orderId}:`, error);
+  if (error instanceof NinetyNineFoodApiError && error.errno === ENTREGA_ROUTE_NOT_SERVED_ERRNO) {
+    return new BadRequestError(
+      'A 99 Entrega não atende esse trajeto: o endereço do restaurante e o do cliente estão fora da área de atendimento da 99. Confira o endereço do restaurante ou despache por outro meio.',
+    );
+  }
+  if (error instanceof NinetyNineFoodApiError) {
+    return new BadRequestError(`A 99 recusou a solicitação de entregador (código ${error.errno}). Tente de novo em instantes ou despache por outro meio.`);
+  }
+  if (error instanceof Error && /endereço/i.test(error.message)) {
+    return new BadRequestError(error.message.replace(/ — .*/, '.'));
+  }
+  return new ServiceUnavailableError('Não foi possível chamar a 99 Entrega agora. Tente de novo em instantes ou despache por outro meio.');
+}
+

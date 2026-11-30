@@ -819,6 +819,8 @@ server
       ninetyNineFoodEntregaDispatchService,
       ninetyNineFoodClient,
       restaurantOperatorMiddleware,
+      // specs/0130 T019 — renova o auth_token da loja antes das chamadas do 99 Entrega.
+      ninetyNineFoodAuthService,
     ),
     // specs/0212-integracao-keeta REQ-1/REQ-2.
     new KeetaOnboardingController(

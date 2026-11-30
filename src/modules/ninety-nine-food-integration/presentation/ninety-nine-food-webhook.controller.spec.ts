@@ -5,7 +5,7 @@ import { ICustomerRepository } from '../../customers/domain/repositories/custome
 import { IOrderRepository } from '../../orders/domain/repositories/order.repository.interface';
 import { IRestaurantRepository } from '../../restaurants/domain/repositories/restaurant.repository.interface';
 import { NinetyNineFoodAuthService } from '../infra/ninety-nine-food-auth.service';
-import { describeFieldNames, NinetyNineFoodWebhookController } from './ninety-nine-food-webhook.controller';
+import { NinetyNineFoodWebhookController } from './ninety-nine-food-webhook.controller';
 
 const APP_SECRET = 'app-secret-1';
 
@@ -315,24 +315,4 @@ describe('NinetyNineFoodWebhookController (specs/0122-integracao-99food REQ-1/RE
 
     expect(send).toHaveBeenCalledWith(200);
   });
-});
-
-// TEMPORÁRIO — specs/0130 T017: o diagnóstico registra só nomes/tipos de campo, nunca valores do cliente.
-describe('describeFieldNames (diagnóstico temporário, specs/0130 T017)', () => {
-  it('lista nomes e tipos dos campos do endereço sem expor nenhum valor', () => {
-    const text = describeFieldNames({
-      order_id: '1',
-      price: { order_price: 100 },
-      receive_address: { name: 'Lucas Silva', phone: '00016320173', poi_address: 'Avenida T-2, 1918', address_detail: { street: 'Avenida T-2', zip: '74215-010' } },
-    });
-
-    expect(text).toContain('receive_address={address_detail:{street:string,zip:string},name:string,phone:string,poi_address:string}');
-    expect(text).not.toMatch(/Lucas|0016320173|T-2|74215/);
-  });
-});
-
-it('describeFieldNames marca campos vazios sem expor valores (specs/0130 T017)', () => {
-  const text = describeFieldNames({ receive_address: { postal_code: '', city: 'Goiânia' } });
-  expect(text).toContain('receive_address={city:string,postal_code:string(vazio)}');
-  expect(text).not.toContain('Goiânia');
 });
