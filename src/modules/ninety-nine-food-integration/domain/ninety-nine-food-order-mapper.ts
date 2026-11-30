@@ -44,6 +44,15 @@ export interface NinetyNineFoodOrderInfo {
 }
 
 /**
+ * specs/0122 T018 (achado de homologação 30/11/2026, pedido #24 da pizzaria) — a 99Food manda TODOS os
+ * valores em centavos (pizza 4700 = R$ 47,00; total 19299 = R$ 192,99), mesmo padrão da API de
+ * 99 Entrega. Antes eram gravados como reais (total R$ 19.299,00).
+ */
+function centsToReais(cents: number): number {
+  return Math.round(cents) / 100;
+}
+
+/**
  * specs/0122-integracao-99food REQ-4 — mapeia o `order_info` embutido no webhook `orderNew` pro
  * `NewOrderInput` interno. Mesmo espírito de `mapIFoodOrderToNewOrderInput`, mas **sempre** grava
  * `ninetyNineFoodOrderId` (ver `plan.md`, "Risco real encontrado no código existente" — o
@@ -60,15 +69,15 @@ export function mapNinetyNineFoodOrderToNewOrderInput(
     productId: item.app_item_id,
     productName: item.name,
     quantity: item.amount,
-    unitPrice: item.sku_price,
+    unitPrice: centsToReais(item.sku_price),
     notes: item.remark,
   }));
 
-  const subtotal = orderInfo.price.order_price;
-  const deliveryFee = orderInfo.price.delivery_price ?? 0;
+  const subtotal = centsToReais(orderInfo.price.order_price);
+  const deliveryFee = centsToReais(orderInfo.price.delivery_price ?? 0);
   // Doc ("Price Model 1/2/3") não deixa claro qual modelo nosso contrato vai usar — tenta na
   // ordem de probabilidade, documentado como risco em `plan.md`.
-  const total = orderInfo.price.real_pay_price ?? orderInfo.price.customer_need_paying_money ?? orderInfo.price.order_price;
+  const total = centsToReais(orderInfo.price.real_pay_price ?? orderInfo.price.customer_need_paying_money ?? orderInfo.price.order_price);
 
   // specs/0130-integracao-99-entrega — endereço estruturado pra `dropoff_info` da Entrega; só
   // existe se os campos mínimos (logradouro, bairro, cidade, estado, CEP) vierem presentes —
@@ -104,7 +113,7 @@ export function mapNinetyNineFoodOrderToNewOrderInput(
     notes: orderInfo.remark,
     subtotal,
     deliveryFee,
-    discount: (orderInfo.price.items_discount ?? 0) + (orderInfo.price.delivery_discount ?? 0),
+    discount: centsToReais((orderInfo.price.items_discount ?? 0) + (orderInfo.price.delivery_discount ?? 0)),
     total,
     // Pedido do 99Food já vem pago/garantido pela própria plataforma deles (nunca cobrado por
     // nós de novo) — mesmo raciocínio de `mapIFoodOrderToNewOrderInput`.
