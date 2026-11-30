@@ -174,6 +174,41 @@ describe('AnnualSubscriptionService.withdrawUnpaidAnnual (AC-12)', () => {
     expect(obligationRepository.markCancelled).toHaveBeenCalledWith('ob-1');
     expect(annualSubscriptionRepository.cancelRenewal).toHaveBeenCalledWith('sub-1', new Date('2026-10-25T00:00:00Z'), 'dono@primepizza.com');
   });
+
+  function setupWithAsaas(charges: { id: string; status: string }[]) {
+    const base = setup();
+    const asaasClient = {
+      listPaymentsByExternalReference: jest.fn().mockResolvedValue(charges),
+      deletePayment: jest.fn().mockResolvedValue(undefined),
+    };
+    const service = new AnnualSubscriptionService({ ...base, asaasClient } as never);
+    return { ...base, service, asaasClient };
+  }
+
+  it('T061: apaga no Asaas as cobranças ainda pagáveis da fatura ANTES de cancelar aqui', async () => {
+    const { service, asaasClient, obligationRepository } = setupWithAsaas([
+      { id: 'pay_pendente', status: 'PENDING' },
+      { id: 'pay_vencida', status: 'OVERDUE' },
+      { id: 'pay_estornada', status: 'REFUNDED' },
+    ]);
+
+    await service.withdrawUnpaidAnnual(buildSubscription(), buildObligation({ status: 'pending' }), new Date(), 'dono@x.com');
+
+    expect(asaasClient.listPaymentsByExternalReference).toHaveBeenCalledWith('ob-1');
+    expect(asaasClient.deletePayment).toHaveBeenCalledTimes(2);
+    expect(asaasClient.deletePayment).toHaveBeenCalledWith('pay_pendente');
+    expect(asaasClient.deletePayment).toHaveBeenCalledWith('pay_vencida');
+    expect(asaasClient.deletePayment.mock.invocationCallOrder[0]).toBeLessThan(obligationRepository.markCancelled.mock.invocationCallOrder[0]);
+  });
+
+  it('T061: se o Asaas recusar apagar a cobrança, nada é cancelado (o Dono pode tentar de novo)', async () => {
+    const { service, asaasClient, obligationRepository, annualSubscriptionRepository } = setupWithAsaas([{ id: 'pay_pendente', status: 'PENDING' }]);
+    asaasClient.deletePayment.mockRejectedValue(new Error('Asaas API respondeu 500'));
+
+    await expect(service.withdrawUnpaidAnnual(buildSubscription(), buildObligation({ status: 'pending' }), new Date(), 'dono@x.com')).rejects.toThrow('500');
+    expect(obligationRepository.markCancelled).not.toHaveBeenCalled();
+    expect(annualSubscriptionRepository.cancelRenewal).not.toHaveBeenCalled();
+  });
 });
 
 // specs/0175 REQ-37/REQ-38 — achado na homologação (28/11/2026): cancelar a renovação de um anual pago

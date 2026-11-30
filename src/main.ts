@@ -368,6 +368,7 @@ const annualSubscriptionService = new AnnualSubscriptionService({
   annualSubscriptionRepository,
   obligationRepository,
   closeMonthlyBillingService,
+  asaasClient: platformAsaasClient,
 });
 const obligationIssuanceService = new ObligationIssuanceService({
   obligationRepository,

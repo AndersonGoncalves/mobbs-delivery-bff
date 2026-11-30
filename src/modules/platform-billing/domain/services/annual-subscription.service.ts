@@ -27,12 +27,23 @@ export class AnnualRenewalNotReactivatableError extends Error {
  * `ObligationIssuanceService`, igual às obligations mensais) — aqui só decide/congela o que vai
  * ser cobrado.
  */
+/** specs/0175 T061 — só o que a desistência precisa do `AsaasClient` (conta MÃE da plataforma). */
+export interface PlatformAsaasChargeRemover {
+  listPaymentsByExternalReference(externalReference: string): Promise<{ id: string; status: string }[]>;
+  deletePayment(chargeId: string): Promise<void>;
+}
+
+/** Cobranças do Asaas que ainda podem ser pagas — as únicas a apagar na desistência. */
+const PAYABLE_ASAAS_STATUSES = new Set(['PENDING', 'OVERDUE']);
+
 export class AnnualSubscriptionService {
   constructor(
     private readonly deps: {
       annualSubscriptionRepository: IAnnualSubscriptionRepository;
       obligationRepository: ISubscriptionObligationRepository;
       closeMonthlyBillingService: CloseMonthlyBillingService;
+      /** specs/0175 T061 — apaga no Asaas a cobrança do anual desistido (opcional nos testes antigos). */
+      asaasClient?: PlatformAsaasChargeRemover;
     },
   ) {}
 
@@ -176,6 +187,16 @@ export class AnnualSubscriptionService {
    * ainda em curso, da própria adesão — nunca depois do mês já ter fechado).
    */
   async withdrawUnpaidAnnual(subscription: IAnnualSubscription, obligation: ISubscriptionObligation, now: Date, actor: string): Promise<void> {
+    // specs/0175 T061 — achado na homologação (30/11/2026, hamburgueria): a desistência cancelava a fatura
+    // só aqui e o Pix continuava valendo no Asaas (pago depois, o dinheiro caía numa fatura cancelada).
+    // Apaga ANTES as cobranças ainda pagáveis desta fatura (busca pela referência externa = id da fatura,
+    // cobre também uma cobrança criada sem o id gravado aqui); se o Asaas recusar, nada é cancelado.
+    if (this.deps.asaasClient) {
+      const charges = await this.deps.asaasClient.listPaymentsByExternalReference(obligation.id);
+      for (const charge of charges) {
+        if (PAYABLE_ASAAS_STATUSES.has(charge.status)) await this.deps.asaasClient.deletePayment(charge.id);
+      }
+    }
     await this.deps.obligationRepository.markCancelled(obligation.id);
     await this.deps.annualSubscriptionRepository.cancelRenewal(subscription.id, now, actor);
   }

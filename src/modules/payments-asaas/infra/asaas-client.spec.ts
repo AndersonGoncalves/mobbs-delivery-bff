@@ -72,6 +72,14 @@ describe('AsaasClient (specs/0101-integracao-asaas, fase 1)', () => {
     expect(JSON.parse(options.body)).toEqual({ name: 'Ana Ltda', cpfCnpj: '12345678900', ...details, notificationDisabled: true });
   });
 
+  it('deletePayment: DELETE /payments/:id (specs/0175 T061)', async () => {
+    mockFetchOnce(200, { deleted: true, id: 'pay_1' });
+
+    await client.deletePayment('pay_1');
+
+    expect(global.fetch).toHaveBeenCalledWith('https://api-sandbox.asaas.com/v3/payments/pay_1', expect.objectContaining({ method: 'DELETE' }));
+  });
+
   it('createPixCharge: POST /payments com billingType PIX e externalReference', async () => {
     mockFetchOnce(200, { id: 'pay_1', status: 'PENDING' });
 

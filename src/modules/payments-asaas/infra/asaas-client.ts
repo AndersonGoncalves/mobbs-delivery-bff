@@ -231,6 +231,11 @@ export class AsaasClient {
    * Diferente de `findPaymentByExternalReference` (só a primeira, sem status): uma fatura da
    * mensalidade reaberta por "Cobrar de novo" tem a cobrança estornada E a nova com a mesma
    * referência, e a emissão precisa escolher a que ainda vale. */
+  /** specs/0175 T061 — `DELETE /v3/payments/:id`: remove uma cobrança ainda não paga (o Pix dela deixa de valer). */
+  async deletePayment(chargeId: string): Promise<void> {
+    await this.request('DELETE', `/payments/${chargeId}`);
+  }
+
   async listPaymentsByExternalReference(externalReference: string): Promise<AsaasPaymentResult[]> {
     const result = await this.request<{ data: { id: string; status: string }[] }>(
       'GET',
