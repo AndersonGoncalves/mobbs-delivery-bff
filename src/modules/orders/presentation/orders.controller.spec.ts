@@ -26,6 +26,7 @@ import { ICustomerBalanceRepository } from '../../customer-balance/domain/reposi
 import type { IPlatformConfigRepository } from '../../platform-config/domain/platform-config.repository.interface';
 import { IFiscalConfigRepository } from '../../fiscal-integration/domain/repositories/fiscal-config.repository.interface';
 import { OrdersController, describeOrderItemsForMercadoPago } from './orders.controller';
+import { environment } from '../../../shared/config/environment';
 
 // specs/0101-integracao-asaas (fase 1) — `tryChargeOrderPixViaAsaas`/`tryRefundOrderPixViaAsaas`
 // instanciam `AsaasClient` direto (não injetado via construtor, diferente dos repositórios),
@@ -132,6 +133,7 @@ function buildRestaurant(
     // specs/0192-ajustes-banner-fidelidade-pix-asaas.
     loyaltyMinOrderValue: number;
     // specs/0090-integracao-ifood.
+    ifoodMerchantId: string;
     ifoodClientId: string;
     ifoodClientSecret: string;
     // specs/0122-integracao-99food.
@@ -1614,7 +1616,7 @@ describe('OrdersController', () => {
           findById: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood' })),
           updateStatus: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', status: 'confirmado' })),
         },
-        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ ifoodClientId: 'client-1', ifoodClientSecret: 'secret-1' })) },
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ ifoodMerchantId: 'merchant-1', ifoodClientId: 'client-1', ifoodClientSecret: 'secret-1' })) },
       });
 
       await runOperatorChain(
@@ -1626,6 +1628,31 @@ describe('OrdersController', () => {
       expect(MockedIFoodAuthService.prototype.getAccessToken).toHaveBeenCalledWith('client-1', 'secret-1');
       expect(MockedIFoodClient.prototype.confirmOrder).toHaveBeenCalledWith('token-1', 'o-1');
       expect(restaurantRepository.findById).toHaveBeenCalled();
+    });
+
+    it('specs/0236 AC-1: restaurante só com Merchant ID confirma no iFood com as credenciais da plataforma', async () => {
+      const original = { ...environment.ifood };
+      Object.assign(environment.ifood, { clientId: 'platform-id', clientSecret: 'platform-secret' });
+      try {
+        const { routes } = setup({
+          orderRepository: {
+            findById: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood' })),
+            updateStatus: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', status: 'confirmado' })),
+          },
+          restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ ifoodMerchantId: 'merchant-1' })) },
+        });
+
+        await runOperatorChain(
+          routes['PATCH /restaurants/me/orders/:id/status'],
+          { restaurantId: 'r-1', params: { id: 'o-1' }, body: { status: 'confirmado' } },
+          { json: jest.fn() },
+        );
+
+        expect(MockedIFoodAuthService.prototype.getAccessToken).toHaveBeenCalledWith('platform-id', 'platform-secret');
+        expect(MockedIFoodClient.prototype.confirmOrder).toHaveBeenCalledWith('token-1', 'o-1');
+      } finally {
+        Object.assign(environment.ifood, original);
+      }
     });
 
     it('confirmar um pedido de origem própria (sem source) NÃO chama o iFood', async () => {
@@ -1646,7 +1673,7 @@ describe('OrdersController', () => {
           findById: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', status: 'confirmado' })),
           updateStatus: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', status: 'cancelado' })),
         },
-        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ ifoodClientId: 'client-1', ifoodClientSecret: 'secret-1' })) },
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ ifoodMerchantId: 'merchant-1', ifoodClientId: 'client-1', ifoodClientSecret: 'secret-1' })) },
       });
 
       await runOperatorChain(
@@ -1666,7 +1693,7 @@ describe('OrdersController', () => {
           findById: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', status: 'confirmado' })),
           updateStatus: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', status: 'cancelado' })),
         },
-        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ ifoodClientId: 'client-1', ifoodClientSecret: 'secret-1' })) },
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ ifoodMerchantId: 'merchant-1', ifoodClientId: 'client-1', ifoodClientSecret: 'secret-1' })) },
       });
 
       await runOperatorChain(
@@ -1683,7 +1710,7 @@ describe('OrdersController', () => {
     it('specs/0090 T017: GET .../ifood-cancellation-reasons devolve os motivos do iFood para o pedido', async () => {
       const { routes } = setup({
         orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', status: 'confirmado' })) },
-        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ ifoodClientId: 'client-1', ifoodClientSecret: 'secret-1' })) },
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ ifoodMerchantId: 'merchant-1', ifoodClientId: 'client-1', ifoodClientSecret: 'secret-1' })) },
       });
       const json = jest.fn();
 
@@ -1706,7 +1733,7 @@ describe('OrdersController', () => {
       MockedIFoodClient.prototype.getCancellationReasons = jest.fn().mockRejectedValue(new Error('iFood fora do ar'));
       const { routes } = setup({
         orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', status: 'confirmado' })) },
-        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ ifoodClientId: 'client-1', ifoodClientSecret: 'secret-1' })) },
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ ifoodMerchantId: 'merchant-1', ifoodClientId: 'client-1', ifoodClientSecret: 'secret-1' })) },
       });
 
       await expect(
@@ -1722,7 +1749,7 @@ describe('OrdersController', () => {
           findById: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood' })),
           updateStatus: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', status: 'confirmado' })),
         },
-        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ ifoodClientId: 'client-1', ifoodClientSecret: 'secret-1' })) },
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ ifoodMerchantId: 'merchant-1', ifoodClientId: 'client-1', ifoodClientSecret: 'secret-1' })) },
       });
       const json = jest.fn();
 
@@ -3857,7 +3884,7 @@ describe('OrdersController', () => {
   describe('specs/0235 — iFood: pronto/despacho, negociação e sincronização', () => {
     const MockedIFoodAuthService = IFoodAuthService as jest.MockedClass<typeof IFoodAuthService>;
     const MockedIFoodClient = IFoodClient as jest.MockedClass<typeof IFoodClient>;
-    const ifoodRestaurant = () => buildRestaurant({ ifoodClientId: 'client-1', ifoodClientSecret: 'secret-1' });
+    const ifoodRestaurant = () => buildRestaurant({ ifoodMerchantId: 'merchant-1', ifoodClientId: 'client-1', ifoodClientSecret: 'secret-1' });
 
     beforeEach(() => {
       MockedIFoodAuthService.prototype.getAccessToken = jest.fn().mockResolvedValue('token-1');

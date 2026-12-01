@@ -102,13 +102,14 @@ export const environment = {
     beneficiaryName: process.env.BILLING_PIX_BENEFICIARY_NAME,
     webhookToken: process.env.ASAAS_BILLING_WEBHOOK_TOKEN,
   },
-  /** specs/0090-integracao-ifood — diferente de `asaas`/`mercadoPago` acima: sem credencial de
-   * nível-plataforma aqui. `clientId`/`clientSecret` do iFood são por restaurante
-   * (`Restaurant.ifoodClientId`/`ifoodClientSecret`, digitados pelo operador — cada restaurante
-   * registra a própria aplicação parceira no Portal do Parceiro iFood), só a URL base da API é
-   * configuração de ambiente (sandbox vs. produção). */
+  /** specs/0236 — app centralizado da BsDelivery no iFood: um único `clientId`/`clientSecret` para
+   * todas as lojas (cada restaurante informa só o Merchant ID). Credenciais próprias gravadas no
+   * restaurante (legado/teste, `Restaurant.ifoodClientId`) têm precedência — ver
+   * `resolveIFoodCredentials`. */
   ifood: {
     baseUrl: process.env.IFOOD_BASE_URL || 'https://merchant-api.ifood.com.br',
+    clientId: process.env.IFOOD_CLIENT_ID,
+    clientSecret: process.env.IFOOD_CLIENT_SECRET,
   },
   /** specs/0121-integracao-uber-entregas — diferente do iFood acima: a Uber Direct usa o MESMO
    * host (api.uber.com) pra sandbox e produção (a distinção é só qual customer_id/credencial é

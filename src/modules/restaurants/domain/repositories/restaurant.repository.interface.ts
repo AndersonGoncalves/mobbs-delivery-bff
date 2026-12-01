@@ -269,7 +269,7 @@ export interface IRestaurantRepository {
    * (`IFoodOnboardingController`); fora de `RestaurantProfileUpdate` de propósito, mesmo
    * raciocínio de `saveMercadoPagoTokens` (`ifoodClientSecret` nunca deve ser setável por um PUT
    * de perfil comum). Marca `ifoodConnectedAt` com a hora atual. */
-  saveIFoodCredentials(id: string, data: { ifoodMerchantId: string; ifoodClientId: string; ifoodClientSecret: string }): Promise<IRestaurant>;
+  saveIFoodCredentials(id: string, data: { ifoodMerchantId: string; ifoodClientId?: string; ifoodClientSecret?: string }): Promise<IRestaurant>;
 
   /** specs/0090-integracao-ifood — desvincula a integração (apaga as credenciais, diferente de
    * `disconnectAsaasSubaccount`: não há "reconectar sem redigitar" aqui, o operador digita de

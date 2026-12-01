@@ -5,6 +5,7 @@ import { IRestaurantRepository } from '../../restaurants/domain/repositories/res
 import { ICustomerRepository } from '../../customers/domain/repositories/customer.repository.interface';
 import { IOrderRepository } from '../../orders/domain/repositories/order.repository.interface';
 import { IRestaurant } from '../../restaurants/domain/entities/restaurant.entity';
+import { environment } from '../../../shared/config/environment';
 
 function buildRestaurant(overrides: Partial<IRestaurant> = {}): IRestaurant {
   return { id: 'r-1', name: 'Prime Pizza', slug: 'prime-pizza', isActive: true, businessHours: [], minimumOrderValue: 0, ...overrides } as IRestaurant;
@@ -47,6 +48,39 @@ describe('IFoodPollingWorker (specs/0090-integracao-ifood REQ-2/REQ-3/REQ-4)', (
     await worker.run();
 
     expect(ifoodClient.getEvents).not.toHaveBeenCalled();
+  });
+
+  describe('specs/0236 — app da plataforma', () => {
+    const original = { ...environment.ifood };
+    afterEach(() => Object.assign(environment.ifood, original));
+
+    it('AC-1: restaurante só com Merchant ID faz polling com as credenciais da plataforma', async () => {
+      Object.assign(environment.ifood, { clientId: 'platform-id', clientSecret: 'platform-secret' });
+      const { worker, authService, ifoodClient } = build([buildRestaurant({ ifoodMerchantId: 'merchant-1' })]);
+
+      await worker.run();
+
+      expect(authService.getAccessToken).toHaveBeenCalledWith('platform-id', 'platform-secret');
+      expect(ifoodClient.getEvents).toHaveBeenCalledWith('token-1', 'merchant-1');
+    });
+
+    it('AC-2: credenciais próprias do restaurante têm precedência sobre as da plataforma', async () => {
+      Object.assign(environment.ifood, { clientId: 'platform-id', clientSecret: 'platform-secret' });
+      const { worker, authService } = build([buildRestaurant({ ifoodMerchantId: 'merchant-1', ifoodClientId: 'client-1', ifoodClientSecret: 'secret-1' })]);
+
+      await worker.run();
+
+      expect(authService.getAccessToken).toHaveBeenCalledWith('client-1', 'secret-1');
+    });
+
+    it('sem app da plataforma, restaurante só com Merchant ID é ignorado', async () => {
+      Object.assign(environment.ifood, { clientId: undefined, clientSecret: undefined });
+      const { worker, ifoodClient } = build([buildRestaurant({ ifoodMerchantId: 'merchant-1' })]);
+
+      await worker.run();
+
+      expect(ifoodClient.getEvents).not.toHaveBeenCalled();
+    });
   });
 
   it('AC-2: evento "pedido colocado" (PLC) cria um Order interno com source "ifood" e reconhece o evento', async () => {

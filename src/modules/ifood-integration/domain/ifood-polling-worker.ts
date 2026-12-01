@@ -5,6 +5,7 @@ import { IFoodAuthService } from '../infra/ifood-auth.service';
 import { IFoodClient, IFoodEvent } from '../infra/ifood-client';
 import { IOrderIFoodDispute, OrderStatus } from '../../orders/domain/entities/order.entity';
 import { mapIFoodOrderToNewOrderInput } from './ifood-order-mapper';
+import { resolveIFoodCredentials } from './ifood-credentials';
 
 /**
  * specs/0090-integracao-ifood REQ-2/REQ-3/REQ-4 — polling de eventos por restaurante com
@@ -83,11 +84,15 @@ export class IFoodPollingWorker {
 
   async run(): Promise<void> {
     const restaurants = await this.restaurantRepository.listAll();
-    const connected = restaurants.filter((restaurant) => restaurant.ifoodMerchantId && restaurant.ifoodClientId && restaurant.ifoodClientSecret);
+    // specs/0236 REQ-4 — credenciais próprias do restaurante ou, sem elas, as do app da plataforma.
+    const connected = restaurants.flatMap((restaurant) => {
+      const credentials = resolveIFoodCredentials(restaurant);
+      return credentials ? [{ restaurant, credentials }] : [];
+    });
 
-    for (const restaurant of connected) {
+    for (const { restaurant, credentials } of connected) {
       try {
-        await this.pollRestaurant(restaurant.id, restaurant.ifoodMerchantId!, restaurant.ifoodClientId!, restaurant.ifoodClientSecret!);
+        await this.pollRestaurant(restaurant.id, restaurant.ifoodMerchantId!, credentials.clientId, credentials.clientSecret);
       } catch (error) {
         console.error(`[ifood-integration] erro inesperado no polling do restaurante ${restaurant.id}:`, error);
       }
