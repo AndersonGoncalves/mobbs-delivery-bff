@@ -40,6 +40,10 @@ export interface IPaymentRepository {
    * tinha sido aprovado (`OrdersController`, os 2 handlers de cancelamento). */
   markAsRefunded(orderId: string): Promise<IPayment>;
 
+  /** specs/0226 T020 — o estorno automático falhou no cancelamento: marca o pagamento para o operador devolver
+   * pelo painel do gateway (não muda o `status`). `markAsRefunded` limpa a marcação. */
+  markRefundFailed(orderId: string, reason: string): Promise<IPayment>;
+
   /** specs/0170-integracao-mercado-pago — persiste o id da preferência e a URL de checkout
    * devolvidos pelo Mercado Pago na criação do pedido (`OrdersController.create`). */
   setMercadoPagoCheckoutDetails(orderId: string, data: { externalReference: string; checkoutUrl: string }): Promise<IPayment>;

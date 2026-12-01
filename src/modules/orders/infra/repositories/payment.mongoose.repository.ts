@@ -14,6 +14,8 @@ interface PaymentLeanDocument {
   pixPayload?: string;
   checkoutUrl?: string;
   provider?: PaymentProvider;
+  refundFailedAt?: Date;
+  refundFailureReason?: string;
 }
 
 function toEntity(doc: PaymentLeanDocument): IPayment {
@@ -28,6 +30,8 @@ function toEntity(doc: PaymentLeanDocument): IPayment {
     pixPayload: doc.pixPayload,
     checkoutUrl: doc.checkoutUrl,
     provider: doc.provider,
+    refundFailedAt: doc.refundFailedAt?.toISOString(),
+    refundFailureReason: doc.refundFailureReason,
   };
 }
 
@@ -82,7 +86,17 @@ export class PaymentMongooseRepository implements IPaymentRepository {
   async markAsRefunded(orderId: string): Promise<IPayment> {
     const doc = await PaymentModel.findOneAndUpdate(
       { orderId },
-      { $set: { status: 'estornado' } },
+      { $set: { status: 'estornado' }, $unset: { refundFailedAt: 1, refundFailureReason: 1 } },
+      { new: true },
+    ).lean<PaymentLeanDocument>();
+    return toEntity(doc as PaymentLeanDocument);
+  }
+
+  // specs/0226 T020.
+  async markRefundFailed(orderId: string, reason: string): Promise<IPayment> {
+    const doc = await PaymentModel.findOneAndUpdate(
+      { orderId },
+      { $set: { refundFailedAt: new Date(), refundFailureReason: reason.slice(0, 500) } },
       { new: true },
     ).lean<PaymentLeanDocument>();
     return toEntity(doc as PaymentLeanDocument);
