@@ -13,7 +13,9 @@ export const saveIFoodCredentialsSchema = z
     ifoodClientId: z.string().trim().min(1).optional(),
     ifoodClientSecret: z.string().trim().min(1).optional(),
   })
-  .refine((data) => Boolean(data.ifoodClientId) === Boolean(data.ifoodClientSecret), {
+  // specs/0237 — Secret sem Client ID não faz sentido; Client ID sem Secret só vale para manter o Secret já gravado
+  // do MESMO Client ID (conferido na rota do painel da plataforma).
+  .refine((data) => !data.ifoodClientSecret || Boolean(data.ifoodClientId), {
     message: 'Informe o Client ID e o Client Secret juntos, ou deixe os dois em branco para usar o app da plataforma',
   });
 

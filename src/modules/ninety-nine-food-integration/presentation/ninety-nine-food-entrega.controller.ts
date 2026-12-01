@@ -10,6 +10,7 @@ import { NinetyNineFoodEntregaDispatchService } from '../domain/services/ninety-
 import { NinetyNineFoodApiError, NinetyNineFoodClient } from '../infra/ninety-nine-food-client';
 import type { NinetyNineFoodAuthService } from '../infra/ninety-nine-food-auth.service';
 import type { IRestaurant } from '../../restaurants/domain/entities/restaurant.entity';
+import { NinetyNineFoodEntregaActivationService } from '../domain/services/ninety-nine-food-entrega-activation.service';
 
 type AsyncHandler = (req: Request, res: Response) => Promise<void>;
 
@@ -35,23 +36,14 @@ export class NinetyNineFoodEntregaController extends BaseRouter {
     super();
   }
 
-  /** specs/0130 T019 — mesmo raciocínio de `OrdersController.ensureFresh99FoodAuthToken`: renova o
-   * `auth_token` perto de expirar e persiste; devolve o restaurante com o token válido. */
-  private async withFreshAuthToken(restaurant: IRestaurant): Promise<IRestaurant & { ninetyNineFoodAuthToken: string }> {
-    const current = restaurant.ninetyNineFoodAuthToken!;
-    if (!this.authService || !restaurant.ninetyNineFoodAppShopId) return { ...restaurant, ninetyNineFoodAuthToken: current };
-    const { authToken, refreshed } = await this.authService.ensureFreshAuthToken(restaurant.ninetyNineFoodAppShopId, {
-      authToken: current,
-      tokenExpiresAt: restaurant.ninetyNineFoodTokenExpiresAt,
-    });
-    if (refreshed) {
-      await this.restaurantRepository.saveNinetyNineFoodBinding(restaurant.id, {
-        appShopId: restaurant.ninetyNineFoodAppShopId,
-        authToken: refreshed.authToken,
-        tokenExpiresAt: refreshed.tokenExpiresAt,
-      });
-    }
-    return { ...restaurant, ninetyNineFoodAuthToken: authToken, ninetyNineFoodTokenExpiresAt: refreshed?.tokenExpiresAt ?? restaurant.ninetyNineFoodTokenExpiresAt };
+  /** specs/0130 T019 — renovação do `auth_token` (lógica em `NinetyNineFoodEntregaActivationService`, compartilhada
+   * com a tela de suporte da plataforma, specs/0237). */
+  private get activation(): NinetyNineFoodEntregaActivationService {
+    return new NinetyNineFoodEntregaActivationService(this.restaurantRepository, this.client, this.authService);
+  }
+
+  private withFreshAuthToken(restaurant: IRestaurant): Promise<IRestaurant & { ninetyNineFoodAuthToken: string }> {
+    return this.activation.withFreshAuthToken(restaurant);
   }
 
   initializeRoutes(application: Server): void {
@@ -62,27 +54,13 @@ export class NinetyNineFoodEntregaController extends BaseRouter {
     ];
 
     application.post('/restaurants/me/99food/entrega/activate', ...operatorAuthenticated, async (req: Request, res: Response) => {
-      const restaurant = await this.restaurantRepository.findById(req.restaurantId!);
-      if (!restaurant?.ninetyNineFoodAuthToken) {
-        throw new BadRequestError('Conecte a integração 99Food antes de ativar o 99 Entrega');
-      }
-
-      await this.client.activateEntregaService((await this.withFreshAuthToken(restaurant)).ninetyNineFoodAuthToken);
-      const updated = await this.restaurantRepository.activateNinetyNineFoodEntrega(req.restaurantId!);
-      res.json(200, { activated: Boolean(updated.ninetyNineFoodEntregaActivatedAt) });
+      res.json(200, await this.activation.activate(req.restaurantId!));
     });
 
     // specs/0130 T016 (pedido do usuário, 30/11/2026) — "Desvincular" do 99 Entrega: desativa na 99
     // primeiro; só limpa a marca local se a 99 aceitar (nunca "desativado aqui e ativo lá").
     application.post('/restaurants/me/99food/entrega/deactivate', ...operatorAuthenticated, async (req: Request, res: Response) => {
-      const restaurant = await this.restaurantRepository.findById(req.restaurantId!);
-      if (!restaurant?.ninetyNineFoodAuthToken) {
-        throw new BadRequestError('Conecte a integração 99Food antes de desativar o 99 Entrega');
-      }
-
-      await this.client.deactivateEntregaService((await this.withFreshAuthToken(restaurant)).ninetyNineFoodAuthToken);
-      const updated = await this.restaurantRepository.deactivateNinetyNineFoodEntrega(req.restaurantId!);
-      res.json(200, { activated: Boolean(updated.ninetyNineFoodEntregaActivatedAt) });
+      res.json(200, await this.activation.deactivate(req.restaurantId!));
     });
 
     application.post('/restaurants/me/orders/:id/99food-entrega/dispatch', ...operatorAuthenticated, async (req: Request, res: Response) => {

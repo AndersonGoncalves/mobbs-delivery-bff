@@ -414,6 +414,11 @@ export interface IPayment {
   checkoutUrl?: string;
   /** specs/0226 REQ-A5 — ver `PaymentProvider`. */
   provider?: PaymentProvider;
+  /** specs/0226 T020 (achado na homologação, item 2c) — o estorno AUTOMÁTICO falhou no cancelamento: o dinheiro
+   * não voltou ao cliente e o operador precisa devolver pelo painel do gateway. Marcação à parte (o `status`
+   * continua `aprovado`) porque o app do cliente só conhece os 4 status — um valor novo quebraria a leitura. */
+  refundFailedAt?: string;
+  refundFailureReason?: string;
 }
 
 /**

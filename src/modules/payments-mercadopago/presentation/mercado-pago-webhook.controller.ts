@@ -12,6 +12,7 @@ import { ConfirmOnlinePaymentService, RestaurantBillingRecomputer } from '../../
 import { IOrderRepository } from '../../orders/domain/repositories/order.repository.interface';
 import { IPaymentRepository } from '../../orders/domain/repositories/payment.repository.interface';
 import { MercadoPagoApiError, MercadoPagoClient } from '../infra/mercado-pago-client';
+import type { ICashRegisterService } from '../../financeiro/domain/services/i-cash-register.service';
 
 /**
  * specs/0170-integracao-mercado-pago (REQ-6) — recebe os webhooks de pagamento do Mercado Pago,
@@ -55,6 +56,8 @@ export class MercadoPagoWebhookController extends BaseRouter {
     private readonly restaurantRepository: IRestaurantRepository,
     private readonly whatsAppNotificationService: IWhatsAppNotificationService,
     private readonly recomputeRestaurantBilling?: RestaurantBillingRecomputer,
+    // specs/0213 T013 — Pix/cartão online confirmado pelo pagamento entra no caixa na confirmação.
+    private readonly cashRegisterService?: Pick<ICashRegisterService, 'addAutomaticEntry'>,
   ) {
     super();
   }
@@ -240,6 +243,7 @@ export class MercadoPagoWebhookController extends BaseRouter {
         this.restaurantRepository,
         this.whatsAppNotificationService,
         this.recomputeRestaurantBilling,
+        this.cashRegisterService,
       ).confirm(order);
 
       res.json(200, { ...updatedOrder, payment: this.toPaymentSummary(updatedPayment) });

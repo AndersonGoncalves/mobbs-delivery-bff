@@ -49,6 +49,7 @@ import { IFoodAuthService } from './modules/ifood-integration/infra/ifood-auth.s
 import { IFoodClient } from './modules/ifood-integration/infra/ifood-client';
 import { IFoodPollingWorker } from './modules/ifood-integration/domain/ifood-polling-worker';
 import { NinetyNineFoodClient } from './modules/ninety-nine-food-integration/infra/ninety-nine-food-client';
+import { NinetyNineFoodEntregaActivationService } from './modules/ninety-nine-food-integration/domain/services/ninety-nine-food-entrega-activation.service';
 import { NinetyNineFoodAuthService } from './modules/ninety-nine-food-integration/infra/ninety-nine-food-auth.service';
 import { NinetyNineFoodOnboardingController } from './modules/ninety-nine-food-integration/presentation/ninety-nine-food-onboarding.controller';
 import { NinetyNineFoodWebhookController } from './modules/ninety-nine-food-integration/presentation/ninety-nine-food-webhook.controller';
@@ -629,14 +630,15 @@ server
       buildPaymentWebhookApiKeyMiddleware(restaurantRepository),
       restaurantOperatorMiddleware,
       recomputeRestaurantBilling,
+      cashRegisterService,
     ),
     // specs/0101-integracao-asaas (fase 1) — cobrança de Pix via gateway real.
     new AsaasOnboardingController(restaurantRepository, restaurantOperatorMiddleware, platformConfigRepository),
-    new AsaasWebhookController(orderRepository, paymentRepository, restaurantRepository, whatsAppNotificationService, recomputeRestaurantBilling),
+    new AsaasWebhookController(orderRepository, paymentRepository, restaurantRepository, whatsAppNotificationService, recomputeRestaurantBilling, cashRegisterService),
     // specs/0170-integracao-mercado-pago — cobrança de cartão de crédito via Checkout Pro.
     new MercadoPagoOAuthController(restaurantRepository, restaurantOperatorMiddleware, paymentRepository, platformConfigRepository),
     new InstagramAutomationController(restaurantRepository, instagramPostRepository, restaurantOperatorMiddleware),
-    new MercadoPagoWebhookController(orderRepository, paymentRepository, restaurantRepository, whatsAppNotificationService, recomputeRestaurantBilling),
+    new MercadoPagoWebhookController(orderRepository, paymentRepository, restaurantRepository, whatsAppNotificationService, recomputeRestaurantBilling, cashRegisterService),
     // specs/0106 — painel da plataforma, restrito à lista PLATFORM_ADMIN_EMAILS.
     new PlatformController(
       restaurantRepository,
@@ -661,6 +663,9 @@ server
       fiscalConfigRepository,
       uberDeliveryConfigRepository,
       buildPlatformAdminMiddleware(parsePlatformAdminEmails(process.env.PLATFORM_ADMIN_EMAILS)),
+      // specs/0237 — "Desconectar" do Mercado Pago (trava de pagamento pendente) e ativar/desativar o 99 Entrega.
+      paymentRepository,
+      new NinetyNineFoodEntregaActivationService(restaurantRepository, ninetyNineFoodClient, ninetyNineFoodAuthService),
     ),
     // Pedido explícito do usuário (18/11/2026, 2ª leva) — mais 4 ações de suporte pontuais
     // (reabrir caixa, abrir/fechar, resetar WhatsApp, editar slug), ver docstring do controller.

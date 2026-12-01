@@ -4,6 +4,7 @@ import { IPaymentRepository } from '../repositories/payment.repository.interface
 import { IRestaurantRepository } from '../../../restaurants/domain/repositories/restaurant.repository.interface';
 import { IWhatsAppNotificationService } from '../../../notifications/domain/services/i-whatsapp-notification.service';
 import { isPaidBeforeDelivery } from '../is-paid-before-delivery';
+import type { ICashRegisterService } from '../../../financeiro/domain/services/i-cash-register.service';
 
 /** specs/0042 T024 — recálculo da faixa de faturamento (`RecomputeRestaurantBillingUseCase`). */
 export interface RestaurantBillingRecomputer {
@@ -43,6 +44,9 @@ export class ConfirmOnlinePaymentService {
     private readonly restaurantRepository: IRestaurantRepository,
     private readonly whatsAppNotificationService: IWhatsAppNotificationService,
     private readonly recomputeRestaurantBilling?: RestaurantBillingRecomputer,
+    // specs/0213 T013 (achado em produção, 01/12/2026, pedido #262 do BsDelivery) — a confirmação pelo
+    // pagamento avançava o pedido para `confirmado` sem lançar no caixa (só o `PATCH .../status` lançava).
+    private readonly cashRegisterService?: Pick<ICashRegisterService, 'addAutomaticEntry'>,
   ) {}
 
   async confirm(order: IOrder, options: { manual?: boolean } = {}): Promise<{ order: IOrder; payment: IPayment }> {
@@ -74,6 +78,22 @@ export class ConfirmOnlinePaymentService {
           void this.recomputeRestaurantBilling.call(updatedOrder.restaurantId).catch((error) => {
             console.error(`[billing] falha ao recalcular faturamento do restaurante ${updatedOrder.restaurantId}:`, error);
           });
+        }
+        // specs/0213 T013 — mesma regra do `PATCH .../status` (`OrdersController.handleStatusChangeSideEffects`):
+        // pago antes da entrega entra no caixa na confirmação. `addAutomaticEntry` não duplica (mesmo pedido na
+        // sessão); falha aqui só é logada, nunca desfaz a confirmação.
+        if (this.cashRegisterService && updatedOrder.orderType !== 'table' && isPaidBeforeDelivery(updatedOrder)) {
+          try {
+            await this.cashRegisterService.addAutomaticEntry({
+              restaurantId: updatedOrder.restaurantId,
+              orderId: updatedOrder.id,
+              orderNumber: updatedOrder.orderNumber,
+              amount: updatedOrder.total,
+              paymentMethod: updatedOrder.paymentMethod,
+            });
+          } catch (error) {
+            console.error(`[financeiro] erro inesperado lançando no caixa o pedido ${updatedOrder.id} confirmado pelo pagamento:`, error);
+          }
         }
       }
     }

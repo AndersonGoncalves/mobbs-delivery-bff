@@ -245,7 +245,9 @@ export class PlatformController extends BaseRouter {
       // specs/0175 T055 — o painel mostra o Ciclo pela situação real do anual (ano pago x aguardando).
       const standing = annualStandingOf(obligations, new Date());
       res.json(200, {
-        restaurant: { id: restaurant.id, name: restaurant.name, slug: restaurant.slug, billing: restaurant.billing },
+        // specs/0237 (pedido do usuário, 01/12/2026) — WhatsApp do dono informado no autocadastro (gravado como
+        // `restaurant.phone`), para o suporte da cobrança falar com ele.
+        restaurant: { id: restaurant.id, name: restaurant.name, slug: restaurant.slug, billing: restaurant.billing, phone: restaurant.phone ?? null },
         payer,
         annualSubscription,
         annualStatus: standing?.status ?? 'none',

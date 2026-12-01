@@ -31,6 +31,7 @@ describe('ConfirmOnlinePaymentService', () => {
     restaurantRepository?: Partial<IRestaurantRepository>;
     whatsAppNotificationService?: Partial<IWhatsAppNotificationService>;
     recomputeRestaurantBilling?: { call: jest.Mock };
+    cashRegisterService?: { addAutomaticEntry: jest.Mock };
   } = {}) {
     const orderRepository: Partial<IOrderRepository> = {
       updateStatus: jest.fn().mockImplementation((id, status) => Promise.resolve(buildOrder({ id, status }))),
@@ -55,6 +56,7 @@ describe('ConfirmOnlinePaymentService', () => {
       restaurantRepository as IRestaurantRepository,
       whatsAppNotificationService as IWhatsAppNotificationService,
       overrides.recomputeRestaurantBilling,
+      overrides.cashRegisterService,
     );
     return { service, orderRepository, paymentRepository, restaurantRepository, whatsAppNotificationService };
   }
@@ -181,6 +183,73 @@ describe('ConfirmOnlinePaymentService', () => {
 
       const { order } = await service.confirm(buildOrder(), { manual: true });
       await new Promise((resolve) => setImmediate(resolve));
+
+      expect(order.status).toBe('confirmado');
+      expect(errorSpy).toHaveBeenCalled();
+      errorSpy.mockRestore();
+    });
+  });
+
+  // specs/0213 T013 (achado em produção, 01/12/2026, pedido #262 do BsDelivery) — a confirmação pelo pagamento
+  // passa a lançar no caixa, com a mesma regra do `PATCH .../status`.
+  describe('specs/0213 T013 — lançamento no caixa na confirmação pelo pagamento', () => {
+    const autoPix = { findById: jest.fn().mockResolvedValue({ id: 'r-1', name: 'BsDelivery', autoConfirmPaymentMethods: ['pix', 'creditCardOnline'] }) };
+
+    it('Pix confirmado sozinho pelo aviso do gateway entra no caixa', async () => {
+      const cashRegisterService = { addAutomaticEntry: jest.fn().mockResolvedValue(undefined) };
+      const { service } = setup({ restaurantRepository: autoPix, cashRegisterService });
+
+      await service.confirm(buildOrder({ total: 6 }));
+
+      expect(cashRegisterService.addAutomaticEntry).toHaveBeenCalledWith({ restaurantId: 'r-1', orderId: 'o-1', orderNumber: 1, amount: 30, paymentMethod: 'pix' });
+    });
+
+    it('"Pix recebido" (manual) também entra no caixa', async () => {
+      const cashRegisterService = { addAutomaticEntry: jest.fn().mockResolvedValue(undefined) };
+      const { service } = setup({ cashRegisterService });
+
+      await service.confirm(buildOrder(), { manual: true });
+
+      expect(cashRegisterService.addAutomaticEntry).toHaveBeenCalledTimes(1);
+    });
+
+    it('cartão online do app confirmado pelo pagamento entra no caixa; de marketplace, não', async () => {
+      const cashRegisterService = { addAutomaticEntry: jest.fn().mockResolvedValue(undefined) };
+      const card = buildOrder({ paymentMethod: 'creditCardOnline' as PaymentMethod });
+      const { service } = setup({
+        restaurantRepository: autoPix,
+        cashRegisterService,
+        orderRepository: { updateStatus: jest.fn().mockImplementation((_id, status) => Promise.resolve({ ...card, status })) },
+      });
+      await service.confirm(card);
+      expect(cashRegisterService.addAutomaticEntry).toHaveBeenCalledWith(expect.objectContaining({ paymentMethod: 'creditCardOnline' }));
+
+      const marketplace = buildOrder({ paymentMethod: 'creditCardOnline' as PaymentMethod, source: 'ifood' });
+      const cash2 = { addAutomaticEntry: jest.fn().mockResolvedValue(undefined) };
+      const { service: service2 } = setup({
+        restaurantRepository: autoPix,
+        cashRegisterService: cash2,
+        orderRepository: { updateStatus: jest.fn().mockImplementation((_id, status) => Promise.resolve({ ...marketplace, status })) },
+      });
+      await service2.confirm(marketplace);
+      expect(cash2.addAutomaticEntry).not.toHaveBeenCalled();
+    });
+
+    it('sem confirmação automática o pedido não avança e nada entra no caixa (entra no "Confirmar")', async () => {
+      const cashRegisterService = { addAutomaticEntry: jest.fn().mockResolvedValue(undefined) };
+      const { service } = setup({ cashRegisterService });
+
+      await service.confirm(buildOrder());
+
+      expect(cashRegisterService.addAutomaticEntry).not.toHaveBeenCalled();
+    });
+
+    it('falha no caixa só é logada: o pedido continua confirmado', async () => {
+      const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      const cashRegisterService = { addAutomaticEntry: jest.fn().mockRejectedValue(new Error('mongo fora')) };
+      const { service } = setup({ restaurantRepository: autoPix, cashRegisterService });
+
+      const { order } = await service.confirm(buildOrder());
 
       expect(order.status).toBe('confirmado');
       expect(errorSpy).toHaveBeenCalled();

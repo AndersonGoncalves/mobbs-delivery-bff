@@ -16,6 +16,9 @@ const paymentSchema = new Schema(
     checkoutUrl: { type: String },
     // specs/0226 REQ-A5 — quem cobrou (ausente = chave Pix manual ou pagamento anterior ao campo).
     provider: { type: String, enum: ['mercadopago', 'asaas'] },
+    // specs/0226 T020 — estorno automático falhou (ver `IPayment.refundFailedAt`).
+    refundFailedAt: { type: Date },
+    refundFailureReason: { type: String },
   },
   { _id: false, timestamps: true },
 );

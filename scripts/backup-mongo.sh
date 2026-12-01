@@ -26,7 +26,12 @@
 set -euo pipefail
 
 TIMESTAMP=$(date +%Y-%m-%d_%H-%M-%S)
-S3_DIR="s3://mobbs-delivery-images/backups/mongodb/"
+# Destino configurável (01/12/2026, backup de homologação com a mesma regra): sem `BACKUP_S3_DIR`, grava no
+# bucket de produção como sempre. Em hml o cron passa
+# BACKUP_S3_DIR=s3://mobbs-delivery-images-hml/backups/mongodb/ — ver docs/BACKUP-MONGODB.md. O bucket de destino
+# PRECISA ter o bloco `DenyPublicBackups` na política (os buckets de imagens são públicos para leitura).
+S3_DIR="${BACKUP_S3_DIR:-s3://mobbs-delivery-images/backups/mongodb/}"
+case "$S3_DIR" in */) ;; *) S3_DIR="$S3_DIR/" ;; esac
 S3_PATH="${S3_DIR}mobbs-delivery_${TIMESTAMP}.archive.gz"
 
 echo "[backup-mongo $(date -Iseconds)] iniciando -> $S3_PATH"

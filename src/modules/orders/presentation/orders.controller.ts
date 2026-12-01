@@ -784,6 +784,22 @@ export class OrdersController extends BaseRouter {
       requireOperatorRole('dono', 'gerente', 'financeiro'),
     ];
 
+    // specs/0226 T020 — o operador devolveu pelo painel do gateway o estorno que falhou no automático e marca
+    // aqui: o pagamento vira `estornado` e o aviso "estorno pendente" some da retaguarda.
+    application.post(
+      '/restaurants/me/orders/:id/payment/refund-resolved',
+      ...paymentConfirmAuthenticated,
+      async (req: Request, res: Response) => {
+        const order = await this.findOwnedOrderForRestaurant(req.params.id, req.restaurantId!);
+        const payment = await this.paymentRepository.findByOrderId(order.id);
+        if (order.status !== 'cancelado' || !payment || payment.status !== 'aprovado' || !payment.refundFailedAt) {
+          throw new ConflictError('Este pedido não tem estorno pendente');
+        }
+        const updatedPayment = await this.paymentRepository.markAsRefunded(order.id);
+        res.json(200, { ...order, payment: this.toPaymentSummary(updatedPayment) });
+      },
+    );
+
     // specs/0020-pix-no-app REQ-4/REQ-5/T005 — confirmação manual do Pix pelo operador (sem
     // gateway/webhook): só válida quando `Payment.method == 'pix'` e `status == 'pendente'`
     // (senão 409, mesmo padrão de erro já usado em `specs/0014`/`specs/0015` pra transições
@@ -812,6 +828,7 @@ export class OrdersController extends BaseRouter {
           this.restaurantRepository,
           this.whatsAppNotificationService,
           this.recomputeRestaurantBilling,
+          this.cashRegisterService,
         ).confirm(order, { manual: true });
 
         res.json(200, { ...updatedOrder, payment: this.toPaymentSummary(updatedPayment) });
@@ -1176,8 +1193,25 @@ export class OrdersController extends BaseRouter {
 
   /** specs/0226 REQ-B9 — `provider` entra pra retaguarda indicar "Pix automático — Mercado Pago"
    * (ausente = chave manual ou pagamento antigo). Não é segredo. */
-  private toPaymentSummary(payment: IPayment): Pick<IPayment, 'method' | 'status' | 'provider'> {
-    return { method: payment.method, status: payment.status, ...(payment.provider ? { provider: payment.provider } : {}) };
+  private toPaymentSummary(payment: IPayment): Pick<IPayment, 'method' | 'status' | 'provider'> & { refundPending?: boolean } {
+    return {
+      method: payment.method,
+      status: payment.status,
+      ...(payment.provider ? { provider: payment.provider } : {}),
+      // specs/0226 T020 — estorno automático falhou e ainda não foi resolvido: a retaguarda avisa o operador.
+      ...(payment.refundFailedAt && payment.status === 'aprovado' ? { refundPending: true } : {}),
+    };
+  }
+
+  /** specs/0226 T020 (achado na homologação, item 2c) — o estorno automático falhou: além do log, marca o
+   * pagamento para a retaguarda avisar o operador ("estorno pendente"). Nunca desfaz o cancelamento. */
+  private async recordRefundFailure(order: IOrder, gateway: 'Mercado Pago' | 'Asaas', error: unknown): Promise<void> {
+    const detail = error instanceof Error ? error.message : String(error);
+    try {
+      await this.paymentRepository.markRefundFailed(order.id, `${gateway}: ${detail}`);
+    } catch (markError) {
+      console.error(`[pagamentos] erro marcando estorno pendente do pedido ${order.id}:`, markError);
+    }
   }
 
   /**
@@ -1257,6 +1291,7 @@ export class OrdersController extends BaseRouter {
     const restaurant = await this.restaurantRepository.findById(order.restaurantId);
     if (!restaurant?.mercadoPagoAccessToken) {
       console.error(`[mercadopago] pedido ${order.id} cancelado com Pix do Mercado Pago, mas o restaurante não está mais vinculado — resolver manualmente`);
+      if (payment.status === 'aprovado') await this.recordRefundFailure(order, 'Mercado Pago', new Error('restaurante não está mais vinculado ao Mercado Pago'));
       return;
     }
 
@@ -1271,6 +1306,7 @@ export class OrdersController extends BaseRouter {
     } catch (error) {
       const action = payment.status === 'aprovado' ? 'estornando' : 'cancelando a cobrança do';
       console.error(`[mercadopago] erro inesperado ${action} Pix do pedido ${order.id} — cancelamento já efetivado, resolver manualmente:`, error);
+      if (payment.status === 'aprovado') await this.recordRefundFailure(order, 'Mercado Pago', error);
     }
   }
 
@@ -1301,6 +1337,7 @@ export class OrdersController extends BaseRouter {
       await this.paymentRepository.markAsRefunded(order.id);
     } catch (error) {
       console.error(`[asaas] erro inesperado estornando o Pix do pedido ${order.id} — cancelamento já efetivado, resolver manualmente:`, error);
+      await this.recordRefundFailure(order, 'Asaas', error);
     }
   }
 
@@ -1596,6 +1633,7 @@ export class OrdersController extends BaseRouter {
       await this.paymentRepository.markAsRefunded(order.id);
     } catch (error) {
       console.error(`[asaas] erro inesperado estornando o cartão online do pedido ${order.id} — cancelamento já efetivado, resolver manualmente:`, error);
+      await this.recordRefundFailure(order, 'Asaas', error);
     }
   }
 
@@ -1617,6 +1655,7 @@ export class OrdersController extends BaseRouter {
       await this.paymentRepository.markAsRefunded(order.id);
     } catch (error) {
       console.error(`[mercadopago] erro inesperado estornando o cartão online do pedido ${order.id} — cancelamento já efetivado, resolver manualmente:`, error);
+      await this.recordRefundFailure(order, 'Mercado Pago', error);
     }
   }
 

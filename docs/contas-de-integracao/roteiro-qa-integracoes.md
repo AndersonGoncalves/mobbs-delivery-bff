@@ -7,6 +7,11 @@ a discussão. Pro resto do sistema (cardápio, pedidos, PDV, caixa, estoque, ope
 WhatsApp, fiscal funcional, conta do cliente), ver
 [`mobbs-delivery-app/docs/process/roteiro-qa-funcionalidades.md`](../../../mobbs-delivery-app/docs/process/roteiro-qa-funcionalidades.md).
 
+> **Revisado em 01/12/2026**, depois da homologação interna (`publicar-hml/CHECKLIST-HOMOLOGACAO.md`, itens 1–39):
+> iFood homologado pelo próprio iFood e com credenciais do app no servidor (o restaurante informa só o Merchant ID,
+> `specs/0236`); 99Food com uma loja de teste por restaurante; Pix confirmado pelo pagamento entrando no caixa na hora
+> (`specs/0213` T013); falha de estorno automático avisada no card (`specs/0226` T020).
+
 Convenção: ⬜ **Antes de liberar (você)** = passo que só você faz, uma vez, antes de chamar o QA.
 📋 **Roteiro do QA** = o que ele segue sozinho, na ordem.
 
@@ -59,7 +64,8 @@ Desvincular/Vincular daquele restaurante.
    WhatsApp de "Pix confirmado" (se o WhatsApp do restaurante estiver conectado), e o log mostra
    `[webhook] POST /webhooks/mercadopago → 200`. Se em Formas de pagamento o PIX estiver com
    **"confirma pedido automaticamente"** marcado, o pedido também passa sozinho para "Confirmado"
-   (senão, o operador confirma). O Pix entra no caixa quando o pedido é confirmado.
+   (senão, o operador confirma). O Pix entra no caixa **na confirmação** — inclusive quando quem confirma é o
+   próprio pagamento: a entrada aparece no caixa na mesma hora, sem precisar abrir a tela do caixa.
 7. **Pix não pago:** com um cliente de **outro nome** (que não comece com `APRO`), faça um pedido com
    Pix — ele fica aguardando pagamento. Cancele o pedido: a cobrança é cancelada no Mercado Pago.
 8. **Estorno:** cancele um pedido com Pix **já pago** (passo 6) — o pagamento fica "estornado".
@@ -78,7 +84,12 @@ Desvincular/Vincular daquele restaurante.
 13. Teste também **cartão recusado**: mesmo cartão com **titular `FUND`** (saldo insuficiente) ou
     `OTHE` (erro geral) — o pedido não deve ser aprovado. Se sair do checkout sem pagar, o botão
     **"Pagar agora"** no acompanhamento do pedido reabre o pagamento.
-14. Teste **cancelamento de pedido pago** — o valor deve ser estornado.
+14. Teste **cancelamento de pedido pago com cartão**. **Limitação conhecida do sandbox (não é bug):** com as
+    contas de teste, o Mercado Pago recusa o estorno de cartão pela API (`401 Unauthorized use of live
+    credentials`). O que conferir: o pedido é cancelado normalmente e o card mostra o aviso vermelho **"O estorno
+    de R$ … não foi feito automaticamente. Devolva ao cliente pelo painel do Mercado Pago…"**, com a linha
+    "Pagamento: Cartão online — estorno pendente"; o botão **"Já devolvi"** tira o aviso. O estorno de **Pix**
+    pago funciona normalmente (passo 8).
 
 **Confira com atenção (novo ou corrigido em 24/11/2026, `specs/0226` — primeira vez testado com
 pagamento de verdade no sandbox):**
@@ -86,54 +97,55 @@ pagamento de verdade no sandbox):**
   não dois);
 - Pix: restaurante **sem chave Pix manual**, só com o Mercado Pago, também tem que oferecer Pix;
 - o valor cobrado no Mercado Pago tem que ser o **total do pedido**, com taxa de entrega e descontos;
-- o **estorno** do cartão online tem que funcionar no cancelamento;
+- se o **estorno** automático falhar (cartão no sandbox), o card tem que **avisar** — nunca falhar em silêncio;
 - o checkout de cartão **não** pode oferecer Pix nem boleto.
 
 ---
 
 ## 3. iFood
 
-⬜ **Antes de liberar (você):**
-1. Envie ao QA as credenciais da loja de teste já existente: `merchantId`
-   (`4fce20c8-d631-4bea-ab81-6d451dbb69a7`), `clientId` e `clientSecret` (pegue no seu `.env`/
-   painel iFood Developer — app "Teste (C)").
-2. **Combine com o QA como vão gerar o pedido de teste** — hoje isso só é possível de dentro do
-   seu login no portal iFood Developer (verificar se dá pra convidar colaborador; se não, você
-   gera o pedido quando ele avisar que está pronto pra esse passo).
+✅ **Antes de liberar (você):** feito em 01/12/2026. O app de teste do iFood fica configurado **no servidor**
+(`IFOOD_CLIENT_ID`/`IFOOD_CLIENT_SECRET` do `.env` de hml, `specs/0236`); o restaurante informa **só o Merchant ID**.
+A **pizzaria** já está vinculada à loja de teste (`4fce20c8-d631-4bea-ab81-6d451dbb69a7`). O pedido de teste só é
+gerado pelo seu login no portal iFood Developer (**Test orders**) — combine com o QA quem gera.
 
-📋 **Roteiro do QA:**
-1. Em **Integrações → iFood** na retaguarda, preencha `merchantId`/`clientId`/`clientSecret`
-   recebidos.
-2. Avise você (ou, se tiver acesso ao portal, acesse **Test orders → Generate test order**
-   sozinho) pra gerar um pedido de teste.
-3. Confirme que o pedido aparece na lista da retaguarda em até ~30s, com a etiqueta "iFood".
-4. Confirme o pedido pela retaguarda e confira que a ação reflete de volta no iFood.
-5. Teste cancelamento também.
-6. **Gap conhecido pra reportar, não é bug:** avançar o pedido até "Entregue" na retaguarda não
-   reflete de volta no iFood — ele fica parado em "Confirmado" do lado deles. Isso é esperado
-   nesta versão, não precisa reportar como falha.
+📋 **Roteiro do QA** (na **pizzaria**):
+1. Em **Integrações → iFood**, confirme "Integração com o iFood conectada (4fce20c8-…)". Teste **Desvincular** e
+   conectar de novo informando só o **Merchant ID** `4fce20c8-d631-4bea-ab81-6d451dbb69a7` (não há mais Client
+   ID/Secret na tela do restaurante).
+2. Peça o pedido de teste (ou gere em **Test orders**, se tiver acesso). Ele aparece em **Pedidos do app** em até
+   ~30 s, com a etiqueta "iFood", como "Aguardando confirmação" e pagamento já **pago** (o iFood cobra o cliente).
+3. **Confirme** pela retaguarda — reflete no iFood como confirmado.
+4. **Iniciar preparo → Saiu para entrega**: o iFood recebe "pronto" e, em entrega própria, "despachado". O sandbox
+   do iFood costuma **concluir o pedido sozinho** logo depois; o sistema leva o pedido para **"Entregue"** sozinho
+   (sem clicar).
+5. Num segundo pedido, **Cancelar**: o diálogo mostra os **motivos do iFood** (obrigatório escolher um). O
+   cancelamento é aceito pelo iFood.
+6. **Limitações conhecidas (não são bug):** pedido de cancelamento feito pelo **cliente** no iFood (aviso amarelo no
+   card com "Aceitar"/"Recusar") e cancelamento feito **do lado do iFood** não dão para simular no portal de teste —
+   só aparecem com pedido real. A hamburgueria e a pastelaria não têm loja de teste do iFood.
 
 ---
 
 ## 4. 99Food
 
-⬜ **Antes de liberar (você):**
-1. Revincule a loja de teste `bsdelivery-teste-01` ao restaurante de teste do ambiente de
-   homologação (ou crie uma nova, via **Gerenciamento de aplicativo → Ver detalhes do app →
-   "Adicionar estabelecimento de teste"**, só funciona no app "Ambiente de teste").
-2. **Combine com o QA como vão gerar o pedido de teste** — mesma ressalva do iFood: a
-   "Ferramenta de pedido de teste" fica no seu portal de desenvolvedor.
+✅ **Antes de liberar (você):** feito em 30/11 e 01/12/2026. Cada restaurante tem a **sua loja de teste** na 99,
+vinculada pelo link de autorização (Integrações → 99Food): `bsdelivery-hml-pizzaria`, `bsdelivery-hml-pastelaria` e a
+da hamburgueria. O pedido de teste é gerado pela **"Ferramenta de pedido de teste"** do seu portal de desenvolvedor
+da 99 — combine com o QA quem gera.
 
 📋 **Roteiro do QA:**
-1. Confirme em **Integrações → 99Food** na retaguarda que o restaurante já aparece vinculado
-   (feito por você no passo anterior).
-2. Avise você (ou gere sozinho, se tiver acesso) um pedido de teste via **Ambiente sandbox →
-   Ferramenta de pedido de teste**, selecionando `bsdelivery-teste-01`.
-3. Confirme que o pedido chega na retaguarda via webhook, com a etiqueta "99Food".
-4. **Confirme o pedido em até 5 minutos** — a 99Food cancela automaticamente depois disso.
-5. Teste **"Ativar 99 Entrega"** num pedido 99Food avançado até "Em preparo" — o botão
-   "Despachar via 99 Entrega" só aparece em pedidos com origem 99Food (não aparece em pedido
-   iFood, por exemplo — não é bug).
+1. Em **Integrações → 99Food**, confirme que o restaurante aparece vinculado. Teste **Desvincular** (o vínculo
+   volta a ser feito pelo link de autorização — peça para refazer, se precisar).
+2. Peça o pedido de teste para a loja do restaurante. Ele chega pelo webhook com a etiqueta "99Food", pagamento
+   **pago** e valores em reais (ex. R$ 192,99, nunca R$ 19.299,00).
+3. **Confirme em até 5 minutos** — a 99Food cancela automaticamente depois disso. Teste também o **cancelamento**.
+4. **99 Entrega:** em Integrações → 99Food, **"Ativar 99 Entrega"** (e "Desvincular" do 99 Entrega). Num pedido
+   99Food em **"Em preparo"**, use **"Despachar via 99 Entrega"**: a **cotação** funciona (valor da entrega);
+   coleta e entrega precisam ser na **mesma cidade** (senão a 99 responde "não atende esse trajeto").
+5. **Limitação conhecida do sandbox (não é bug):** depois da cotação, a 99 **recusa criar a entrega** com o código
+   12051 ("A 99 recusou criar a entrega…") em qualquer variação — validar só em produção. O botão "Despachar via 99
+   Entrega" só aparece em pedido de origem 99Food.
 
 ---
 
@@ -172,8 +184,10 @@ pagamento de verdade no sandbox):**
    webhook do seu app, no painel Uber — sem isso o status não atualiza sozinho.
 5. Monte um pedido, avance até "em preparo" sem motoboy próprio, clique **"Despachar via Uber
    Entregas"**.
-6. Confirme que o status do chip no card do pedido avança sozinho (entrega simulada, nenhum
-   motoboy real sai, nenhuma cobrança real acontece).
+6. Confirme que o status do chip no card do pedido avança sozinho (entrega simulada pelo "Robo Courier", nenhum
+   motoboy real sai, nenhuma cobrança real acontece): solicitado → entregador aceitou → **pedido coletado** → a
+   caminho → entregue. O pedido vai **sozinho para "Saiu para entrega"** na coleta e para **"Entregue"** no fim, e a
+   venda entra no caixa. Cada etapa gera **uma** mensagem de WhatsApp (nunca repetida).
 7. **Limitação conhecida pra reportar, não é bug:** não existe cancelamento manual de uma
    entrega já despachada — o status é 100% dirigido por webhook.
 
@@ -181,13 +195,13 @@ pagamento de verdade no sandbox):**
 
 ## Checklist rápido do que você precisa fazer ANTES de chamar o QA
 
-- [ ] Mercado Pago: aplicação e contas de teste **já criadas**; na subida, trocar a URL do webhook
-      de teste pra `api-hml`, ligar o menu e mandar ao QA usuário/senha da "Cliente teste" e
-      da "Cliente teste 2" + cartão de teste (feito em 26/11/2026, falta só mandar) (`./mercado-pago-hml-producao.md` §2)
-- [ ] iFood: separar `merchantId`/`clientId`/`clientSecret` da loja de teste + combinar quem gera
-      o pedido de teste
-- [ ] 99Food: revincular/criar loja de teste no restaurante de homologação + combinar quem gera
-      o pedido de teste
-- [ ] Verificar se iFood/99Food Developer Portal permitem convidar colaborador (resolveria os 2
-      itens acima de vez)
+- [x] Mercado Pago: aplicação, contas de teste e vínculo dos 3 restaurantes (26/11/2026). Falta só mandar ao QA
+      usuário/senha da "Cliente teste" (e da "Cliente teste 2", se ele precisar) + cartão de teste
+      (`./mercado-pago-hml-producao.md` §2)
+- [x] iFood: app de teste no `.env` do servidor de hml e pizzaria vinculada (01/12/2026). **Não** há mais
+      `clientId`/`clientSecret` para mandar ao QA — só o Merchant ID (está no roteiro)
+- [ ] iFood e 99Food: combinar com o QA quem gera os pedidos de teste (os dois portais ficam no seu login)
+- [x] 99Food: loja de teste vinculada em cada restaurante (30/11 e 01/12/2026)
+- [ ] Verificar se iFood/99Food Developer Portal permitem convidar colaborador (resolveria os pedidos de teste)
 - [ ] **Não** ligar o menu do Asaas na homologação (`asaasIntegrationEnabled` fica desligado)
+- [ ] Ligar o servidor de hml antes de cada rodada (`publicar-hml/README.md`)
