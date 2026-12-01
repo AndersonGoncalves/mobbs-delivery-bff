@@ -255,7 +255,7 @@ export class CustomersController extends BaseRouter {
         void this.emailService
           .send({
             to: customer.email,
-            subject: 'Seus dados no mobbs delivery',
+            subject: 'Seus dados no BsDelivery',
             html: `<p>Olá${customer.name ? `, ${customer.name}` : ''}! Em anexo está um arquivo JSON com todos os dados que guardamos sobre você: perfil, endereços, pedidos e favoritos.</p>`,
             attachments: [
               {

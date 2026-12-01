@@ -96,11 +96,15 @@ describe('RestaurantOperatorsController', () => {
     expect(emailService.send).toHaveBeenCalledWith(
       expect.objectContaining({
         to: 'ana@example.com',
-        subject: 'Novo login na sua conta mobbs delivery',
+        subject: 'Novo login na sua conta BsDelivery',
         html: expect.stringContaining('203.0.113.9'),
       }),
     );
     expect(emailService.send).toHaveBeenCalledWith(expect.objectContaining({ html: expect.stringContaining('Chrome/120') }));
+    // Pedido do usuário (01/12/2026) — marca BsDelivery no e-mail, nunca "mobbs".
+    const [{ html }] = (emailService.send as jest.Mock).mock.calls[0] as [{ html: string }];
+    expect(html).toContain('retaguarda do BsDelivery');
+    expect(html).not.toMatch(/mobbs/i);
   });
 
   it('POST /restaurants/me/operators/me/login-notification sem X-Forwarded-For usa o IP da conexão', async () => {

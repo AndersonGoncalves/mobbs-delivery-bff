@@ -610,6 +610,8 @@ describe('CustomersController', () => {
       expect(emailService.send).toHaveBeenCalledWith(
         expect.objectContaining({
           to: 'ana@example.com',
+          // Pedido do usuário (01/12/2026) — marca BsDelivery no assunto, nunca "mobbs".
+          subject: 'Seus dados no BsDelivery',
           attachments: [
             expect.objectContaining({
               filename: 'meus-dados.json',

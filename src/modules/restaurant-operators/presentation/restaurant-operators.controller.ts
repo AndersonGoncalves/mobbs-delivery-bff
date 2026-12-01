@@ -73,9 +73,9 @@ export class RestaurantOperatorsController extends BaseRouter {
         void this.emailService
           .send({
             to: email,
-            subject: 'Novo login na sua conta mobbs delivery',
+            subject: 'Novo login na sua conta BsDelivery',
             html: [
-              `<p>Olá! Segue o registro de um novo login na retaguarda do mobbs delivery.</p>`,
+              `<p>Olá! Segue o registro de um novo login na retaguarda do BsDelivery.</p>`,
               `<p>E-mail do usuário: ${email}</p>`,
               `<p>Endereço IP: ${ip}</p>`,
               `<p>Dados do navegador: ${userAgent}</p>`,
