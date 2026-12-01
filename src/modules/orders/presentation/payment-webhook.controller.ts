@@ -12,6 +12,7 @@ import { ConfirmOnlinePaymentService, RestaurantBillingRecomputer } from '../dom
 import { IOrderRepository } from '../domain/repositories/order.repository.interface';
 import { IPaymentRepository } from '../domain/repositories/payment.repository.interface';
 import { pixConfirmedWebhookSchema } from './orders.schemas';
+import type { ICashRegisterService } from '../../financeiro/domain/services/i-cash-register.service';
 
 type AsyncHandler = (req: Request, res: Response) => Promise<void>;
 
@@ -34,6 +35,8 @@ export class PaymentWebhookController extends BaseRouter {
     private readonly paymentWebhookApiKeyMiddleware: AsyncHandler,
     private readonly restaurantOperatorMiddleware: AsyncHandler,
     private readonly recomputeRestaurantBilling?: RestaurantBillingRecomputer,
+    // specs/0213 T013 — Pix confirmado pelo pagamento entra no caixa na confirmação.
+    private readonly cashRegisterService?: Pick<ICashRegisterService, 'addAutomaticEntry'>,
   ) {
     super();
   }
@@ -87,6 +90,7 @@ export class PaymentWebhookController extends BaseRouter {
         this.restaurantRepository,
         this.whatsAppNotificationService,
         this.recomputeRestaurantBilling,
+        this.cashRegisterService,
       ).confirm(order);
 
       res.json(200, { ...updatedOrder, payment: this.toPaymentSummary(updatedPayment) });

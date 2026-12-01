@@ -812,6 +812,7 @@ export class OrdersController extends BaseRouter {
           this.restaurantRepository,
           this.whatsAppNotificationService,
           this.recomputeRestaurantBilling,
+          this.cashRegisterService,
         ).confirm(order, { manual: true });
 
         res.json(200, { ...updatedOrder, payment: this.toPaymentSummary(updatedPayment) });

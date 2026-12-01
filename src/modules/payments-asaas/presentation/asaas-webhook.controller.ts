@@ -12,6 +12,7 @@ import { ConfirmOnlinePaymentService, RestaurantBillingRecomputer } from '../../
 import { IOrderRepository } from '../../orders/domain/repositories/order.repository.interface';
 import { IPaymentRepository } from '../../orders/domain/repositories/payment.repository.interface';
 import { AsaasClient } from '../infra/asaas-client';
+import type { ICashRegisterService } from '../../financeiro/domain/services/i-cash-register.service';
 
 const PIX_PAID_EVENTS = new Set(['PAYMENT_CONFIRMED', 'PAYMENT_RECEIVED']);
 // specs/0101-integracao-asaas (fase 2).
@@ -40,6 +41,8 @@ export class AsaasWebhookController extends BaseRouter {
     private readonly restaurantRepository: IRestaurantRepository,
     private readonly whatsAppNotificationService: IWhatsAppNotificationService,
     private readonly recomputeRestaurantBilling?: RestaurantBillingRecomputer,
+    // specs/0213 T013 — Pix confirmado pelo pagamento entra no caixa na confirmação.
+    private readonly cashRegisterService?: Pick<ICashRegisterService, 'addAutomaticEntry'>,
   ) {
     super();
   }
@@ -128,6 +131,7 @@ export class AsaasWebhookController extends BaseRouter {
         this.restaurantRepository,
         this.whatsAppNotificationService,
         this.recomputeRestaurantBilling,
+        this.cashRegisterService,
       ).confirm(order);
 
       if (expectedMethod === 'creditCardOnline' && restaurant.asaasApiKey) {

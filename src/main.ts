@@ -629,14 +629,15 @@ server
       buildPaymentWebhookApiKeyMiddleware(restaurantRepository),
       restaurantOperatorMiddleware,
       recomputeRestaurantBilling,
+      cashRegisterService,
     ),
     // specs/0101-integracao-asaas (fase 1) — cobrança de Pix via gateway real.
     new AsaasOnboardingController(restaurantRepository, restaurantOperatorMiddleware, platformConfigRepository),
-    new AsaasWebhookController(orderRepository, paymentRepository, restaurantRepository, whatsAppNotificationService, recomputeRestaurantBilling),
+    new AsaasWebhookController(orderRepository, paymentRepository, restaurantRepository, whatsAppNotificationService, recomputeRestaurantBilling, cashRegisterService),
     // specs/0170-integracao-mercado-pago — cobrança de cartão de crédito via Checkout Pro.
     new MercadoPagoOAuthController(restaurantRepository, restaurantOperatorMiddleware, paymentRepository, platformConfigRepository),
     new InstagramAutomationController(restaurantRepository, instagramPostRepository, restaurantOperatorMiddleware),
-    new MercadoPagoWebhookController(orderRepository, paymentRepository, restaurantRepository, whatsAppNotificationService, recomputeRestaurantBilling),
+    new MercadoPagoWebhookController(orderRepository, paymentRepository, restaurantRepository, whatsAppNotificationService, recomputeRestaurantBilling, cashRegisterService),
     // specs/0106 — painel da plataforma, restrito à lista PLATFORM_ADMIN_EMAILS.
     new PlatformController(
       restaurantRepository,
