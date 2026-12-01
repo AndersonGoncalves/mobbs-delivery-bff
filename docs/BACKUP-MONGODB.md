@@ -34,6 +34,40 @@ A instância precisa de uma IAM role (ou credenciais no `~/.aws` do usuário `ub
 `s3:PutObject`/`s3:GetObject`/`s3:ListBucket`/`s3:DeleteObject` no bucket
 `mobbs-delivery-images`, prefixo `backups/mongodb/*` — já configurado na instância atual.
 
+## ⚠️ Os backups ficam num bucket público — regra de bloqueio obrigatória
+
+Achado no diagnóstico pré-produção de 01/12/2026: o bucket `mobbs-delivery-images` é **público para leitura**
+(imagens do cardápio, ajuda, APKs) e a política liberava `s3:GetObject` em `mobbs-delivery-images/*` —
+**inclusive `backups/`**. Os dumps do banco (dados de clientes e segredos de integração por restaurante) podiam
+ser baixados sem login por quem soubesse o nome (previsível: `mobbs-delivery_<data>_03-00-01.archive.gz`);
+a listagem do bucket já era negada (403). Não há como saber se algum foi baixado (sem log de acesso do bucket).
+
+Corrigido no mesmo dia pela política do bucket, com um bloco `Deny` para `backups/*` a quem não é da conta:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    { "Sid": "PublicReadOnly", "Effect": "Allow", "Principal": "*", "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::mobbs-delivery-images/*" },
+    { "Sid": "DenyPublicBackups", "Effect": "Deny", "Principal": "*", "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::mobbs-delivery-images/backups/*",
+      "Condition": { "StringNotEquals": { "aws:PrincipalAccount": "961679469362" } } }
+  ]
+}
+```
+
+Conferido em 01/12: backup sem login → 403; imagens/APK sem login → 200; o servidor continua listando, lendo,
+gravando e apagando em `backups/mongodb/`. **Nunca remova o bloco `DenyPublicBackups`** ao editar a política.
+
+Pendente (definitivo): mover os backups para um bucket **próprio e privado** (Block Public Access ligado,
+criptografia), separado das imagens — muda `S3_DIR` neste script e a permissão da instância. Por precaução,
+renovar os segredos de integração gravados no banco de produção (ex.: refazer o vínculo do Mercado Pago do
+BsDelivery).
+
+Retenção: a lista no S3 tem ~16 arquivos por desenho — os diários dos últimos 14 dias (inclusive o dia do corte)
++ o mais antigo de cada mês anterior (ex.: em 01/12/2026: 17/11–01/12 + o de 06/11 como mensal de novembro).
+
 ## Configurar num servidor novo
 
 Depois de clonar/atualizar o repo em `/home/ubuntu/mobbs-delivery-bff` no servidor:
