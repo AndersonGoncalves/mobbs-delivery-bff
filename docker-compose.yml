@@ -89,8 +89,10 @@ services:
       - MERCADOPAGO_PLATFORM_ACCESS_TOKEN=${MERCADOPAGO_PLATFORM_ACCESS_TOKEN}
       - MERCADOPAGO_BASE_URL=${MERCADOPAGO_BASE_URL}
       - MERCADOPAGO_TEST_TOKEN=${MERCADOPAGO_TEST_TOKEN:-false}
-      # iFood (credencial é por restaurante; só a URL base muda por ambiente).
+      # iFood (specs/0236): app centralizado da BsDelivery — Client ID/Secret da plataforma; o restaurante informa só o Merchant ID.
       - IFOOD_BASE_URL=${IFOOD_BASE_URL}
+      - IFOOD_CLIENT_ID=${IFOOD_CLIENT_ID}
+      - IFOOD_CLIENT_SECRET=${IFOOD_CLIENT_SECRET}
       # Keeta (specs/0212).
       - KEETA_BASE_URL=${KEETA_BASE_URL}
       - KEETA_MERCHANT_AUTHORIZE_URL=${KEETA_MERCHANT_AUTHORIZE_URL}

@@ -607,11 +607,18 @@ export class RestaurantMongooseRepository implements IRestaurantRepository {
   // pelo operador, não OAuth).
   async saveIFoodCredentials(
     id: string,
-    data: { ifoodMerchantId: string; ifoodClientId: string; ifoodClientSecret: string },
+    data: { ifoodMerchantId: string; ifoodClientId?: string; ifoodClientSecret?: string },
   ): Promise<IRestaurant> {
+    // specs/0236 REQ-2 — sem credenciais próprias, apaga as antigas (passa a usar o app da plataforma).
+    const ownCredentials = data.ifoodClientId && data.ifoodClientSecret;
     const doc = await RestaurantModel.findByIdAndUpdate(
       id,
-      { $set: { ...data, ifoodConnectedAt: new Date().toISOString() } },
+      ownCredentials
+        ? { $set: { ...data, ifoodConnectedAt: new Date().toISOString() } }
+        : {
+            $set: { ifoodMerchantId: data.ifoodMerchantId, ifoodConnectedAt: new Date().toISOString() },
+            $unset: { ifoodClientId: 1, ifoodClientSecret: 1 },
+          },
       { new: true },
     ).lean<RestaurantLeanDocument>();
     return toEntity(doc as RestaurantLeanDocument);

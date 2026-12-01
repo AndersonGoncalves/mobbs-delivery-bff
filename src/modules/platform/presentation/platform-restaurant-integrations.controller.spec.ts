@@ -1,5 +1,6 @@
 import type { Request, Response, Server } from 'restify';
 import { ForbiddenError } from 'restify-errors';
+import { environment } from '../../../shared/config/environment';
 
 import { IRestaurantRepository } from '../../restaurants/domain/repositories/restaurant.repository.interface';
 import { IRestaurant } from '../../restaurants/domain/entities/restaurant.entity';
@@ -148,7 +149,7 @@ describe('PlatformRestaurantIntegrationsController (tela de suporte, pedido expl
     const [, payload] = json.mock.calls[0] as [number, Record<string, unknown>];
     expect(JSON.stringify(payload)).not.toContain('super-secret');
     expect(payload).toMatchObject({
-      ifood: { connected: true, ifoodMerchantId: 'merchant-1' },
+      ifood: { connected: true, ifoodMerchantId: 'merchant-1', usesPlatformApp: false },
       fiscal: { connected: true, environment: 'producao' },
       uberDirect: { connected: true, customerId: 'c-1' },
       ninetyNineFood: { connected: true, ninetyNineFoodAppShopId: 'shop-1' },
@@ -173,6 +174,39 @@ describe('PlatformRestaurantIntegrationsController (tela de suporte, pedido expl
 
     expect(restaurantRepository.saveIFoodCredentials).toHaveBeenCalledWith('r-1', body);
     expect(json).toHaveBeenCalledWith(200, { ifoodMerchantId: 'merchant-1', connected: true });
+  });
+
+  describe('specs/0236 — app da plataforma', () => {
+    const original = { ...environment.ifood };
+    afterEach(() => Object.assign(environment.ifood, original));
+
+    it('PUT iFood só com Merchant ID usa o app da plataforma', async () => {
+      Object.assign(environment.ifood, { clientId: 'platform-id', clientSecret: 'platform-secret' });
+      const { routes, restaurantRepository } = setup();
+
+      await runAdminChain(routes['PUT /platform/restaurants/:id/integrations/ifood'], adminReq({ body: { ifoodMerchantId: 'merchant-1' } }), { json: jest.fn(), send: jest.fn() });
+
+      expect(restaurantRepository.saveIFoodCredentials).toHaveBeenCalledWith('r-1', { ifoodMerchantId: 'merchant-1' });
+    });
+
+    it('PUT iFood só com Merchant ID e sem app da plataforma → 400', async () => {
+      Object.assign(environment.ifood, { clientId: undefined, clientSecret: undefined });
+      const { routes, restaurantRepository } = setup();
+
+      await expect(
+        runAdminChain(routes['PUT /platform/restaurants/:id/integrations/ifood'], adminReq({ body: { ifoodMerchantId: 'merchant-1' } }), { json: jest.fn(), send: jest.fn() }),
+      ).rejects.toThrow('ainda não está disponível');
+      expect(restaurantRepository.saveIFoodCredentials).not.toHaveBeenCalled();
+    });
+
+    it('AC-5: PUT iFood com Client ID sem Client Secret → 400', async () => {
+      const { routes, restaurantRepository } = setup();
+
+      await expect(
+        runAdminChain(routes['PUT /platform/restaurants/:id/integrations/ifood'], adminReq({ body: { ifoodMerchantId: 'merchant-1', ifoodClientId: 'client-1' } }), { json: jest.fn(), send: jest.fn() }),
+      ).rejects.toThrow();
+      expect(restaurantRepository.saveIFoodCredentials).not.toHaveBeenCalled();
+    });
   });
 
   it('DEL iFood desconecta o restaurante informado', async () => {

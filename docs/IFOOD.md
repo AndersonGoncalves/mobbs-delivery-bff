@@ -1,31 +1,32 @@
 # iFood — conectar o recebimento de pedidos
 
-`specs/0090-integracao-ifood`. Diferente do Mercado Pago (`docs/MERCADO-PAGO.md`): **não é
-OAuth redirect**. O restaurante registra a própria aplicação parceira direto no Portal do
-Parceiro iFood e digita as credenciais na nossa retaguarda — o BFF nunca redireciona o operador
-pro iFood.
+`specs/0090-integracao-ifood` + `specs/0236-ifood-credenciais-da-plataforma`. Não é OAuth
+redirect. A BsDelivery tem **um app centralizado** no iFood ("BsDelivery", homologado em
+01/12/2026) — o `clientId`/`clientSecret` dele ficam no `.env` do servidor e valem para todas as
+lojas. Cada restaurante informa só o **Merchant ID** (id da loja no iFood).
 
-## 1. Cadastro no Portal do Parceiro iFood (feito pelo restaurante, fora do mobbs)
+## 1. No iFood (feito pelo restaurante, fora do mobbs)
 
-1. O restaurante cria/acessa a conta em [iFood for Developers](https://developer.ifood.com.br/).
-2. Registra uma aplicação com acesso ao **Order API** (pedidos) do merchant dele.
-3. O portal devolve três valores: `merchantId` (id da loja no iFood), `clientId` e
-   `clientSecret` (credenciais OAuth2 client-credentials da aplicação).
-
-Homologação formal junto ao iFood é exigida antes de produção real — não é uma integração que
-"liga e funciona" só com credenciais de teste (ver `spec.md`, "Riscos e alternativas
-consideradas").
+1. O restaurante acessa o [Portal do Parceiro](https://portal.ifood.com.br/) e copia o
+   **Merchant ID** da loja.
+2. Autoriza o app **BsDelivery** a acessar a loja (permissão de aplicativos no Portal do
+   Parceiro).
 
 ## 2. Conectar na retaguarda (dono/gerente)
 
 1. Abra **Integrações → iFood** em `https://bsdelivery.com.br/painel`.
-2. Preencha `merchantId`, `clientId` e `clientSecret` e salve.
+2. Preencha o **Merchant ID** e salve.
 3. A tela passa a mostrar "Conectado" — o BFF já passa a buscar pedidos novos desse restaurante
    no próximo ciclo de polling (até 30s).
 
-`clientSecret` nunca é devolvido numa resposta de API depois de salvo (mesmo cuidado de
-`asaasApiKey`/`mercadoPagoAccessToken`) — se precisar trocar a credencial, desconecte e
-reconecte com o valor novo.
+Se o servidor estiver sem `IFOOD_CLIENT_ID`/`IFOOD_CLIENT_SECRET`, o vínculo é recusado com uma
+mensagem ("ainda não está disponível na plataforma").
+
+**Exceção (painel da plataforma):** o administrador pode gravar Client ID/Secret próprios num
+restaurante (ex.: app de teste). Eles têm precedência sobre os da plataforma
+(`resolveIFoodCredentials`) e nunca voltam numa resposta de API. Restaurantes antigos com
+credenciais próprias continuam funcionando; ao revincular pela retaguarda, passam para o app da
+plataforma.
 
 ## 3. Como funciona o recebimento (sem configuração adicional)
 
@@ -42,14 +43,14 @@ reconecte com o valor novo.
 
 ## 4. Variáveis de ambiente
 
-Só a URL base da API, por ambiente — **não há credencial de nível-plataforma** (diferente do
-Mercado Pago/Facebook): cada restaurante usa a própria `clientId`/`clientSecret`.
-
 ```dotenv
 IFOOD_BASE_URL=https://merchant-api.ifood.com.br
+IFOOD_CLIENT_ID=        # app "BsDelivery" (produção) ou app de teste (hml)
+IFOOD_CLIENT_SECRET=
 ```
 
-Sem essa variável, o BFF usa o default de produção acima.
+Nunca commitar os valores — só no `.env` do servidor (ver `docker-compose.yml`).
+Sem `IFOOD_BASE_URL`, o BFF usa o default de produção acima.
 
 ## Fora de escopo (v1)
 

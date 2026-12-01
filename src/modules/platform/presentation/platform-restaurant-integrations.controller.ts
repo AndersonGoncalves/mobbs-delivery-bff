@@ -1,5 +1,5 @@
 import type { Request, Response, Server } from 'restify';
-import { NotFoundError } from 'restify-errors';
+import { BadRequestError, NotFoundError } from 'restify-errors';
 
 import { BaseRouter } from '../../../shared/router/base.router';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
@@ -11,7 +11,8 @@ import { toPublicView as toPublicFiscalView } from '../../fiscal-integration/pre
 import { IUberDeliveryConfigRepository } from '../../uber-direct-integration/domain/repositories/uber-delivery-config.repository.interface';
 import { saveUberDeliveryConfigSchema } from '../../uber-direct-integration/presentation/uber-delivery-config.schemas';
 import { toPublicView as toPublicUberDirectView } from '../../uber-direct-integration/presentation/uber-delivery-config.controller';
-import { saveIFoodCredentialsSchema } from '../../ifood-integration/presentation/ifood-onboarding.schemas';
+import { IFOOD_PLATFORM_APP_MISSING_MESSAGE, saveIFoodCredentialsSchema } from '../../ifood-integration/presentation/ifood-onboarding.schemas';
+import { isIFoodPlatformAppConfigured } from '../../ifood-integration/domain/ifood-credentials';
 import {
   adminOverrideAsaasSchema,
   adminOverrideMercadoPagoSchema,
@@ -78,6 +79,8 @@ export class PlatformRestaurantIntegrationsController extends BaseRouter {
           connected: Boolean(restaurant.ifoodConnectedAt),
           ifoodMerchantId: restaurant.ifoodMerchantId ?? null,
           ifoodClientId: restaurant.ifoodClientId ?? null,
+          // specs/0236 — sem credenciais próprias, o restaurante usa o app centralizado da plataforma.
+          usesPlatformApp: !restaurant.ifoodClientId,
           ifoodConnectedAt: restaurant.ifoodConnectedAt ?? null,
         },
         fiscal: toPublicFiscalView(fiscalConfig),
@@ -115,6 +118,8 @@ export class PlatformRestaurantIntegrationsController extends BaseRouter {
     application.put('/platform/restaurants/:id/integrations/ifood', ...adminAuthenticated, async (req: Request, res: Response) => {
       await requireRestaurant(this.restaurantRepository, req.params.id);
       const input = parseBody(saveIFoodCredentialsSchema, req.body);
+      // specs/0236 REQ-3/REQ-5 — sem credenciais próprias, depende do app da plataforma.
+      if (!input.ifoodClientId && !isIFoodPlatformAppConfigured()) throw new BadRequestError(IFOOD_PLATFORM_APP_MISSING_MESSAGE);
       await this.restaurantRepository.saveIFoodCredentials(req.params.id, input);
       res.json(200, { ifoodMerchantId: input.ifoodMerchantId, connected: true });
     });

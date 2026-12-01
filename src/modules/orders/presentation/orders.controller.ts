@@ -28,6 +28,7 @@ import { AsaasClient } from '../../payments-asaas/infra/asaas-client';
 import { MercadoPagoClient } from '../../payments-mercadopago/infra/mercado-pago-client';
 import { IFoodAuthService } from '../../ifood-integration/infra/ifood-auth.service';
 import { IFoodClient } from '../../ifood-integration/infra/ifood-client';
+import { resolveIFoodCredentials } from '../../ifood-integration/domain/ifood-credentials';
 import { NinetyNineFoodAuthService } from '../../ninety-nine-food-integration/infra/ninety-nine-food-auth.service';
 import { NinetyNineFoodClient } from '../../ninety-nine-food-integration/infra/ninety-nine-food-client';
 import { KeetaAuthService } from '../../keeta-integration/infra/keeta-auth.service';
@@ -678,10 +679,11 @@ export class OrdersController extends BaseRouter {
         const order = await this.findOwnedOrderForRestaurant(req.params.id, req.restaurantId!);
         if (order.source !== 'ifood') throw new BadRequestError('Pedido não é do iFood');
         const restaurant = await this.restaurantRepository.findById(order.restaurantId);
-        if (!restaurant?.ifoodClientId || !restaurant.ifoodClientSecret) throw new BadRequestError('Restaurante não está vinculado ao iFood');
+        const credentials = resolveIFoodCredentials(restaurant);
+        if (!credentials) throw new BadRequestError('Restaurante não está vinculado ao iFood');
 
         try {
-          const accessToken = await this.ifoodAuthService.getAccessToken(restaurant.ifoodClientId, restaurant.ifoodClientSecret);
+          const accessToken = await this.ifoodAuthService.getAccessToken(credentials.clientId, credentials.clientSecret);
           const reasons = await this.ifoodClient.getCancellationReasons(accessToken, order.id);
           res.json(200, { reasons });
         } catch (error) {
@@ -1311,9 +1313,10 @@ export class OrdersController extends BaseRouter {
   private async tryNotifyIFoodOutForDelivery(order: IOrder): Promise<void> {
     if (order.source !== 'ifood') return;
     const restaurant = await this.restaurantRepository.findById(order.restaurantId);
-    if (!restaurant?.ifoodClientId || !restaurant.ifoodClientSecret) return;
+    const credentials = resolveIFoodCredentials(restaurant);
+    if (!credentials) return;
     try {
-      const accessToken = await this.ifoodAuthService.getAccessToken(restaurant.ifoodClientId, restaurant.ifoodClientSecret);
+      const accessToken = await this.ifoodAuthService.getAccessToken(credentials.clientId, credentials.clientSecret);
       await this.ifoodClient.readyToPickup(accessToken, order.id);
       if (order.orderType === 'delivery' && order.ifoodDeliveredBy !== 'IFOOD') {
         await this.ifoodClient.dispatch(accessToken, order.id);
@@ -1332,9 +1335,10 @@ export class OrdersController extends BaseRouter {
 
   private async callIFoodDispute(order: IOrder, call: (client: IFoodClient, accessToken: string) => Promise<void>): Promise<void> {
     const restaurant = await this.restaurantRepository.findById(order.restaurantId);
-    if (!restaurant?.ifoodClientId || !restaurant.ifoodClientSecret) throw new BadRequestError('Restaurante não está vinculado ao iFood');
+    const credentials = resolveIFoodCredentials(restaurant);
+        if (!credentials) throw new BadRequestError('Restaurante não está vinculado ao iFood');
     try {
-      const accessToken = await this.ifoodAuthService.getAccessToken(restaurant.ifoodClientId, restaurant.ifoodClientSecret);
+      const accessToken = await this.ifoodAuthService.getAccessToken(credentials.clientId, credentials.clientSecret);
       await call(this.ifoodClient, accessToken);
     } catch (error) {
       console.error(`[ifood-integration] erro respondendo a negociação do pedido ${order.id} no iFood:`, error);
@@ -1382,10 +1386,11 @@ export class OrdersController extends BaseRouter {
   private async tryConfirmOrderViaIFood(order: IOrder): Promise<void> {
     if (order.source !== 'ifood') return;
     const restaurant = await this.restaurantRepository.findById(order.restaurantId);
-    if (!restaurant?.ifoodClientId || !restaurant.ifoodClientSecret) return;
+    const credentials = resolveIFoodCredentials(restaurant);
+    if (!credentials) return;
 
     try {
-      const accessToken = await this.ifoodAuthService.getAccessToken(restaurant.ifoodClientId, restaurant.ifoodClientSecret);
+      const accessToken = await this.ifoodAuthService.getAccessToken(credentials.clientId, credentials.clientSecret);
       await this.ifoodClient.confirmOrder(accessToken, order.id);
     } catch (error) {
       console.error(`[ifood-integration] erro inesperado confirmando o pedido ${order.id} no iFood:`, error);
@@ -1397,7 +1402,8 @@ export class OrdersController extends BaseRouter {
   private async tryCancelOrderViaIFood(order: IOrder, reason: string, cancellationCode?: string): Promise<void> {
     if (order.source !== 'ifood') return;
     const restaurant = await this.restaurantRepository.findById(order.restaurantId);
-    if (!restaurant?.ifoodClientId || !restaurant.ifoodClientSecret) return;
+    const credentials = resolveIFoodCredentials(restaurant);
+    if (!credentials) return;
     // specs/0090 T017 — o iFood exige o código do motivo; sem ele (ex. a lista do iFood não carregou
     // na retaguarda) não adianta chamar: o cancelamento fica só local e é preciso cancelar no portal.
     if (!cancellationCode) {
@@ -1406,7 +1412,7 @@ export class OrdersController extends BaseRouter {
     }
 
     try {
-      const accessToken = await this.ifoodAuthService.getAccessToken(restaurant.ifoodClientId, restaurant.ifoodClientSecret);
+      const accessToken = await this.ifoodAuthService.getAccessToken(credentials.clientId, credentials.clientSecret);
       await this.ifoodClient.requestCancellation(accessToken, order.id, reason, cancellationCode);
     } catch (error) {
       console.error(`[ifood-integration] erro inesperado cancelando o pedido ${order.id} no iFood:`, error);
