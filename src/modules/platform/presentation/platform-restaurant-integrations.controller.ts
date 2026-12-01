@@ -98,6 +98,8 @@ export class PlatformRestaurantIntegrationsController extends BaseRouter {
           ninetyNineFoodAppShopId: restaurant.ninetyNineFoodAppShopId ?? null,
           // specs/0237 — estado do 99 Entrega (o suporte pode ativar/desativar, como o dono).
           ninetyNineFoodEntregaActivatedAt: restaurant.ninetyNineFoodEntregaActivatedAt ?? null,
+          // specs/0237 — validade do token (não é segredo), para o campo "Token expira em" já vir preenchido.
+          ninetyNineFoodTokenExpiresAt: restaurant.ninetyNineFoodTokenExpiresAt ?? null,
           ninetyNineFoodConnectedAt: restaurant.ninetyNineFoodConnectedAt ?? null,
           ninetyNineFoodAuthorizationPendingAt: restaurant.ninetyNineFoodAuthorizationPendingAt ?? null,
         },
