@@ -68,6 +68,25 @@ BsDelivery).
 Retenção: a lista no S3 tem ~16 arquivos por desenho — os diários dos últimos 14 dias (inclusive o dia do corte)
 + o mais antigo de cada mês anterior (ex.: em 01/12/2026: 17/11–01/12 + o de 06/11 como mensal de novembro).
 
+## Homologação (hml) — mesma rotina e mesma retenção (01/12/2026)
+
+Servidor de hml (`ssh.hml.bsdelivery.com.br`, EC2 `i-06473977aa896c822`), usuário `ubuntu`, crontab:
+
+```
+PATH=/usr/local/bin:/usr/bin:/bin
+0 3 * * * BACKUP_S3_DIR=s3://mobbs-delivery-images-hml/backups/mongodb/ /home/ubuntu/mobbs-delivery-bff/scripts/backup-mongo.sh >> /home/ubuntu/backup-mongo.log 2>&1
+```
+
+- Usa o script do **clone** (`git pull` atualiza), com o destino em `BACKUP_S3_DIR`; sem a variável o script
+  grava no bucket de produção (comportamento de produção inalterado).
+- `PATH` no crontab é obrigatório: o AWS CLI v2 foi instalado em `/usr/local/bin` (o PATH padrão do cron não o vê).
+- Credencial: a instance role `mobbs-delivery-hml-ec2-role` (nenhuma chave gravada no servidor) — testado
+  gravar/listar/ler/apagar em `backups/mongodb/`.
+- O bucket `mobbs-delivery-images-hml` tem o mesmo bloco `DenyPublicBackups` (backup sem login → 403; imagens → 200).
+- O servidor de hml costuma ficar **desligado**: o cron só roda nos dias em que ele está ligado às 3h UTC.
+- Teste de restore em 01/12/2026: backup `mobbs-delivery_2026-12-01_18-38-54.archive.gz` restaurado num `mongo:7`
+  descartável — 60 coleções, 555 documentos (44 pedidos, 3 restaurantes), igual ao banco de hml no momento.
+
 ## Configurar num servidor novo
 
 Depois de clonar/atualizar o repo em `/home/ubuntu/mobbs-delivery-bff` no servidor:
