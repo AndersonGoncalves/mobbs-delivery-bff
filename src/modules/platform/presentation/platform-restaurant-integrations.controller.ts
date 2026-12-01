@@ -1,12 +1,15 @@
 import type { Request, Response, Server } from 'restify';
-import { BadRequestError, NotFoundError } from 'restify-errors';
+import { BadRequestError, ConflictError, NotFoundError, ServiceUnavailableError } from 'restify-errors';
 
 import { BaseRouter } from '../../../shared/router/base.router';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
 import { parseBody } from '../../../shared/http/validate';
 import { IRestaurantRepository } from '../../restaurants/domain/repositories/restaurant.repository.interface';
 import { IFiscalConfigRepository } from '../../fiscal-integration/domain/repositories/fiscal-config.repository.interface';
-import { saveFiscalConfigSchema } from '../../fiscal-integration/presentation/fiscal-config.schemas';
+import { saveFiscalConfigSchema, setFiscalAutoEmitEnabledSchema, setFiscalProductionEnabledSchema } from '../../fiscal-integration/presentation/fiscal-config.schemas';
+import type { IPaymentRepository } from '../../orders/domain/repositories/payment.repository.interface';
+import type { NinetyNineFoodEntregaActivationService } from '../../ninety-nine-food-integration/domain/services/ninety-nine-food-entrega-activation.service';
+import { NinetyNineFoodApiError } from '../../ninety-nine-food-integration/infra/ninety-nine-food-client';
 import { toPublicView as toPublicFiscalView } from '../../fiscal-integration/presentation/fiscal-config.controller';
 import { IUberDeliveryConfigRepository } from '../../uber-direct-integration/domain/repositories/uber-delivery-config.repository.interface';
 import { saveUberDeliveryConfigSchema } from '../../uber-direct-integration/presentation/uber-delivery-config.schemas';
@@ -50,6 +53,9 @@ export class PlatformRestaurantIntegrationsController extends BaseRouter {
     private readonly fiscalConfigRepository: IFiscalConfigRepository,
     private readonly uberDeliveryConfigRepository: IUberDeliveryConfigRepository,
     private readonly platformAdminMiddleware: AsyncHandler,
+    // specs/0237 — opcionais só para os testes antigos; em produção sempre injetados (`main.ts`).
+    private readonly paymentRepository?: Pick<IPaymentRepository, 'findOpenOrderNumbersWithPendingMercadoPagoPayment'>,
+    private readonly ninetyNineFoodEntregaActivation?: Pick<NinetyNineFoodEntregaActivationService, 'activate' | 'deactivate'>,
   ) {
     super();
   }
@@ -81,6 +87,8 @@ export class PlatformRestaurantIntegrationsController extends BaseRouter {
           ifoodClientId: restaurant.ifoodClientId ?? null,
           // specs/0236 — sem credenciais próprias, o restaurante usa o app centralizado da plataforma.
           usesPlatformApp: !restaurant.ifoodClientId,
+          // specs/0237 — há Secret próprio gravado (o painel permite trocar só o Merchant ID sem redigitar o Secret).
+          hasOwnClientSecret: Boolean(restaurant.ifoodClientSecret),
           ifoodConnectedAt: restaurant.ifoodConnectedAt ?? null,
         },
         fiscal: toPublicFiscalView(fiscalConfig),
@@ -88,6 +96,8 @@ export class PlatformRestaurantIntegrationsController extends BaseRouter {
         ninetyNineFood: {
           connected: Boolean(restaurant.ninetyNineFoodConnectedAt),
           ninetyNineFoodAppShopId: restaurant.ninetyNineFoodAppShopId ?? null,
+          // specs/0237 — estado do 99 Entrega (o suporte pode ativar/desativar, como o dono).
+          ninetyNineFoodEntregaActivatedAt: restaurant.ninetyNineFoodEntregaActivatedAt ?? null,
           ninetyNineFoodConnectedAt: restaurant.ninetyNineFoodConnectedAt ?? null,
           ninetyNineFoodAuthorizationPendingAt: restaurant.ninetyNineFoodAuthorizationPendingAt ?? null,
         },
@@ -112,14 +122,27 @@ export class PlatformRestaurantIntegrationsController extends BaseRouter {
           connected: Boolean(restaurant.instagramAccountId),
           instagramUsername: restaurant.instagramUsername ?? null,
         },
+        // specs/0237 — Keeta: vínculo só pelo link de autorização do dono; o suporte vê o status e pode desconectar.
+        keeta: {
+          connected: Boolean(restaurant.keetaConnectedAt),
+          keetaShopId: restaurant.keetaShopId ?? null,
+          keetaConnectedAt: restaurant.keetaConnectedAt ?? null,
+        },
       });
     });
 
     application.put('/platform/restaurants/:id/integrations/ifood', ...adminAuthenticated, async (req: Request, res: Response) => {
-      await requireRestaurant(this.restaurantRepository, req.params.id);
+      const restaurant = await requireRestaurant(this.restaurantRepository, req.params.id);
       const input = parseBody(saveIFoodCredentialsSchema, req.body);
       // specs/0236 REQ-3/REQ-5 — sem credenciais próprias, depende do app da plataforma.
       if (!input.ifoodClientId && !isIFoodPlatformAppConfigured()) throw new BadRequestError(IFOOD_PLATFORM_APP_MISSING_MESSAGE);
+      // specs/0237 — Client ID sem Secret: mantém o Secret já gravado, desde que seja o MESMO Client ID.
+      if (input.ifoodClientId && !input.ifoodClientSecret) {
+        if (restaurant.ifoodClientId !== input.ifoodClientId || !restaurant.ifoodClientSecret) {
+          throw new BadRequestError('Informe o Client Secret (só dá para mantê-lo ao salvar o mesmo Client ID já gravado).');
+        }
+        input.ifoodClientSecret = restaurant.ifoodClientSecret;
+      }
       await this.restaurantRepository.saveIFoodCredentials(req.params.id, input);
       res.json(200, { ifoodMerchantId: input.ifoodMerchantId, connected: true });
     });
@@ -141,6 +164,21 @@ export class PlatformRestaurantIntegrationsController extends BaseRouter {
       await requireRestaurant(this.restaurantRepository, req.params.id);
       await this.fiscalConfigRepository.delete(req.params.id);
       res.send(204);
+    });
+
+    // specs/0237 — mesmos botões do dono ("Ativar produção" e "Emissão automática"), ações separadas do PUT acima.
+    application.put('/platform/restaurants/:id/integrations/fiscal/production', ...adminAuthenticated, async (req: Request, res: Response) => {
+      await requireRestaurant(this.restaurantRepository, req.params.id);
+      if (!(await this.fiscalConfigRepository.findByRestaurantId(req.params.id))) throw new BadRequestError('Configure o Fiscal antes');
+      const { productionEnabled } = parseBody(setFiscalProductionEnabledSchema, req.body);
+      res.json(200, toPublicFiscalView(await this.fiscalConfigRepository.setProductionEnabled(req.params.id, productionEnabled)));
+    });
+
+    application.put('/platform/restaurants/:id/integrations/fiscal/auto-emit', ...adminAuthenticated, async (req: Request, res: Response) => {
+      await requireRestaurant(this.restaurantRepository, req.params.id);
+      if (!(await this.fiscalConfigRepository.findByRestaurantId(req.params.id))) throw new BadRequestError('Configure o Fiscal antes');
+      const { autoEmitEnabled } = parseBody(setFiscalAutoEmitEnabledSchema, req.body);
+      res.json(200, toPublicFiscalView(await this.fiscalConfigRepository.setAutoEmitEnabled(req.params.id, autoEmitEnabled)));
     });
 
     application.put('/platform/restaurants/:id/integrations/uber-direct', ...adminAuthenticated, async (req: Request, res: Response) => {
@@ -169,9 +207,36 @@ export class PlatformRestaurantIntegrationsController extends BaseRouter {
       res.send(204);
     });
 
-    // Sem DEL aqui — o Mercado Pago nunca teve uma rota de "desvincular" nem pro próprio
-    // restaurante (`MercadoPagoOAuthController` só tem o callback OAuth, ver domínio), então a
-    // tela de suporte também não ganha uma só pra este override manual.
+    // specs/0237 — ativar/desativar o 99 Entrega pelo suporte, com o mesmo serviço do dono (renova o token antes).
+    for (const action of ['activate', 'deactivate'] as const) {
+      application.post(`/platform/restaurants/:id/integrations/99food/entrega/${action}`, ...adminAuthenticated, async (req: Request, res: Response) => {
+        await requireRestaurant(this.restaurantRepository, req.params.id);
+        if (!this.ninetyNineFoodEntregaActivation) throw new ServiceUnavailableError('99 Entrega indisponível nesta instância');
+        try {
+          res.json(200, await this.ninetyNineFoodEntregaActivation[action](req.params.id));
+        } catch (error) {
+          if (error instanceof NinetyNineFoodApiError) {
+            throw new ServiceUnavailableError(`A 99 recusou ${action === 'activate' ? 'ativar' : 'desativar'} o 99 Entrega (código ${error.errno ?? 'desconhecido'}).`);
+          }
+          throw error;
+        }
+      });
+    }
+
+    // specs/0237 — "Desconectar" do Mercado Pago, com a mesma trava do dono (`DEL /restaurants/me/mercadopago`):
+    // recusa se houver pedido aberto com pagamento do Mercado Pago pendente (senão ele não confirmaria nem cancelaria).
+    application.del('/platform/restaurants/:id/integrations/mercadopago', ...adminAuthenticated, async (req: Request, res: Response) => {
+      await requireRestaurant(this.restaurantRepository, req.params.id);
+      const pending = (await this.paymentRepository?.findOpenOrderNumbersWithPendingMercadoPagoPayment(req.params.id)) ?? [];
+      if (pending.length > 0) {
+        throw new ConflictError(
+          `Há pedidos com pagamento pelo Mercado Pago ainda pendente (${pending.map((n) => `#${n}`).join(', ')}). Aguarde o pagamento ou cancele esses pedidos antes de desconectar.`,
+        );
+      }
+      await this.restaurantRepository.disconnectMercadoPago(req.params.id);
+      res.send(204);
+    });
+
     application.put('/platform/restaurants/:id/integrations/mercadopago', ...adminAuthenticated, async (req: Request, res: Response) => {
       await requireRestaurant(this.restaurantRepository, req.params.id);
       const input = parseBody(adminOverrideMercadoPagoSchema, req.body);
@@ -198,6 +263,13 @@ export class PlatformRestaurantIntegrationsController extends BaseRouter {
     application.del('/platform/restaurants/:id/integrations/instagram', ...adminAuthenticated, async (req: Request, res: Response) => {
       await requireRestaurant(this.restaurantRepository, req.params.id);
       await this.restaurantRepository.clearInstagramConnection(req.params.id);
+      res.send(204);
+    });
+
+    // specs/0237 — Keeta: só forçar a desconexão (o vínculo é pelo link de autorização do próprio dono).
+    application.del('/platform/restaurants/:id/integrations/keeta', ...adminAuthenticated, async (req: Request, res: Response) => {
+      await requireRestaurant(this.restaurantRepository, req.params.id);
+      await this.restaurantRepository.disconnectKeeta(req.params.id);
       res.send(204);
     });
   }

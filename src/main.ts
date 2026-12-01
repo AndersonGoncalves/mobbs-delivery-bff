@@ -49,6 +49,7 @@ import { IFoodAuthService } from './modules/ifood-integration/infra/ifood-auth.s
 import { IFoodClient } from './modules/ifood-integration/infra/ifood-client';
 import { IFoodPollingWorker } from './modules/ifood-integration/domain/ifood-polling-worker';
 import { NinetyNineFoodClient } from './modules/ninety-nine-food-integration/infra/ninety-nine-food-client';
+import { NinetyNineFoodEntregaActivationService } from './modules/ninety-nine-food-integration/domain/services/ninety-nine-food-entrega-activation.service';
 import { NinetyNineFoodAuthService } from './modules/ninety-nine-food-integration/infra/ninety-nine-food-auth.service';
 import { NinetyNineFoodOnboardingController } from './modules/ninety-nine-food-integration/presentation/ninety-nine-food-onboarding.controller';
 import { NinetyNineFoodWebhookController } from './modules/ninety-nine-food-integration/presentation/ninety-nine-food-webhook.controller';
@@ -662,6 +663,9 @@ server
       fiscalConfigRepository,
       uberDeliveryConfigRepository,
       buildPlatformAdminMiddleware(parsePlatformAdminEmails(process.env.PLATFORM_ADMIN_EMAILS)),
+      // specs/0237 — "Desconectar" do Mercado Pago (trava de pagamento pendente) e ativar/desativar o 99 Entrega.
+      paymentRepository,
+      new NinetyNineFoodEntregaActivationService(restaurantRepository, ninetyNineFoodClient, ninetyNineFoodAuthService),
     ),
     // Pedido explícito do usuário (18/11/2026, 2ª leva) — mais 4 ações de suporte pontuais
     // (reabrir caixa, abrir/fechar, resetar WhatsApp, editar slug), ver docstring do controller.

@@ -18,6 +18,7 @@ function buildApp() {
   const application = {
     get: (path: string, ...handlers: RouteHandler[]) => { routes[`GET ${path}`] = handlers; },
     put: (path: string, ...handlers: RouteHandler[]) => { routes[`PUT ${path}`] = handlers; },
+    post: (path: string, ...handlers: RouteHandler[]) => { routes[`POST ${path}`] = handlers; },
     del: (path: string, ...handlers: RouteHandler[]) => { routes[`DEL ${path}`] = handlers; },
   };
   return { application: application as unknown as Server, routes };
@@ -48,6 +49,8 @@ describe('PlatformRestaurantIntegrationsController (tela de suporte, pedido expl
     fiscalConfigRepository?: Partial<IFiscalConfigRepository>;
     uberDeliveryConfigRepository?: Partial<IUberDeliveryConfigRepository>;
     allowedEmails?: string[];
+    paymentRepository?: { findOpenOrderNumbersWithPendingMercadoPagoPayment: jest.Mock };
+    entregaActivation?: { activate: jest.Mock; deactivate: jest.Mock };
   } = {}) {
     const restaurantRepository: Partial<IRestaurantRepository> = {
       findById: jest.fn().mockResolvedValue(buildRestaurant()),
@@ -86,6 +89,8 @@ describe('PlatformRestaurantIntegrationsController (tela de suporte, pedido expl
       fiscalConfigRepository as IFiscalConfigRepository,
       uberDeliveryConfigRepository as IUberDeliveryConfigRepository,
       platformAdminMiddleware,
+      overrides.paymentRepository,
+      overrides.entregaActivation,
     ).initializeRoutes(application);
     return { restaurantRepository, fiscalConfigRepository, uberDeliveryConfigRepository, routes };
   }
@@ -317,5 +322,97 @@ describe('PlatformRestaurantIntegrationsController (tela de suporte, pedido expl
     const { routes, restaurantRepository } = setup();
     await runAdminChain(routes['DEL /platform/restaurants/:id/integrations/instagram'], adminReq(), { json: jest.fn(), send: jest.fn() });
     expect(restaurantRepository.clearInstagramConnection).toHaveBeenCalledWith('r-1');
+  });
+
+  // specs/0237 (pedido do usuário, 01/12/2026) — página de suporte em dia com o que o dono consegue fazer.
+  describe('specs/0237 — página de suporte atualizada', () => {
+    it('99Food: App Shop ID com espaço ou ponto é recusado (achado: texto colado por engano na hamburgueria)', async () => {
+      const { routes, restaurantRepository } = setup();
+      await expect(
+        runAdminChain(routes['PUT /platform/restaurants/:id/integrations/99food'], adminReq({ body: { appShopId: 'bsdelivery-hml-hamburgueria. Na pastelaria', authToken: 't', tokenExpiresAt: '2026-12-31' } }), { json: jest.fn(), send: jest.fn() }),
+      ).rejects.toThrow();
+      expect(restaurantRepository.saveNinetyNineFoodBinding).not.toHaveBeenCalled();
+
+      await runAdminChain(routes['PUT /platform/restaurants/:id/integrations/99food'], adminReq({ body: { appShopId: 'bsdelivery-hml-hamburgueria', authToken: 't', tokenExpiresAt: '2026-12-31' } }), { json: jest.fn(), send: jest.fn() });
+      expect(restaurantRepository.saveNinetyNineFoodBinding).toHaveBeenCalledWith('r-1', expect.objectContaining({ appShopId: 'bsdelivery-hml-hamburgueria' }));
+    });
+
+    it('99 Entrega: ativar e desativar usam o mesmo serviço do dono', async () => {
+      const entregaActivation = { activate: jest.fn().mockResolvedValue({ activated: true }), deactivate: jest.fn().mockResolvedValue({ activated: false }) };
+      const { routes } = setup({ entregaActivation });
+      const json = jest.fn();
+
+      await runAdminChain(routes['POST /platform/restaurants/:id/integrations/99food/entrega/activate'], adminReq(), { json, send: jest.fn() });
+      await runAdminChain(routes['POST /platform/restaurants/:id/integrations/99food/entrega/deactivate'], adminReq(), { json, send: jest.fn() });
+
+      expect(entregaActivation.activate).toHaveBeenCalledWith('r-1');
+      expect(entregaActivation.deactivate).toHaveBeenCalledWith('r-1');
+      expect(json).toHaveBeenNthCalledWith(1, 200, { activated: true });
+    });
+
+    it('Mercado Pago: desconectar, mas recusa com pagamento pendente (mesma trava do dono)', async () => {
+      const disconnectMercadoPago = jest.fn().mockResolvedValue(buildRestaurant());
+      const blocked = setup({
+        restaurantRepository: { disconnectMercadoPago },
+        paymentRepository: { findOpenOrderNumbersWithPendingMercadoPagoPayment: jest.fn().mockResolvedValue([12, 15]) },
+      });
+      await expect(
+        runAdminChain(blocked.routes['DEL /platform/restaurants/:id/integrations/mercadopago'], adminReq(), { json: jest.fn(), send: jest.fn() }),
+      ).rejects.toThrow('#12, #15');
+      expect(disconnectMercadoPago).not.toHaveBeenCalled();
+
+      const ok = setup({
+        restaurantRepository: { disconnectMercadoPago },
+        paymentRepository: { findOpenOrderNumbersWithPendingMercadoPagoPayment: jest.fn().mockResolvedValue([]) },
+      });
+      const send = jest.fn();
+      await runAdminChain(ok.routes['DEL /platform/restaurants/:id/integrations/mercadopago'], adminReq(), { json: jest.fn(), send });
+      expect(disconnectMercadoPago).toHaveBeenCalledWith('r-1');
+      expect(send).toHaveBeenCalledWith(204);
+    });
+
+    it('Fiscal: ativar produção e emissão automática pelo suporte; sem configuração, 400', async () => {
+      const config = { restaurantId: 'r-1', focusNfeToken: 'x', environment: 'homologacao', documentType: 'nfce', productionEnabled: true, autoEmitEnabled: false, webhookToken: 'wh', cnpj: '11222333000181', createdAt: '', updatedAt: '' };
+      const setProductionEnabled = jest.fn().mockResolvedValue(config);
+      const setAutoEmitEnabled = jest.fn().mockResolvedValue(config);
+      const { routes } = setup({ fiscalConfigRepository: { findByRestaurantId: jest.fn().mockResolvedValue(config), setProductionEnabled, setAutoEmitEnabled } });
+
+      await runAdminChain(routes['PUT /platform/restaurants/:id/integrations/fiscal/production'], adminReq({ body: { productionEnabled: true } }), { json: jest.fn(), send: jest.fn() });
+      await runAdminChain(routes['PUT /platform/restaurants/:id/integrations/fiscal/auto-emit'], adminReq({ body: { autoEmitEnabled: false } }), { json: jest.fn(), send: jest.fn() });
+      expect(setProductionEnabled).toHaveBeenCalledWith('r-1', true);
+      expect(setAutoEmitEnabled).toHaveBeenCalledWith('r-1', false);
+
+      const none = setup();
+      await expect(
+        runAdminChain(none.routes['PUT /platform/restaurants/:id/integrations/fiscal/production'], adminReq({ body: { productionEnabled: true } }), { json: jest.fn(), send: jest.fn() }),
+      ).rejects.toThrow('Configure o Fiscal antes');
+    });
+
+    it('Keeta: aparece na visão e pode ser desconectada', async () => {
+      const disconnectKeeta = jest.fn().mockResolvedValue(buildRestaurant());
+      const { routes } = setup({
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ keetaShopId: 'shop-9', keetaConnectedAt: '2026-11-30T10:00:00.000Z' })), disconnectKeeta },
+      });
+      const json = jest.fn();
+      await runAdminChain(routes['GET /platform/restaurants/:id/integrations'], adminReq(), { json, send: jest.fn() });
+      expect(json.mock.calls[0][1]).toMatchObject({ keeta: { connected: true, keetaShopId: 'shop-9' } });
+
+      const send = jest.fn();
+      await runAdminChain(routes['DEL /platform/restaurants/:id/integrations/keeta'], adminReq(), { json: jest.fn(), send });
+      expect(disconnectKeeta).toHaveBeenCalledWith('r-1');
+      expect(send).toHaveBeenCalledWith(204);
+    });
+
+    it('iFood: trocar só o Merchant ID mantendo o Secret gravado do mesmo Client ID; Client ID diferente sem Secret → 400', async () => {
+      const withOwn = buildRestaurant({ ifoodMerchantId: 'm-old', ifoodClientId: 'own-id', ifoodClientSecret: 'own-secret' });
+      const { routes, restaurantRepository } = setup({ restaurantRepository: { findById: jest.fn().mockResolvedValue(withOwn) } });
+
+      await runAdminChain(routes['PUT /platform/restaurants/:id/integrations/ifood'], adminReq({ body: { ifoodMerchantId: 'm-new', ifoodClientId: 'own-id' } }), { json: jest.fn(), send: jest.fn() });
+      expect(restaurantRepository.saveIFoodCredentials).toHaveBeenCalledWith('r-1', { ifoodMerchantId: 'm-new', ifoodClientId: 'own-id', ifoodClientSecret: 'own-secret' });
+
+      await expect(
+        runAdminChain(routes['PUT /platform/restaurants/:id/integrations/ifood'], adminReq({ body: { ifoodMerchantId: 'm-new', ifoodClientId: 'outro-id' } }), { json: jest.fn(), send: jest.fn() }),
+      ).rejects.toThrow('Informe o Client Secret');
+    });
   });
 });
