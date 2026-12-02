@@ -4,6 +4,7 @@ import { IProductRepository } from '../../catalog/domain/repositories/product.re
 import { IRawMaterialRepository } from '../domain/repositories/raw-material.repository.interface';
 import { IStockMovementRepository } from '../domain/repositories/stock-movement.repository.interface';
 import { RawMaterialsController } from './raw-materials.controller';
+import { configureAuditRecorder } from '../../audit-log/domain/audit-recorder';
 
 type FakeRequest = Partial<Pick<Request, 'params' | 'body' | 'query'>> & { restaurantId?: string; user?: { uid: string } };
 type FakeResponse = Pick<Response, 'json'> & Partial<Pick<Response, 'send' | 'header'>>;
@@ -418,5 +419,32 @@ describe('RawMaterialsController', () => {
     ).rejects.toMatchObject({ statusCode: 409 });
 
     expect(rawMaterialRepository.remove).not.toHaveBeenCalled();
+  });
+
+  // specs/0241 T007 — registro de atividades (quem fez o quê).
+  describe('specs/0241: registro de atividades', () => {
+    const auditCreate = jest.fn().mockResolvedValue(undefined);
+    const operator = { restaurantId: 'r-1', operatorId: 'op-1', operatorRole: 'gerente', operatorName: 'Gerente Teste' };
+    beforeEach(() => {
+      auditCreate.mockClear();
+      configureAuditRecorder({ create: auditCreate, list: jest.fn() });
+    });
+    afterEach(() => configureAuditRecorder(null));
+
+    it('ajuste manual de estoque grava saldo antes → depois e o motivo', async () => {
+      const findById = jest.fn()
+        .mockResolvedValueOnce(buildMaterial({ name: 'Queijo', currentStock: 5, unit: 'kg' }))
+        .mockResolvedValueOnce(buildMaterial({ name: 'Queijo', currentStock: 3, unit: 'kg' }));
+      const { routes } = setup({ rawMaterialRepository: { findById, decrementStockIfAvailable: jest.fn().mockResolvedValue(true) } });
+      await runOperatorChain(
+        routes['POST /restaurants/me/raw-materials/:id/stock-adjustment'],
+        { ...operator, params: { id: 'rm-1' }, body: { type: 'saida', quantity: 2, reason: 'perda' } } as FakeRequest,
+        { json: jest.fn() },
+      );
+      expect(auditCreate).toHaveBeenCalledWith(expect.objectContaining({
+        area: 'cardapio', action: 'raw_material.stock_adjusted', reason: 'perda',
+        description: 'Ajustou o estoque de "Queijo" (saida de 2): 5 → 3 kg',
+      }));
+    });
   });
 });

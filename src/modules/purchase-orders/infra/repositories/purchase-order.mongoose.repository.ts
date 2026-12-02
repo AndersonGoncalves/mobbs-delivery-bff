@@ -94,4 +94,8 @@ export class PurchaseOrderMongooseRepository implements IPurchaseOrderRepository
     ).lean<PurchaseOrderLeanDocument>();
     return doc ? toEntity(doc) : null;
   }
+
+  async existsBySupplier(restaurantId: string, supplierId: string): Promise<boolean> {
+    return (await PurchaseOrderModel.exists({ restaurantId, supplierId })) !== null;
+  }
 }

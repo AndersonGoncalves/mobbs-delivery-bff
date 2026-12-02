@@ -4,6 +4,7 @@ import { IOrderRepository } from '../../orders/domain/repositories/order.reposit
 import { ICoupon } from '../domain/entities/coupon.entity';
 import { ICouponRepository } from '../domain/repositories/coupon.repository.interface';
 import { CouponsController } from './coupons.controller';
+import { configureAuditRecorder } from '../../audit-log/domain/audit-recorder';
 
 type FakeRequest = Partial<Pick<Request, 'params' | 'body'>> & {
   user?: { uid: string; email?: string };
@@ -252,6 +253,27 @@ describe('CouponsController (specs/0022-cupons-desconto)', () => {
     expect(json).toHaveBeenCalledWith(200, {
       valid: false,
       reason: 'Você já usou esse cupom o número máximo de vezes permitido',
+    });
+  });
+
+  // specs/0241 T007 — registro de atividades (quem fez o quê).
+  describe('specs/0241: registro de atividades', () => {
+    const auditCreate = jest.fn().mockResolvedValue(undefined);
+    const operator = { restaurantId: 'r-1', operatorId: 'op-1', operatorRole: 'gerente', operatorName: 'Gerente Teste' };
+    beforeEach(() => {
+      auditCreate.mockClear();
+      configureAuditRecorder({ create: auditCreate, list: jest.fn() });
+    });
+    afterEach(() => configureAuditRecorder(null));
+
+    it('criar cupom grava "Criou o cupom"', async () => {
+      const { routes } = setup();
+      await runOperatorChain(
+        routes['POST /restaurants/me/coupons'],
+        { ...operator, operatorRole: 'dono', body: buildSaveBody() } as FakeRequest,
+        { json: jest.fn() },
+      );
+      expect(auditCreate).toHaveBeenCalledWith(expect.objectContaining({ area: 'marketing', action: 'coupon.created', description: expect.stringMatching(/^Criou o cupom "/) }));
     });
   });
 });

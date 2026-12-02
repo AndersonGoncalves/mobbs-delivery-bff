@@ -1,4 +1,5 @@
 import type { Request, Response, Server } from 'restify';
+import { configureAuditRecorder } from '../../audit-log/domain/audit-recorder';
 import { ConflictError } from 'restify-errors';
 
 import { ICashRegisterRepository } from '../domain/repositories/cash-register.repository.interface';
@@ -833,6 +834,46 @@ describe('CashRegisterController', () => {
           { json: jest.fn() },
         ),
       ).rejects.toMatchObject({ statusCode: 400 });
+    });
+  });
+
+  // specs/0241 REQ-1/AC-4 — registro de atividades do caixa.
+  describe('specs/0241: registro de atividades', () => {
+    const create = jest.fn().mockResolvedValue(undefined);
+    beforeEach(() => {
+      create.mockClear();
+      configureAuditRecorder({ create, list: jest.fn() });
+    });
+    afterEach(() => configureAuditRecorder(null));
+    const operator = { restaurantId: 'r-1', operatorId: 'op-2', operatorRole: 'financeiro', operatorName: 'Caixa Fulano' };
+
+    it('AC-4: sangria registra quem lançou, o valor e a descrição', async () => {
+      const { routes } = setup({ cashRegisterRepository: { findById: jest.fn().mockResolvedValue(buildSession()) } });
+      await runOperatorChain(
+        routes['POST /restaurants/me/cash-register/:id/movements'],
+        { ...operator, params: { id: 'cr-1' }, body: { type: 'saida', amount: 300, description: 'Sangria do turno' } } as FakeRequest,
+        { json: jest.fn() },
+      );
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({
+        restaurantId: 'r-1',
+        area: 'caixa',
+        action: 'cash_register.movement_added',
+        actor: expect.objectContaining({ operatorId: 'op-2', name: 'Caixa Fulano', role: 'financeiro' }),
+        description: expect.stringMatching(/^Lançou saída \(sangria\/despesa\) de R\$\s300,00 no caixa: "Sangria do turno"$/),
+      }));
+    });
+
+    it('fechar registra o contado, o calculado e a diferença', async () => {
+      const { routes } = setup({ cashRegisterRepository: { findById: jest.fn().mockResolvedValue(buildSession()) } });
+      await runOperatorChain(
+        routes['POST /restaurants/me/cash-register/:id/close'],
+        { ...operator, params: { id: 'cr-1' }, body: { countedValue: 150 } } as FakeRequest,
+        { json: jest.fn() },
+      );
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({
+        action: 'cash_register.closed',
+        description: expect.stringMatching(/^Fechou o caixa \(contado R\$\s150,00, calculado R\$\s150,00, diferença R\$\s0,00\)$/),
+      }));
     });
   });
 });

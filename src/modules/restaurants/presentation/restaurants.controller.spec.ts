@@ -3,9 +3,13 @@ import { environment } from '../../../shared/config/environment';
 
 import { IRestaurantRepository } from '../domain/repositories/restaurant.repository.interface';
 import { RestaurantsController } from './restaurants.controller';
+import { configureAuditRecorder } from '../../audit-log/domain/audit-recorder';
 
 type FakeRequest = Partial<Pick<Request, 'params' | 'body' | 'restaurantId' | 'query'>> & {
   operatorRole?: Request['operatorRole'];
+  operatorId?: string;
+  operatorName?: string;
+  hasFullAccess?: boolean;
 };
 type FakeResponse = Pick<Response, 'json'>;
 type RouteHandler = (req: FakeRequest, res: FakeResponse) => Promise<void>;
@@ -351,6 +355,52 @@ describe('RestaurantsController', () => {
         await routes['PUT /restaurants/me'][2]({ restaurantId: '1', ...operator, body: cashbackBody }, { json: jest.fn() });
 
         expect(repository.updateProfile).toHaveBeenCalledWith('1', cashbackBody);
+      });
+    });
+
+    // specs/0240 — chave Pix, controle de estoque, CNPJ e telefone só pelo dono, quando o VALOR muda.
+    describe('specs/0240: campos só do dono', () => {
+      const saved = buildRestaurant({ document: '12.345.678/0001-95', phone: '5585999990000', pixKey: 'dono@pix.com', pixKeyType: 'email', pixBeneficiaryName: 'Dono', stockControlEnabled: true });
+
+      it.each([
+        ['chave Pix', { pixKey: 'gerente@pix.com' }],
+        ['tipo da chave Pix', { pixKeyType: 'cpf' }],
+        ['beneficiário do Pix', { pixBeneficiaryName: 'Outro' }],
+        ['controle de estoque nas vendas', { stockControlEnabled: false }],
+        ['telefone', { phone: '85988887777' }],
+      ])('AC-1/AC-3/AC-4: gerente sem acesso total recebe 403 ao alterar %s', async (_label, body) => {
+        const { repository, routes } = setup({ findById: jest.fn().mockResolvedValue(saved) });
+        await expect(
+          routes['PUT /restaurants/me'][2]({ restaurantId: '1', operatorRole: 'gerente', body }, { json: jest.fn() }),
+        ).rejects.toMatchObject({ statusCode: 403 });
+        expect(repository.updateProfile).not.toHaveBeenCalled();
+      });
+
+      it('AC-4: gerente salva o perfil reenviando CNPJ e telefone iguais (formatação diferente)', async () => {
+        const { repository, routes } = setup({ findById: jest.fn().mockResolvedValue(saved) });
+        await routes['PUT /restaurants/me'][2](
+          { restaurantId: '1', operatorRole: 'gerente', body: { name: 'Novo nome', phone: '(85) 99999-0000', pixKey: 'dono@pix.com' } },
+          { json: jest.fn() },
+        );
+        expect(repository.updateProfile).toHaveBeenCalled();
+      });
+
+      it('dono e gerente com acesso total alteram a chave Pix', async () => {
+        for (const operator of [{ operatorRole: 'dono' as const }, { operatorRole: 'gerente' as const, hasFullAccess: true }]) {
+          const { repository, routes } = setup({ findById: jest.fn().mockResolvedValue(saved) });
+          await routes['PUT /restaurants/me'][2]({ restaurantId: '1', ...operator, body: { pixKey: 'nova@pix.com' } }, { json: jest.fn() });
+          expect(repository.updateProfile).toHaveBeenCalledWith('1', { pixKey: 'nova@pix.com' });
+        }
+      });
+
+      it('AC-2: gerente sem acesso total não troca o slug (403); o dono troca', async () => {
+        const { repository, routes } = setup();
+        await expect(
+          routes['PUT /restaurants/me/slug'][2]({ restaurantId: '1', operatorRole: 'gerente', body: { slug: 'outro' } }, { json: jest.fn() }),
+        ).rejects.toMatchObject({ statusCode: 403 });
+        expect(repository.updateSlug).not.toHaveBeenCalled();
+        await routes['PUT /restaurants/me/slug'][2]({ restaurantId: '1', operatorRole: 'dono', body: { slug: 'outro' } }, { json: jest.fn() });
+        expect(repository.updateSlug).toHaveBeenCalledWith('1', 'outro');
       });
     });
 
@@ -961,6 +1011,52 @@ describe('RestaurantsController', () => {
       await expect(
         runAuthenticatedChain(routes['PUT /restaurants/me/slug'], { body: { slug: 'Slug Inválido!' } }, { json: jest.fn() }),
       ).rejects.toMatchObject({ statusCode: 400 });
+    });
+  });
+
+  // specs/0241 AC-2/AC-6 — configurações no registro de atividades (antes → depois).
+  describe('specs/0241: registro de atividades', () => {
+    afterEach(() => configureAuditRecorder(null));
+
+    function routesWith(saved: Record<string, unknown>) {
+      const repository: Partial<IRestaurantRepository> = {
+        findById: jest.fn().mockResolvedValue(buildRestaurant(saved)),
+        updateProfile: jest.fn().mockResolvedValue(buildRestaurant()),
+      };
+      const { application, routes } = buildFakeApplication();
+      new RestaurantsController(repository as IRestaurantRepository, passthroughOperatorMiddleware).initializeRoutes(application);
+      return routes;
+    }
+
+    it('AC-2: trocar a chave Pix grava antes → depois com o autor', async () => {
+      const create = jest.fn().mockResolvedValue(undefined);
+      configureAuditRecorder({ create, list: jest.fn() });
+      const routes = routesWith({ pixKey: 'dono@pix.com' });
+
+      await routes['PUT /restaurants/me'][2](
+        { restaurantId: '1', operatorId: 'op-2', operatorRole: 'gerente', hasFullAccess: true, operatorName: 'Gerente Bia', body: { pixKey: 'gerente@pix.com' } },
+        { json: jest.fn() },
+      );
+
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({
+        area: 'configuracoes',
+        description: 'Alterou as configurações do restaurante (Chave Pix)',
+        changes: [{ field: 'pixKey', label: 'Chave Pix', from: 'dono@pix.com', to: 'gerente@pix.com' }],
+        actor: expect.objectContaining({ operatorId: 'op-2', name: 'Gerente Bia' }),
+      }));
+    });
+
+    it('AC-6: salvar sem mudar nada não grava', async () => {
+      const create = jest.fn().mockResolvedValue(undefined);
+      configureAuditRecorder({ create, list: jest.fn() });
+      const routes = routesWith({ name: 'Prime Pizza' });
+
+      await routes['PUT /restaurants/me'][2](
+        { restaurantId: '1', operatorId: 'op-1', operatorRole: 'dono', body: { name: 'Prime Pizza' } },
+        { json: jest.fn() },
+      );
+
+      expect(create).not.toHaveBeenCalled();
     });
   });
 });

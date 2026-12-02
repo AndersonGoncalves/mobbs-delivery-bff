@@ -5,6 +5,7 @@ import { BaseRouter } from '../../../shared/router/base.router';
 import { parseBody } from '../../../shared/http/validate';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
 import { requireOperatorRole, requireOwnerRole } from '../../../shared/http/require-operator-role.middleware';
+import { diffFields, recordAudit } from '../../audit-log/domain/audit-recorder';
 import { IEmailService } from '../../../shared/email/i-email-service';
 import { IRestaurantOperatorRepository } from '../domain/repositories/restaurant-operator.repository.interface';
 import {
@@ -14,6 +15,15 @@ import {
   updateOperatorProfileSchema,
   updateOperatorRoleSchema,
 } from '../../restaurants/presentation/restaurants.schemas';
+
+/** specs/0241 — nomes dos papéis no registro de atividades. */
+const ROLE_LABELS: Record<string, string> = {
+  dono: 'Dono', gerente: 'Gerente', financeiro: 'Caixa', garcom: 'Garçom', motoboy: 'Motoboy', cozinha: 'Cozinha',
+};
+
+function operatorLabel(operator: { name?: string; email: string }): string {
+  return operator.name ? `${operator.name} (${operator.email})` : operator.email;
+}
 
 type AsyncHandler = (req: Request, res: Response) => Promise<void>;
 
@@ -176,6 +186,12 @@ export class RestaurantOperatorsController extends BaseRouter {
         throw new ConflictError('Este e-mail já está associado a outro restaurante');
       }
       const operator = await this.operatorRepository.create(req.restaurantId!, email, role, name, whatsapp, photoUrl);
+      recordAudit(req, {
+        area: 'operadores',
+        action: 'operator.created',
+        description: `Cadastrou o operador ${operatorLabel({ name, email })} como ${ROLE_LABELS[role] ?? role}`,
+        target: { type: 'operator', id: operator.id, label: operatorLabel({ name, email }) },
+      });
       res.json(201, operator);
     });
 
@@ -198,6 +214,12 @@ export class RestaurantOperatorsController extends BaseRouter {
           }
         }
         await this.operatorRepository.deactivate(target.id);
+        recordAudit(req, {
+          area: 'operadores',
+          action: 'operator.removed',
+          description: `Removeu o operador ${operatorLabel(target)} (${ROLE_LABELS[target.role] ?? target.role})`,
+          target: { type: 'operator', id: target.id, label: operatorLabel(target) },
+        });
         res.send(204);
       },
     );
@@ -231,6 +253,14 @@ export class RestaurantOperatorsController extends BaseRouter {
         }
 
         await this.operatorRepository.updateRole(target.id, role);
+        recordAudit(req, {
+          area: 'operadores',
+          action: 'operator.role_changed',
+          description: `Trocou o papel do operador ${operatorLabel(target)}`,
+          target: { type: 'operator', id: target.id, label: operatorLabel(target) },
+          changes: diffFields({ role: ROLE_LABELS[target.role] ?? target.role }, { role: ROLE_LABELS[role] ?? role }, { role: 'Papel' }),
+          onlyIfChanged: true,
+        });
         const updated = await this.operatorRepository.findById(target.id);
         res.json(200, this.render(updated));
       },
@@ -249,6 +279,14 @@ export class RestaurantOperatorsController extends BaseRouter {
           throw new BadRequestError('Acesso total só pode ser concedido a um gerente');
         }
         await this.operatorRepository.updateFullAccess(target.id, hasFullAccess);
+        if ((target.hasFullAccess ?? false) !== hasFullAccess) {
+          recordAudit(req, {
+            area: 'operadores',
+            action: hasFullAccess ? 'operator.full_access_granted' : 'operator.full_access_revoked',
+            description: `${hasFullAccess ? 'Concedeu' : 'Retirou'} "Acesso total" do gerente ${operatorLabel(target)}`,
+            target: { type: 'operator', id: target.id, label: operatorLabel(target) },
+          });
+        }
         const updated = await this.operatorRepository.findById(target.id);
         res.json(200, this.render(updated));
       },
@@ -272,6 +310,16 @@ export class RestaurantOperatorsController extends BaseRouter {
           throw new ForbiddenError('Gerentes não podem editar o perfil de um dono');
         }
         await this.operatorRepository.updateProfile(target.id, profile);
+        recordAudit(req, {
+          area: 'operadores',
+          action: 'operator.profile_updated',
+          description: `Editou o perfil do operador ${operatorLabel(target)}`,
+          target: { type: 'operator', id: target.id, label: operatorLabel(target) },
+          changes: diffFields(target as unknown as Record<string, unknown>, profile as Record<string, unknown>, {
+            name: 'Nome', whatsapp: 'WhatsApp', photoUrl: 'Foto',
+          }),
+          onlyIfChanged: true,
+        });
         const updated = await this.operatorRepository.findById(target.id);
         res.json(200, this.render(updated));
       },

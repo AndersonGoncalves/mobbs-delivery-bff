@@ -11,6 +11,7 @@ import { ICashRegisterRepository } from '../domain/repositories/cash-register.re
 import { ICashRegisterSession } from '../domain/entities/cash-register.entity';
 import { ICashRegisterService } from '../domain/services/i-cash-register.service';
 import { cashRegisterDate, cashRegisterPeriodEnd } from '../domain/cash-register-date';
+import { formatAuditValue, recordAudit } from '../../audit-log/domain/audit-recorder';
 import {
   addCashMovementSchema,
   cashRegisterPeriodSchema,
@@ -230,6 +231,13 @@ export class CashRegisterController extends BaseRouter {
       const { openingBalance } = parseBody(openCashRegisterSchema, req.body);
       try {
         const session = await this.cashRegisterRepository.open(req.restaurantId!, openingBalance, req.operatorId);
+        // specs/0241 REQ-1 — só a abertura manual (a automática do `ensureAutomaticSchedule` não passa aqui).
+        recordAudit(req, {
+          area: 'caixa',
+          action: 'cash_register.opened',
+          description: `Abriu o caixa (troco inicial ${formatAuditValue(openingBalance, 'money')})`,
+          target: { type: 'cash_register_session', id: session.id, label: `Caixa de ${session.businessDate ?? cashRegisterDate(new Date(session.openedAt))}` },
+        });
         res.json(201, session);
       } catch (error) {
         // Achado real (23/11/2026) — em restaurantes com `cashRegisterMode: 'automatic'`, o
@@ -264,6 +272,14 @@ export class CashRegisterController extends BaseRouter {
         // fechado, só porque o relógio virou meia-noite. "Sessão está aberta" já é a checagem
         // certa — mesmo raciocínio de `addAutomaticEntry` (`cash-register.service.ts`).
         const movement = await this.cashRegisterRepository.addMovement(session.id, payload);
+        // specs/0241 REQ-1/AC-4 — lançamento manual (sangria/suprimento/despesa); os automáticos não passam aqui.
+        const movementKind = payload.type === 'saida' ? 'saída (sangria/despesa)' : 'entrada (suprimento)';
+        recordAudit(req, {
+          area: 'caixa',
+          action: 'cash_register.movement_added',
+          description: `Lançou ${movementKind} de ${formatAuditValue(payload.amount, 'money')} no caixa: "${payload.description}"`,
+          target: { type: 'cash_register_session', id: session.id, label: `Caixa de ${session.businessDate ?? cashRegisterDate(new Date(session.openedAt))}` },
+        });
         res.json(201, movement);
       },
     );
@@ -281,6 +297,13 @@ export class CashRegisterController extends BaseRouter {
         }
         await this.cashRegisterService.syncOpenSession(req.restaurantId!, session.id);
         const result = await this.cashRegisterRepository.close(session.id, countedValue, req.operatorId);
+        // specs/0241 REQ-1 — fechamento manual, com o contado e a diferença (o automático não passa aqui).
+        recordAudit(req, {
+          area: 'caixa',
+          action: 'cash_register.closed',
+          description: `Fechou o caixa (contado ${formatAuditValue(countedValue, 'money')}, calculado ${formatAuditValue(result.calculatedBalance, 'money')}, diferença ${formatAuditValue(result.difference, 'money')})`,
+          target: { type: 'cash_register_session', id: session.id, label: `Caixa de ${session.businessDate ?? cashRegisterDate(new Date(session.openedAt))}` },
+        });
         const tableSales = await this.orderRepository.getTableSalesBetween(req.restaurantId!, new Date(session.openedAt), cashRegisterPeriodEnd(session));
         const deliverySales = await this.orderRepository.getDeliverySalesBetween(req.restaurantId!, new Date(session.openedAt), cashRegisterPeriodEnd(session));
         res.json(200, { ...result, tableSales, deliverySales });
@@ -308,6 +331,13 @@ export class CashRegisterController extends BaseRouter {
           );
         }
         const reopened = await this.cashRegisterRepository.reopen(session.id, req.operatorId);
+        // specs/0241 REQ-1.
+        recordAudit(req, {
+          area: 'caixa',
+          action: 'cash_register.reopened',
+          description: `Reabriu o caixa de ${session.businessDate ?? cashRegisterDate(new Date(session.openedAt))}`,
+          target: { type: 'cash_register_session', id: session.id, label: `Caixa de ${session.businessDate ?? cashRegisterDate(new Date(session.openedAt))}` },
+        });
         res.json(200, reopened);
       },
     );

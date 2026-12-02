@@ -1,5 +1,5 @@
 import type { Request, Response, Server } from 'restify';
-import { NotFoundError } from 'restify-errors';
+import { ConflictError, NotFoundError } from 'restify-errors';
 
 import { BaseRouter } from '../../../shared/router/base.router';
 import { parseBody } from '../../../shared/http/validate';
@@ -10,6 +10,16 @@ import { requireOperatorRole } from '../../../shared/http/require-operator-role.
 import { IAccountPayableRepository } from '../domain/repositories/account-payable.repository.interface';
 import { ICashRegisterRepository } from '../domain/repositories/cash-register.repository.interface';
 import { accountListQuerySchema, markAccountPayablePaidSchema, saveAccountPayableSchema } from './financeiro.schemas';
+import { AuditFieldSpec, diffFields, formatAuditValue, recordAudit } from '../../audit-log/domain/audit-recorder';
+
+/** specs/0241 — rótulos dos campos de um título a pagar no registro de atividades. */
+const ACCOUNT_PAYABLE_AUDIT_FIELDS: Record<string, AuditFieldSpec> = {
+  description: 'Descrição',
+  supplierId: 'Fornecedor',
+  issueDate: 'Emissão',
+  dueDate: 'Vencimento',
+  value: { label: 'Valor', format: 'money' },
+};
 
 type AsyncHandler = (req: Request, res: Response) => Promise<void>;
 
@@ -73,6 +83,13 @@ export class AccountsPayableController extends BaseRouter {
     application.post('/restaurants/me/accounts-payable', ...authenticated, async (req: Request, res: Response) => {
       const payload = parseBody(saveAccountPayableSchema, req.body);
       const account = await this.accountPayableRepository.create(req.restaurantId!, payload);
+      // specs/0241 REQ-1.
+      recordAudit(req, {
+        area: 'financeiro',
+        action: 'accounts_payable.created',
+        description: `Cadastrou a conta a pagar "${account.description}" (${formatAuditValue(account.value, 'money')})`,
+        target: { type: 'account_payable', id: account.id, label: account.description },
+      });
       res.json(201, account);
     });
 
@@ -82,8 +99,17 @@ export class AccountsPayableController extends BaseRouter {
       ...authenticated,
       async (req: Request, res: Response) => {
         const payload = parseBody(saveAccountPayableSchema, req.body);
-        await this.findOwnedAccount(req.params.id, req.restaurantId!);
+        const before = await this.findOwnedAccount(req.params.id, req.restaurantId!);
         const account = await this.accountPayableRepository.update(req.params.id, payload);
+        // specs/0241 REQ-1/REQ-5 — só os campos que mudaram; sem mudança, sem registro.
+        recordAudit(req, {
+          area: 'financeiro',
+          action: 'accounts_payable.updated',
+          description: `Editou a conta a pagar "${account.description}"`,
+          target: { type: 'account_payable', id: account.id, label: account.description },
+          changes: diffFields(before as unknown as Record<string, unknown>, payload, ACCOUNT_PAYABLE_AUDIT_FIELDS),
+          onlyIfChanged: true,
+        });
         res.json(200, account);
       },
     );
@@ -111,7 +137,33 @@ export class AccountsPayableController extends BaseRouter {
             });
           }
         }
+        // specs/0241 REQ-1.
+        recordAudit(req, {
+          area: 'financeiro',
+          action: 'accounts_payable.paid',
+          description: `Pagou a conta "${existingAccount.description}" (${formatAuditValue(paidValue, 'money')})`,
+          target: { type: 'account_payable', id: existingAccount.id, label: existingAccount.description },
+        });
         res.json(200, account);
+      },
+    );
+
+    // specs/0242 REQ-3/REQ-4 — exclui só conta em aberto (paga/recebida tem efeito no caixa e no histórico).
+    application.del(
+      '/restaurants/me/accounts-payable/:id',
+      ...authenticated,
+      async (req: Request, res: Response) => {
+        const account = await this.findOwnedAccount(req.params.id, req.restaurantId!);
+        if (account.status !== 'aberto' || !(await this.accountPayableRepository.deleteIfOpen(account.id))) {
+          throw new ConflictError('Só é possível excluir conta em aberto');
+        }
+        recordAudit(req, {
+          area: 'financeiro',
+          action: 'accounts_payable.deleted',
+          description: `Excluiu a conta a pagar "${account.description}" (${formatAuditValue(account.value, 'money')}, venc. ${new Date(account.dueDate).toLocaleDateString('pt-BR', { timeZone: 'UTC' })})`,
+          target: { type: 'accounts_payable', id: account.id, label: account.description },
+        });
+        res.send(204);
       },
     );
   }

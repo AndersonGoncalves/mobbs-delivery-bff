@@ -28,4 +28,6 @@ export interface IAccountReceivableRepository {
   update(id: string, input: AccountReceivableInput): Promise<IAccountReceivable>;
   /** REQ-3 — `receivedValue` pode diferir do `value` original. */
   markAsReceived(id: string, receivedValue: number, receivedAt: Date): Promise<IAccountReceivable>;
+  /** specs/0242 REQ-3 — exclui só se ainda `aberto`. */
+  deleteIfOpen(id: string): Promise<boolean>;
 }

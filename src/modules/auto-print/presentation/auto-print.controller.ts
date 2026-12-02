@@ -9,6 +9,7 @@ import { IOrderRepository } from '../../orders/domain/repositories/order.reposit
 import { IRestaurantRepository } from '../../restaurants/domain/repositories/restaurant.repository.interface';
 import { buildReceiptLines } from '../domain/build-receipt-lines';
 import { buildFiscalReceiptLines } from '../domain/build-fiscal-receipt-lines';
+import { recordAudit } from '../../audit-log/domain/audit-recorder';
 import { computeAutoPrintHealth, countLatePendingOrders } from '../domain/compute-auto-print-health';
 
 /** specs/0239 REQ-1 — a hora da consulta do bridge vai pro banco no máximo 1×/min por restaurante. */
@@ -153,6 +154,11 @@ export class AutoPrintController extends BaseRouter {
     // nenhum restaurante em `findByAutoPrintApiKey`).
     application.post('/restaurants/me/auto-print/regenerate-key', ...operatorAuthenticated, async (req: Request, res: Response) => {
       const restaurant = await this.restaurantRepository.regenerateAutoPrintApiKey(req.restaurantId!);
+      recordAudit(req, {
+        area: 'configuracoes',
+        action: 'auto_print.key_regenerated',
+        description: 'Gerou uma nova chave da impressão automática (a anterior parou de funcionar)',
+      });
       res.json(200, { autoPrintApiKey: restaurant.autoPrintApiKey });
     });
 

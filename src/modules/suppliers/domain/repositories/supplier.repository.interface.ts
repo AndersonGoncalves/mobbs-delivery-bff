@@ -17,4 +17,6 @@ export interface ISupplierRepository {
   create(restaurantId: string, input: SupplierInput): Promise<ISupplier>;
   update(id: string, input: SupplierInput): Promise<ISupplier>;
   setActive(id: string, isActive: boolean): Promise<ISupplier>;
+  /** specs/0242 — o controller só chama depois de conferir que não há pedido de compra nem conta ligados. */
+  delete(id: string): Promise<void>;
 }

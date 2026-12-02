@@ -29,4 +29,6 @@ export interface IPurchaseOrderRepository {
    * do recebimento mesmo sob concorrência.
    */
   updateItemsIfNotReceived(id: string, supplierId: string, items: IPurchaseOrderItem[]): Promise<IPurchaseOrder | null>;
+  /** specs/0242 — fornecedor com pedido de compra não pode ser excluído. */
+  existsBySupplier(restaurantId: string, supplierId: string): Promise<boolean>;
 }

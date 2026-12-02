@@ -7,6 +7,9 @@ import { environment } from '../../../shared/config/environment';
 import { parseBody } from '../../../shared/http/validate';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
 import { requireOperatorRole } from '../../../shared/http/require-operator-role.middleware';
+import { changedOwnerOnlyFields } from '../domain/owner-only-restaurant-fields';
+import { diffFields, recordAudit } from '../../audit-log/domain/audit-recorder';
+import { RESTAURANT_AUDIT_FIELDS, diffBusinessHours } from './restaurant-audit-fields';
 import { IRestaurantRepository } from '../domain/repositories/restaurant.repository.interface';
 import { toOperatorRestaurant, toPublicRestaurant } from './restaurant-serializers';
 import {
@@ -100,16 +103,11 @@ export class RestaurantsController extends BaseRouter {
         'autoPrintIntervalSeconds',
         'autoPrintMaxAgeMinutes',
       ]);
-      // specs/0131 REQ-9 (T020) — cashback/fidelidade é política comercial (vira desconto em todo
-      // pedido): só o dono, como cupons/promoções; gerente com "Acesso total" passa pelo próprio
-      // `requireOperatorRole`. Os demais campos do perfil seguem dono/gerente.
-      const ownerOnlyFields = new Set([
-        'cashbackPercent',
-        'loyaltyGoalOrders',
-        'loyaltyRewardValue',
-        'loyaltyMinOrderValue',
-      ]);
-      if (fields.some((field) => ownerOnlyFields.has(field))) {
+      // specs/0131 REQ-9 + specs/0240 — campos só do dono (cashback/fidelidade, chave Pix, controle de estoque,
+      // CNPJ, telefone): exige `dono` quando o VALOR muda (gerente com "Acesso total" passa pelo próprio
+      // `requireOperatorRole`). Os demais campos do perfil seguem dono/gerente.
+      const current = await this.restaurantRepository.findById(req.restaurantId!);
+      if (changedOwnerOnlyFields(patch, current).length > 0) {
         await requireOperatorRole('dono')(req);
       } else if (fields.length > 0 && fields.every((field) => autoPrintFields.has(field))) {
         await requireOperatorRole('dono', 'gerente', 'financeiro')(req);
@@ -117,6 +115,15 @@ export class RestaurantsController extends BaseRouter {
         await requireOperatorRole('dono', 'gerente')(req);
       }
       const restaurant = await this.restaurantRepository.updateProfile(req.restaurantId!, patch);
+      // specs/0241 — cada campo alterado (antes → depois); salvar sem mudar nada não gera registro (REQ-5).
+      const changes = diffFields(current as unknown as Record<string, unknown>, patch as Record<string, unknown>, RESTAURANT_AUDIT_FIELDS);
+      recordAudit(req, {
+        area: 'configuracoes',
+        action: 'restaurant.settings_updated',
+        description: `Alterou as configurações do restaurante (${changes.map((change) => change.label).join(', ')})`,
+        changes,
+        onlyIfChanged: true,
+      });
       res.json(200, toOperatorRestaurant(restaurant));
     });
 
@@ -125,7 +132,15 @@ export class RestaurantsController extends BaseRouter {
       ...ownerOrManagerAuthenticated,
       async (req: Request, res: Response) => {
         const businessHours = parseBody(businessHoursSchema, req.body);
+        const before = await this.restaurantRepository.findById(req.restaurantId!);
         const restaurant = await this.restaurantRepository.updateBusinessHours(req.restaurantId!, businessHours);
+        recordAudit(req, {
+          area: 'configuracoes',
+          action: 'restaurant.business_hours_updated',
+          description: 'Alterou o horário de funcionamento',
+          changes: diffBusinessHours(before?.businessHours, businessHours),
+          onlyIfChanged: true,
+        });
         res.json(200, toOperatorRestaurant(restaurant));
       },
     );
@@ -133,6 +148,11 @@ export class RestaurantsController extends BaseRouter {
     application.patch('/restaurants/me/active', ...openCloseAuthenticated, async (req: Request, res: Response) => {
       const { isActive } = parseBody(setActiveSchema, req.body);
       const restaurant = await this.restaurantRepository.setActive(req.restaurantId!, isActive);
+      recordAudit(req, {
+        area: 'configuracoes',
+        action: isActive ? 'restaurant.opened' : 'restaurant.closed',
+        description: isActive ? 'Abriu a loja' : 'Fechou a loja',
+      });
       res.json(200, toOperatorRestaurant(restaurant));
     });
 
@@ -149,9 +169,19 @@ export class RestaurantsController extends BaseRouter {
       });
     });
 
+    // specs/0240 REQ-2 — trocar o código invalida todos os links e QR Codes já impressos: só o dono.
     application.put('/restaurants/me/slug', ...authenticated, async (req: Request, res: Response) => {
+      await requireOperatorRole('dono')(req);
       const { slug } = parseBody(updateSlugSchema, req.body);
+      const before = await this.restaurantRepository.findById(req.restaurantId!);
       const restaurant = await this.restaurantRepository.updateSlug(req.restaurantId!, slug);
+      recordAudit(req, {
+        area: 'configuracoes',
+        action: 'restaurant.slug_changed',
+        description: `Trocou o código do restaurante para "${slug}"`,
+        changes: diffFields({ slug: before?.slug }, { slug }, { slug: 'Código do restaurante' }),
+        onlyIfChanged: true,
+      });
       res.json(200, toOperatorRestaurant(restaurant));
     });
   }

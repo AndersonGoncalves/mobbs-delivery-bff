@@ -1,10 +1,11 @@
 import type { Request, Response, Server } from 'restify';
 
+import { configureAuditRecorder } from '../../audit-log/domain/audit-recorder';
 import { IAccountReceivableRepository } from '../domain/repositories/account-receivable.repository.interface';
 import { ICashRegisterRepository } from '../domain/repositories/cash-register.repository.interface';
 import { AccountsReceivableController } from './accounts-receivable.controller';
 
-type FakeRequest = Partial<Pick<Request, 'params' | 'body' | 'query'>> & { restaurantId?: string };
+type FakeRequest = Partial<Pick<Request, 'params' | 'body' | 'query'>> & { restaurantId?: string; operatorId?: string; operatorRole?: string; operatorName?: string };
 type FakeResponse = Pick<Response, 'json'> & Partial<Pick<Response, 'header'>>;
 type RouteHandler = (req: FakeRequest, res: FakeResponse) => Promise<void>;
 
@@ -22,6 +23,9 @@ function buildFakeApplication() {
     },
     patch: (path: string, ...handlers: RouteHandler[]) => {
       routes[`PATCH ${path}`] = handlers;
+    },
+    del: (path: string, ...handlers: RouteHandler[]) => {
+      routes[`DELETE ${path}`] = handlers;
     },
   };
   return { application: application as unknown as Server, routes };
@@ -314,5 +318,72 @@ describe('AccountsReceivableController', () => {
         { json: jest.fn() },
       ),
     ).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  // specs/0241 REQ-1 — registro de atividades das contas a receber.
+  describe('specs/0241: registro de atividades', () => {
+    const create = jest.fn().mockResolvedValue(undefined);
+    beforeEach(() => {
+      create.mockClear();
+      configureAuditRecorder({ create, list: jest.fn() });
+    });
+    afterEach(() => configureAuditRecorder(null));
+    const operator = { restaurantId: 'r-1', operatorId: 'op-1', operatorRole: 'gerente', operatorName: 'Gerente Teste' } as const;
+
+    it('receber a conta registra quem recebeu, a conta e o valor', async () => {
+      const { routes } = setup();
+      await runOperatorChain(
+        routes['PATCH /restaurants/me/accounts-receivable/:id/receive'],
+        { ...operator, params: { id: 'ar-1' }, body: { receivedValue: 250, affectsCashRegister: false } },
+        { json: jest.fn() },
+      );
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({
+        area: 'financeiro',
+        action: 'accounts_receivable.received',
+        actor: expect.objectContaining({ operatorId: 'op-1', role: 'gerente' }),
+        description: expect.stringMatching(/^Recebeu a conta "Fiado - Empresa X" \(R\$\s250,00\)$/),
+      }));
+    });
+  });
+
+  // specs/0242 — excluir só conta em aberto, com registro em "Atividades".
+  describe('specs/0242: excluir conta a receber', () => {
+    afterEach(() => configureAuditRecorder(null));
+
+    it('AC-1: conta em aberto é excluída e fica no registro de atividades', async () => {
+      const create = jest.fn().mockResolvedValue(undefined);
+      configureAuditRecorder({ create, list: jest.fn() });
+      const { accountReceivableRepository, routes } = setup({ accountReceivableRepository: { deleteIfOpen: jest.fn().mockResolvedValue(true) } });
+      const send = jest.fn();
+
+      await runOperatorChain(
+        routes['DELETE /restaurants/me/accounts-receivable/:id'],
+        { restaurantId: 'r-1', operatorId: 'op-1', operatorRole: 'gerente', operatorName: 'Bia', params: { id: 'ap-1' } } as FakeRequest,
+        { json: jest.fn(), send } as unknown as FakeResponse,
+      );
+
+      expect(accountReceivableRepository.deleteIfOpen).toHaveBeenCalled();
+      expect(send).toHaveBeenCalledWith(204);
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({
+        area: 'financeiro',
+        action: 'accounts_receivable.deleted',
+        description: expect.stringMatching(/^Excluiu a conta a receber ".+" \(R\$\u00a0[\d.,]+, venc\. \d{2}\/\d{2}\/\d{4}\)$/),
+      }));
+    });
+
+    it('AC-2: conta já liquidada não é excluída (409)', async () => {
+      const { accountReceivableRepository, routes } = setup({
+        accountReceivableRepository: { findById: jest.fn().mockResolvedValue(buildAccount({ status: 'pago' })), deleteIfOpen: jest.fn() },
+      });
+
+      await expect(
+        runOperatorChain(
+          routes['DELETE /restaurants/me/accounts-receivable/:id'],
+          { restaurantId: 'r-1', params: { id: 'ap-1' } } as FakeRequest,
+          { json: jest.fn(), send: jest.fn() } as unknown as FakeResponse,
+        ),
+      ).rejects.toMatchObject({ statusCode: 409, message: 'Só é possível excluir conta em aberto' });
+      expect(accountReceivableRepository.deleteIfOpen).not.toHaveBeenCalled();
+    });
   });
 });

@@ -5,6 +5,7 @@ import { BaseRouter } from '../../../shared/router/base.router';
 import { parseBody } from '../../../shared/http/validate';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
 import { requireOperatorRole } from '../../../shared/http/require-operator-role.middleware';
+import { AuditFieldSpec, diffFields, recordAudit } from '../../audit-log/domain/audit-recorder';
 import { findConflictingProductIds } from '../domain/find-conflicting-product-ids';
 import { IPromotion } from '../domain/entities/promotion.entity';
 import { IPromotionRepository } from '../domain/repositories/promotion.repository.interface';
@@ -17,6 +18,16 @@ type AsyncHandler = (req: Request, res: Response) => Promise<void>;
  * mesmo padrão `restaurantOperatorMiddleware` de `CouponsController`); `dono`/`gerente`, mesmo
  * grupo de papel de cupons/cardápio (`specs/0021-papeis-operador` REQ-3).
  */
+/** specs/0241 — rótulos do registro de atividades. */
+const PROMOTION_AUDIT_FIELDS: Record<string, AuditFieldSpec> = {
+  name: 'Nome',
+  discountPercentage: { label: 'Desconto', format: 'percent' },
+  productIds: 'Produtos',
+  isActive: 'Ativa',
+  startDate: 'Início',
+  endDate: 'Fim',
+};
+
 export class PromotionsController extends BaseRouter {
   constructor(
     private readonly promotionRepository: IPromotionRepository,
@@ -43,15 +54,31 @@ export class PromotionsController extends BaseRouter {
       const payload = parseBody(savePromotionSchema, req.body);
       if (payload.isActive) await this.assertNoConflict(req.restaurantId!, payload.productIds);
       const promotion = await this.promotionRepository.create(req.restaurantId!, payload);
+      recordAudit(req, {
+        area: 'marketing', action: 'promotion.created', description: `Criou a promoção "${promotion.name}" (${promotion.discountPercentage}%)`,
+        target: { type: 'promotion', id: promotion.id, label: promotion.name },
+      });
       res.json(201, promotion);
     });
 
     // REQ-1/AC-5 (editar — `isActive` faz parte do mesmo corpo, mesmo padrão de cupons).
     application.put('/restaurants/me/promotions/:id', ...authenticated, async (req: Request, res: Response) => {
       const payload = parseBody(savePromotionSchema, req.body);
-      await this.findOwnedPromotion(req.params.id, req.restaurantId!);
+      const before = await this.findOwnedPromotion(req.params.id, req.restaurantId!);
       if (payload.isActive) await this.assertNoConflict(req.restaurantId!, payload.productIds, req.params.id);
       const promotion = await this.promotionRepository.update(req.params.id, payload);
+      const changes = diffFields(before as unknown as Record<string, unknown>, payload as unknown as Record<string, unknown>, PROMOTION_AUDIT_FIELDS);
+      const productsChange = changes.find((change) => change.field === 'productIds');
+      if (productsChange) {
+        productsChange.from = `${before.productIds.length} produto(s)`;
+        productsChange.to = `${payload.productIds.length} produto(s)`;
+      }
+      recordAudit(req, {
+        area: 'marketing', action: 'promotion.updated', description: `Editou a promoção "${promotion.name}"`,
+        target: { type: 'promotion', id: promotion.id, label: promotion.name },
+        changes,
+        onlyIfChanged: true,
+      });
       res.json(200, promotion);
     });
 
@@ -63,6 +90,13 @@ export class PromotionsController extends BaseRouter {
       const existing = await this.findOwnedPromotion(req.params.id, req.restaurantId!);
       if (isActive) await this.assertNoConflict(req.restaurantId!, existing.productIds, req.params.id);
       const promotion = await this.promotionRepository.setActive(req.params.id, isActive);
+      if (existing.isActive !== isActive) {
+        recordAudit(req, {
+          area: 'marketing', action: isActive ? 'promotion.activated' : 'promotion.deactivated',
+          description: `${isActive ? 'Ativou' : 'Desativou'} a promoção "${existing.name}"`,
+          target: { type: 'promotion', id: existing.id, label: existing.name },
+        });
+      }
       res.json(200, promotion);
     });
   }

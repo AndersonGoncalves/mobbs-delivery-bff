@@ -5,6 +5,7 @@ import { ICampaignOptOutRepository } from '../domain/repositories/campaign-opt-o
 import { ICampaignRepository } from '../domain/repositories/campaign.repository.interface';
 import { ICampaignDispatchService } from '../domain/services/i-campaign-dispatch.service';
 import { CampaignsController } from './campaigns.controller';
+import { configureAuditRecorder } from '../../audit-log/domain/audit-recorder';
 
 type FakeRequest = Partial<Pick<Request, 'params' | 'body'>> & {
   user?: { uid: string; email?: string };
@@ -172,5 +173,41 @@ describe('CampaignsController', () => {
     await expect(
       runPublicChain(routes['POST /campaigns/unsubscribe/:token'], { params: { token: 'invalido' } }, { json }),
     ).rejects.toThrow('Link de descadastro inválido');
+  });
+
+  // specs/0240 REQ-5/AC-5 — campanhas só pelo dono (gerente com "Acesso total" passa).
+  it.each([
+    ['gerente sem acesso total', { operatorRole: 'gerente' }, true],
+    ['gerente com acesso total', { operatorRole: 'gerente', hasFullAccess: true }, false],
+    ['dono', { operatorRole: 'dono' }, false],
+  ])('specs/0240: %s %s', async (_label, operator, forbidden) => {
+    const { routes } = setup();
+    const guard = routes['POST /restaurants/me/campaigns'][2];
+    const run = guard(operator as unknown as FakeRequest, { json: jest.fn(), send: jest.fn() } as unknown as FakeResponse);
+    if (forbidden) await expect(run).rejects.toMatchObject({ statusCode: 403 });
+    else await expect(run).resolves.toBeUndefined();
+  });
+
+  // specs/0241 T007 — registro de atividades (quem fez o quê).
+  describe('specs/0241: registro de atividades', () => {
+    const auditCreate = jest.fn().mockResolvedValue(undefined);
+    const operator = { restaurantId: 'r-1', operatorId: 'op-1', operatorRole: 'gerente', operatorName: 'Gerente Teste' };
+    beforeEach(() => {
+      auditCreate.mockClear();
+      configureAuditRecorder({ create: auditCreate, list: jest.fn() });
+    });
+    afterEach(() => configureAuditRecorder(null));
+
+    it('disparar campanha grava "Disparou uma campanha de WhatsApp"', async () => {
+      const { routes } = setup();
+      await runOperatorChain(
+        routes['POST /restaurants/me/campaigns'],
+        { ...operator, operatorRole: 'dono', body: { message: 'Promoção especial!' } } as FakeRequest,
+        { json: jest.fn() },
+      );
+      expect(auditCreate).toHaveBeenCalledWith(expect.objectContaining({
+        area: 'marketing', action: 'campaign.sent', description: 'Disparou uma campanha de WhatsApp: "Promoção especial!"',
+      }));
+    });
   });
 });

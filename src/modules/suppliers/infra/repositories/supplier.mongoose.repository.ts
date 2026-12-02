@@ -63,4 +63,8 @@ export class SupplierMongooseRepository implements ISupplierRepository {
     ).lean<SupplierLeanDocument>();
     return toEntity(doc as SupplierLeanDocument);
   }
+
+  async delete(id: string): Promise<void> {
+    await SupplierModel.deleteOne({ _id: id });
+  }
 }

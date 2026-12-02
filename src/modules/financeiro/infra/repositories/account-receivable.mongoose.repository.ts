@@ -101,4 +101,9 @@ export class AccountReceivableMongooseRepository implements IAccountReceivableRe
     ).lean<AccountReceivableLeanDocument>();
     return toEntity(doc as AccountReceivableLeanDocument);
   }
+
+  async deleteIfOpen(id: string): Promise<boolean> {
+    const result = await AccountReceivableModel.deleteOne({ _id: id, status: 'aberto' });
+    return result.deletedCount === 1;
+  }
 }

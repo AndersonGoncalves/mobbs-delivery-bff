@@ -3,6 +3,7 @@ import type { Request, Response, Server } from 'restify';
 import { IEmailService } from '../../../shared/email/i-email-service';
 import { IRestaurantOperatorRepository } from '../domain/repositories/restaurant-operator.repository.interface';
 import { RestaurantOperatorsController } from './restaurant-operators.controller';
+import { configureAuditRecorder } from '../../audit-log/domain/audit-recorder';
 
 type FakeRequest = Partial<Pick<Request, 'params' | 'body' | 'restaurantId' | 'headers' | 'socket' | 'user'>> & {
   operatorRole?: string;
@@ -689,5 +690,29 @@ describe('RestaurantOperatorsController', () => {
         { json: jest.fn(), send: jest.fn() },
       ),
     ).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  // specs/0241 — operadores no registro de atividades.
+  describe('specs/0241: registro de atividades', () => {
+    afterEach(() => configureAuditRecorder(null));
+
+    it('cadastrar operador grava quem cadastrou e o papel', async () => {
+      const create = jest.fn().mockResolvedValue(undefined);
+      configureAuditRecorder({ create, list: jest.fn() });
+      const { routes } = setup();
+
+      await runChain(
+        routes['POST /restaurants/me/operators'],
+        { body: { email: 'novo@example.com', role: 'financeiro', name: 'João' } },
+        { json: jest.fn(), send: jest.fn() },
+      );
+
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({
+        area: 'operadores',
+        action: 'operator.created',
+        description: 'Cadastrou o operador João (novo@example.com) como Caixa',
+        actor: expect.objectContaining({ operatorId: 'op-1', role: 'dono' }),
+      }));
+    });
   });
 });
