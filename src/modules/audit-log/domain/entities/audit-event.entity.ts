@@ -28,7 +28,7 @@ export interface IAuditTarget {
 
 /**
  * specs/0241 REQ-1/REQ-2 — uma ação de um operador na retaguarda. Imutável: não existe update/delete no
- * repositório; os registros expiram sozinhos depois de 13 meses (TTL, REQ-6).
+ * repositório; os registros expiram sozinhos depois de 2 meses (TTL, REQ-6).
  */
 export interface IAuditEvent {
   id: string;

@@ -1,6 +1,7 @@
 import type { Request } from 'restify';
 
 import { configureAuditRecorder, diffFields, formatAuditValue, recordAudit } from './audit-recorder';
+import { AUDIT_EVENT_RETENTION_SECONDS } from '../infra/models/audit-event.mongoose.model';
 
 // specs/0241 — núcleo do registro de atividades.
 describe('audit-recorder (specs/0241)', () => {
@@ -70,5 +71,12 @@ describe('audit-recorder (specs/0241)', () => {
     expect(formatAuditValue(5, 'percent')).toBe('5%');
     expect(formatAuditValue('')).toBe('(vazio)');
     expect(formatAuditValue('x'.repeat(300))).toHaveLength(200);
+  });
+});
+
+// specs/0241 REQ-6 (ajuste 02/12/2026) — retenção de 2 meses.
+describe('retenção do registro de atividades', () => {
+  it('REQ-6: os registros expiram em 60 dias', () => {
+    expect(AUDIT_EVENT_RETENTION_SECONDS).toBe(60 * 24 * 60 * 60);
   });
 });

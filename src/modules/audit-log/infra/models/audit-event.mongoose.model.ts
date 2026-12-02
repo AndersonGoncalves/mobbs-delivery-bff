@@ -1,8 +1,9 @@
 import { randomUUID } from 'crypto';
 import { Schema, model } from 'mongoose';
 
-/** specs/0241 REQ-6 — 13 meses (395 dias) e o MongoDB apaga sozinho (índice TTL em `occurredAt`). */
-export const AUDIT_EVENT_RETENTION_SECONDS = 395 * 24 * 60 * 60;
+/** specs/0241 REQ-6 — 2 meses (60 dias) e o MongoDB apaga sozinho (índice TTL em `occurredAt`). Era 13 meses;
+ * reduzido a pedido do usuário (02/12/2026) para o banco não crescer rápido (~1,2 GB estáveis com 50 restaurantes). */
+export const AUDIT_EVENT_RETENTION_SECONDS = 60 * 24 * 60 * 60;
 
 const auditEventSchema = new Schema(
   {
