@@ -111,7 +111,7 @@ Todos fora do git. Client ID/Secret e token de teste foram validados contra a AP
 - [ ] **Observar o risco do §6.1**: se o aviso chegar e o log mostrar 404 ao consultar um pagamento
       que existe, é a consulta com o token da plataforma — corrigir antes de produção.
 - [ ] Passar ao QA: usuário/senha da **Cliente teste** e da **Cliente teste 2** + cartão de teste
-      (as contas de restaurante só se ele for testar Desvincular/Vincular) (roteiro: `roteiro-qa-integracoes.md` §2).
+      (as contas de restaurante só se ele for testar Desvincular/Vincular) (roteiro: `mobbs-delivery-app/docs/process/roteiro-qa-funcionalidades.md` §0 e §13.2).
 
 ## 3. Produção — o que fazer
 

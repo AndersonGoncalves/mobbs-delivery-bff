@@ -28,8 +28,8 @@ arquivo aqui cobre exatamente isso, pra uma integração:
 | Keeta | ⏳ sem sandbox aberto; não testado |
 | E-mail (Amazon SES) | ✅ aviso de login testado em hml; produção aguarda a liberação da AWS |
 
-Roteiro pronto para mandar ao QA: [roteiro-qa-integracoes.md](./roteiro-qa-integracoes.md) (as integrações) e
-`mobbs-delivery-app/docs/process/roteiro-qa-funcionalidades.md` (o resto do sistema); texto da mensagem em
+Roteiro pronto para mandar ao QA: `mobbs-delivery-app/docs/process/roteiro-qa-funcionalidades.md` (o sistema
+todo, com as integrações na seção 13); texto da mensagem em
 `mobbs-delivery-app/publicar-hml/MENSAGEM-QA.md`.
 
 Pra quem vai preparar o ambiente de homologação pro QA testar as 6 integrações, ver
