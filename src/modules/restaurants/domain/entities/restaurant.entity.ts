@@ -362,6 +362,9 @@ export interface IRestaurant {
    * sido impresso — evita despejar uma pilha de pedidos represados quando o bridge volta a ficar
    * online depois de ficar fora do ar. Default 5 minutos quando não configurado. */
   autoPrintMaxAgeMinutes?: number;
+  /** specs/0239 REQ-1 — hora (ISO) da última consulta do bridge à fila de impressão, gravada no máximo
+   * 1×/min (`AutoPrintController`). Base do indicador "Impressão Automática" do menu. */
+  autoPrintLastPolledAt?: string;
   /** specs/0140-confirmacao-automatica-pix REQ-1b — chave de API por restaurante pra um
    * futuro webhook de gateway/PSP (`specs/0101`/`specs/0170`) avisar que um Pix foi confirmado,
    * sem token Firebase nem operador logado (mesmo raciocínio de `autoPrintApiKey`, gerada sob

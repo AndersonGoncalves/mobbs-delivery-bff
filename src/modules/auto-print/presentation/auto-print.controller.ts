@@ -9,6 +9,10 @@ import { IOrderRepository } from '../../orders/domain/repositories/order.reposit
 import { IRestaurantRepository } from '../../restaurants/domain/repositories/restaurant.repository.interface';
 import { buildReceiptLines } from '../domain/build-receipt-lines';
 import { buildFiscalReceiptLines } from '../domain/build-fiscal-receipt-lines';
+import { computeAutoPrintHealth, countLatePendingOrders } from '../domain/compute-auto-print-health';
+
+/** specs/0239 REQ-1 — a hora da consulta do bridge vai pro banco no máximo 1×/min por restaurante. */
+const POLL_TOUCH_THROTTLE_MS = 60_000;
 
 type AsyncHandler = (req: Request, res: Response) => Promise<void>;
 
@@ -20,6 +24,8 @@ type AsyncHandler = (req: Request, res: Response) => Promise<void>;
  *   configuração visível na retaguarda ("Impressão automática").
  */
 export class AutoPrintController extends BaseRouter {
+  private readonly lastPollTouchByRestaurant = new Map<string, number>();
+
   constructor(
     private readonly orderRepository: IOrderRepository,
     private readonly restaurantRepository: IRestaurantRepository,
@@ -43,6 +49,7 @@ export class AutoPrintController extends BaseRouter {
     // precisar de uma segunda chamada.
     application.get('/restaurants/me/print-queue/pending', ...bridgeAuthenticated, async (req: Request, res: Response) => {
       const restaurant = await this.restaurantRepository.findById(req.restaurantId!);
+      await this.touchPoll(req.restaurantId!);
 
       // specs/0143-correcao-gatilho-impressao-automatica T004 — achado testando em produção: o
       // switch "Impressão automática" (REQ-5 de specs/0139) estava salvo mas nunca checado aqui,
@@ -68,6 +75,29 @@ export class AutoPrintController extends BaseRouter {
       );
 
       res.json(200, { pollIntervalSeconds: restaurant!.autoPrintIntervalSeconds, orders: pending });
+    });
+
+    // specs/0239 REQ-2 — estado da impressão pra bolinha do menu (o bridge pode estar em outro computador:
+    // quem sabe é o servidor, pela última consulta à fila e pelos pedidos que ficaram sem imprimir).
+    application.get('/restaurants/me/auto-print/status', ...operatorAuthenticated, async (req: Request, res: Response) => {
+      const restaurant = await this.restaurantRepository.findById(req.restaurantId!);
+      const now = new Date();
+      const pending = restaurant!.autoPrintEnabled
+        ? await this.orderRepository.findPendingAutoPrint(req.restaurantId!, restaurant!.autoPrintMaxAgeMinutes ?? 5)
+        : [];
+      res.json(
+        200,
+        computeAutoPrintHealth({
+          enabled: restaurant!.autoPrintEnabled,
+          intervalSeconds: restaurant!.autoPrintIntervalSeconds,
+          lastPolledAt: restaurant!.autoPrintLastPolledAt,
+          // Mesmo critério do selo "Aberto/Fechado" da retaguarda (botão de abrir/fechar), não o horário
+          // cadastrado: loja aberta fora do horário está trabalhando e o alarme tem que valer.
+          openNow: restaurant!.isActive,
+          latePendingCount: countLatePendingOrders(pending, now),
+          now,
+        }),
+      );
     });
 
     // REQ-3 — idempotente: confirmar de novo o mesmo pedido não dá erro nem reimprime.
@@ -144,5 +174,13 @@ export class AutoPrintController extends BaseRouter {
       const customer = await this.customerRepository.findById(order.customerId);
       res.json(200, { lines: buildReceiptLines(order, restaurant!, customer) });
     });
+  }
+
+  private async touchPoll(restaurantId: string): Promise<void> {
+    const now = Date.now();
+    const last = this.lastPollTouchByRestaurant.get(restaurantId);
+    if (last !== undefined && now - last < POLL_TOUCH_THROTTLE_MS) return;
+    this.lastPollTouchByRestaurant.set(restaurantId, now);
+    await this.restaurantRepository.touchAutoPrintPoll(restaurantId, new Date(now).toISOString());
   }
 }

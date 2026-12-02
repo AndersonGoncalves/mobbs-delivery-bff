@@ -189,6 +189,8 @@ const restaurantSchema = new Schema(
     // specs/0156-filtro-idade-impressao-automatica REQ-1/REQ-2 — default 5 min preserva um corte
     // razoável pra todo restaurante já existente sem precisar configurar nada.
     autoPrintMaxAgeMinutes: { type: Number, default: 5, min: 1, max: 60 },
+    // specs/0239 REQ-1.
+    autoPrintLastPolledAt: { type: String },
     // specs/0155-app-totem-autoatendimento REQ-22 — default desligado/sem formas preserva o
     // comportamento atual (sem totem nenhum) de todo restaurante já existente.
     totemEnabled: { type: Boolean, required: true, default: false },

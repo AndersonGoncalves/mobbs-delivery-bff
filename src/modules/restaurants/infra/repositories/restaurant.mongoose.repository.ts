@@ -112,6 +112,7 @@ interface RestaurantLeanDocument {
   autoPrintIntervalSeconds?: number;
   autoPrintMaxAgeMinutes?: number;
   autoPrintApiKey?: string;
+  autoPrintLastPolledAt?: string;
   totemEnabled?: boolean;
   totemPaymentMethods?: PaymentMethod[];
   totemApiKey?: string;
@@ -240,6 +241,7 @@ function toEntity(doc: RestaurantLeanDocument): IRestaurant {
     autoPrintIntervalSeconds: doc.autoPrintIntervalSeconds ?? 10,
     autoPrintMaxAgeMinutes: doc.autoPrintMaxAgeMinutes ?? 5,
     autoPrintApiKey: doc.autoPrintApiKey,
+    autoPrintLastPolledAt: doc.autoPrintLastPolledAt,
     totemEnabled: doc.totemEnabled ?? false,
     totemPaymentMethods: doc.totemPaymentMethods ?? [],
     totemApiKey: doc.totemApiKey,
@@ -402,6 +404,11 @@ export class RestaurantMongooseRepository implements IRestaurantRepository {
     const apiKey = randomBytes(24).toString('hex');
     const doc = await RestaurantModel.findByIdAndUpdate(id, { $set: { autoPrintApiKey: apiKey } }, { new: true }).lean<RestaurantLeanDocument>();
     return toEntity(doc as RestaurantLeanDocument);
+  }
+
+  // specs/0239 REQ-1 — só a hora; sem devolver o documento (chamado pela fila do bridge).
+  async touchAutoPrintPoll(id: string, polledAt: string): Promise<void> {
+    await RestaurantModel.updateOne({ _id: id }, { $set: { autoPrintLastPolledAt: polledAt } });
   }
 
   async findByAutoPrintApiKey(apiKey: string): Promise<IRestaurant | null> {
