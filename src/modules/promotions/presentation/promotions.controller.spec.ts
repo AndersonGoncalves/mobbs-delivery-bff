@@ -3,6 +3,7 @@ import type { Request, Response, Server } from 'restify';
 import { IPromotion } from '../domain/entities/promotion.entity';
 import { IPromotionRepository } from '../domain/repositories/promotion.repository.interface';
 import { PromotionsController } from './promotions.controller';
+import { configureAuditRecorder } from '../../audit-log/domain/audit-recorder';
 
 type FakeRequest = Partial<Pick<Request, 'params' | 'body'>> & { restaurantId?: string };
 type FakeResponse = Pick<Response, 'json'>;
@@ -199,5 +200,26 @@ describe('PromotionsController (specs/0044-promocoes-produtos)', () => {
 
     expect(promotionRepository.findActiveByRestaurantId).not.toHaveBeenCalled();
     expect(promotionRepository.setActive).toHaveBeenCalledWith('promo-1', false);
+  });
+
+  // specs/0241 T007 — registro de atividades (quem fez o quê).
+  describe('specs/0241: registro de atividades', () => {
+    const auditCreate = jest.fn().mockResolvedValue(undefined);
+    const operator = { restaurantId: 'r-1', operatorId: 'op-1', operatorRole: 'gerente', operatorName: 'Gerente Teste' };
+    beforeEach(() => {
+      auditCreate.mockClear();
+      configureAuditRecorder({ create: auditCreate, list: jest.fn() });
+    });
+    afterEach(() => configureAuditRecorder(null));
+
+    it('desativar promoção grava "Desativou a promoção"', async () => {
+      const { routes } = setup({ promotionRepository: { findById: jest.fn().mockResolvedValue(buildPromotion({ isActive: true })) } });
+      await runOperatorChain(
+        routes['PATCH /restaurants/me/promotions/:id/active'],
+        { ...operator, operatorRole: 'dono', params: { id: 'promo-1' }, body: { isActive: false } } as FakeRequest,
+        { json: jest.fn() },
+      );
+      expect(auditCreate).toHaveBeenCalledWith(expect.objectContaining({ area: 'marketing', action: 'promotion.deactivated', description: expect.stringMatching(/^Desativou a promoção "/) }));
+    });
   });
 });

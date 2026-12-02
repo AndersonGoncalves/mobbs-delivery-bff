@@ -20,6 +20,7 @@ import { IWhatsAppNotificationService } from '../../notifications/domain/service
 import { IStockMovementRepository } from '../../raw-materials/domain/repositories/stock-movement.repository.interface';
 import { IRawMaterialRepository } from '../../raw-materials/domain/repositories/raw-material.repository.interface';
 import { isRestaurantOpenNow } from '../../restaurants/domain/is-restaurant-open-now';
+import { formatAuditValue, recordAudit } from '../../audit-log/domain/audit-recorder';
 import { environment } from '../../../shared/config/environment';
 import { IRestaurant } from '../../restaurants/domain/entities/restaurant.entity';
 import { IRestaurantRepository } from '../../restaurants/domain/repositories/restaurant.repository.interface';
@@ -55,6 +56,19 @@ import type { IPlatformConfigRepository } from '../../platform-config/domain/pla
 import { isValidCellphone } from '../../../shared/utils/is-valid-cellphone';
 import { normalizePhoneNumber } from '../../../shared/utils/normalize-phone-number';
 import { acceptIFoodDisputeSchema, assignOrderMotoboySchema, cancelOrderWithReasonSchema, createOrderSchema, rejectIFoodDisputeSchema, salesSummaryQuerySchema, updateOrderStatusSchema } from './orders.schemas';
+
+/** specs/0241 — rótulos para o registro de atividades. */
+const ORDER_STATUS_LABELS: Record<string, string> = {
+  aguardandoConfirmacao: 'Aguardando confirmação', confirmado: 'Confirmado', emPreparo: 'Em preparo',
+  saiuParaEntrega: 'Saiu para entrega / pronto', entregue: 'Entregue', cancelado: 'Cancelado',
+};
+const PAYMENT_METHOD_LABELS: Record<string, string> = {
+  pix: 'Pix', cash: 'Dinheiro', creditCard: 'Cartão de crédito', debitCard: 'Cartão de débito', creditCardOnline: 'Cartão online',
+};
+
+function orderAuditTarget(order: { id: string; orderNumber: number }) {
+  return { type: 'order', id: order.id, label: `Pedido #${order.orderNumber}` };
+}
 
 type AsyncHandler = (req: Request, res: Response) => Promise<void>;
 
@@ -617,6 +631,14 @@ export class OrdersController extends BaseRouter {
         }
 
         const updated = await this.orderRepository.updateStatus(order.id, status, req.restaurantId);
+        // specs/0241 — quem mudou o status (ex.: "quem marcou como entregue?").
+        recordAudit(req, {
+          area: 'pedidos',
+          action: 'order.status_changed',
+          description: `Mudou o pedido #${order.orderNumber} para "${ORDER_STATUS_LABELS[status] ?? status}"`,
+          target: orderAuditTarget(order),
+          changes: [{ field: 'status', label: 'Status', from: ORDER_STATUS_LABELS[order.status] ?? order.status, to: ORDER_STATUS_LABELS[status] ?? status }],
+        });
 
         // specs/0090-integracao-ifood REQ-5 — confirmar na retaguarda um pedido de origem iFood
         // também confirma na API deles.
@@ -765,6 +787,14 @@ export class OrdersController extends BaseRouter {
         // fiscal pra "saiuParaEntrega" (ver docstring de `fiscalConfigRepository` no construtor):
         // cancelar aqui um pedido com nota já emitida não pode deixá-la esquecida como "emitido".
         await this.cancelFiscalDocumentIfEmitted(order, reason);
+        // specs/0241 AC-1 — quem cancelou, com o motivo; o estorno (quando há) foi pedido logo acima.
+        recordAudit(req, {
+          area: 'pedidos',
+          action: 'order.cancelled',
+          description: `Cancelou o pedido #${order.orderNumber} (${formatAuditValue(order.total, 'money')}, ${PAYMENT_METHOD_LABELS[order.paymentMethod] ?? order.paymentMethod})`,
+          target: orderAuditTarget(order),
+          reason,
+        });
 
         void this.whatsAppNotificationService.sendOrderStatusUpdate(updated, reason).catch((error) => {
           console.error(`[whatsapp] erro inesperado enviando atualização de status do pedido ${updated.id}:`, error);
@@ -796,6 +826,12 @@ export class OrdersController extends BaseRouter {
           throw new ConflictError('Este pedido não tem estorno pendente');
         }
         const updatedPayment = await this.paymentRepository.markAsRefunded(order.id);
+        recordAudit(req, {
+          area: 'pedidos',
+          action: 'order.refund_resolved',
+          description: `Marcou "Já devolvi" no estorno pendente do pedido #${order.orderNumber} (${formatAuditValue(order.total, 'money')})`,
+          target: orderAuditTarget(order),
+        });
         res.json(200, { ...order, payment: this.toPaymentSummary(updatedPayment) });
       },
     );
@@ -830,6 +866,12 @@ export class OrdersController extends BaseRouter {
           this.recomputeRestaurantBilling,
           this.cashRegisterService,
         ).confirm(order, { manual: true });
+        recordAudit(req, {
+          area: 'pedidos',
+          action: 'order.pix_confirmed_manually',
+          description: `Confirmou "Pix recebido" no pedido #${order.orderNumber} (${formatAuditValue(order.total, 'money')})`,
+          target: orderAuditTarget(order),
+        });
 
         res.json(200, { ...updatedOrder, payment: this.toPaymentSummary(updatedPayment) });
       },

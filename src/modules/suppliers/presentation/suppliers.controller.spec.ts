@@ -2,6 +2,7 @@ import type { Request, Response, Server } from 'restify';
 
 import { ISupplierRepository } from '../domain/repositories/supplier.repository.interface';
 import { SuppliersController } from './suppliers.controller';
+import { configureAuditRecorder } from '../../audit-log/domain/audit-recorder';
 
 type FakeRequest = Partial<Pick<Request, 'params' | 'body'>> & { restaurantId?: string };
 type FakeResponse = Pick<Response, 'json'>;
@@ -21,6 +22,9 @@ function buildFakeApplication() {
     },
     patch: (path: string, ...handlers: RouteHandler[]) => {
       routes[`PATCH ${path}`] = handlers;
+    },
+    del: (path: string, ...handlers: RouteHandler[]) => {
+      routes[`DELETE ${path}`] = handlers;
     },
   };
   return { application: application as unknown as Server, routes };
@@ -154,5 +158,47 @@ describe('SuppliersController (specs/0015-estoque-compras REQ-1)', () => {
         { json: jest.fn() },
       ),
     ).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  // specs/0242 — excluir fornecedor só sem pedido de compra nem conta a pagar ligados.
+  describe('specs/0242: excluir fornecedor', () => {
+    afterEach(() => configureAuditRecorder(null));
+
+    function setupWithUsage(inUse: boolean) {
+      const supplierRepository: Partial<ISupplierRepository> = {
+        findById: jest.fn().mockResolvedValue(buildSupplier()),
+        delete: jest.fn().mockResolvedValue(undefined),
+      };
+      const usage = { existsBySupplier: jest.fn().mockResolvedValue(inUse) };
+      const { application, routes } = buildFakeApplication();
+      new SuppliersController(supplierRepository as ISupplierRepository, jest.fn(async () => {}), [usage]).initializeRoutes(application);
+      return { supplierRepository, usage, routes };
+    }
+
+    it('AC-3: fornecedor com pedido de compra ou conta ligada não é excluído (409, orienta desativar)', async () => {
+      const { supplierRepository, routes } = setupWithUsage(true);
+      await expect(
+        runOperatorChain(routes['DELETE /restaurants/me/suppliers/:id'], { restaurantId: 'r-1', params: { id: 's-1' } } as FakeRequest, { json: jest.fn(), send: jest.fn() } as unknown as FakeResponse),
+      ).rejects.toMatchObject({ statusCode: 409, message: 'Este fornecedor tem pedidos de compra ou contas a pagar. Desative-o em vez de excluir.' });
+      expect(supplierRepository.delete).not.toHaveBeenCalled();
+    });
+
+    it('AC-4: fornecedor sem vínculos é excluído e fica no registro de atividades', async () => {
+      const create = jest.fn().mockResolvedValue(undefined);
+      configureAuditRecorder({ create, list: jest.fn() });
+      const { supplierRepository, usage, routes } = setupWithUsage(false);
+      const send = jest.fn();
+
+      await runOperatorChain(
+        routes['DELETE /restaurants/me/suppliers/:id'],
+        { restaurantId: 'r-1', operatorId: 'op-1', operatorRole: 'dono', params: { id: 's-1' } } as FakeRequest,
+        { json: jest.fn(), send } as unknown as FakeResponse,
+      );
+
+      expect(usage.existsBySupplier).toHaveBeenCalledWith('r-1', expect.any(String));
+      expect(supplierRepository.delete).toHaveBeenCalled();
+      expect(send).toHaveBeenCalledWith(204);
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({ action: 'supplier.deleted', area: 'financeiro' }));
+    });
   });
 });

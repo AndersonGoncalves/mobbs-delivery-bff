@@ -101,4 +101,13 @@ export class AccountPayableMongooseRepository implements IAccountPayableReposito
     ).lean<AccountPayableLeanDocument>();
     return toEntity(doc as AccountPayableLeanDocument);
   }
+
+  async deleteIfOpen(id: string): Promise<boolean> {
+    const result = await AccountPayableModel.deleteOne({ _id: id, status: 'aberto' });
+    return result.deletedCount === 1;
+  }
+
+  async existsBySupplier(restaurantId: string, supplierId: string): Promise<boolean> {
+    return (await AccountPayableModel.exists({ restaurantId, supplierId })) !== null;
+  }
 }

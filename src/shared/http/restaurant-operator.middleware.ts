@@ -15,6 +15,9 @@ declare module 'restify' {
     /** specs/0021-papeis-operador REQ-9 — id do próprio operador logado (auto-rebaixamento). */
     operatorId?: string;
     hasFullAccess?: boolean;
+    /** specs/0241 — nome e e-mail do operador logado, para o registro de atividades (quem fez). */
+    operatorName?: string;
+    operatorEmail?: string;
   }
 }
 
@@ -55,5 +58,7 @@ export function buildRestaurantOperatorMiddleware(
     req.operatorRole = operator.role;
     req.operatorId = operator.id;
     req.hasFullAccess = operator.role === 'gerente' && operator.hasFullAccess === true;
+    req.operatorName = operator.name;
+    req.operatorEmail = operator.email;
   };
 }

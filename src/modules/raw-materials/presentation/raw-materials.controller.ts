@@ -5,6 +5,7 @@ import { BaseRouter } from '../../../shared/router/base.router';
 import { parseBody } from '../../../shared/http/validate';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
 import { requireOperatorRole } from '../../../shared/http/require-operator-role.middleware';
+import { AuditFieldSpec, diffFields, recordAudit } from '../../audit-log/domain/audit-recorder';
 import { paginationQuerySchema, resolvePagination } from '../../../shared/http/pagination';
 import { IProductRepository } from '../../catalog/domain/repositories/product.repository.interface';
 import { IRawMaterialRepository } from '../domain/repositories/raw-material.repository.interface';
@@ -28,6 +29,17 @@ type AsyncHandler = (req: Request, res: Response) => Promise<void>;
  * a um `RawMaterial` deste catálogo, ver "Notas de implementação" em
  * `specs/0015-estoque-compras/tasks.md`).
  */
+/** specs/0241 — rótulos do registro de atividades (preço do adicional em reais). */
+const RAW_MATERIAL_AUDIT_FIELDS: Record<string, AuditFieldSpec> = {
+  name: 'Nome',
+  priceDelta: { label: 'Preço padrão', format: 'money' },
+  unit: 'Unidade',
+  minimumStockAlert: 'Estoque mínimo',
+  description: 'Descrição',
+  tracksStock: 'Controlar estoque',
+  imageUrl: 'Imagem',
+};
+
 export class RawMaterialsController extends BaseRouter {
   constructor(
     private readonly rawMaterialRepository: IRawMaterialRepository,
@@ -61,15 +73,27 @@ export class RawMaterialsController extends BaseRouter {
       const material = tracksStock === undefined
         ? await this.rawMaterialRepository.create(req.restaurantId!, name, priceDelta, unit, minimumStockAlert, description, undefined, imageUrl)
         : await this.rawMaterialRepository.create(req.restaurantId!, name, priceDelta, unit, minimumStockAlert, description, tracksStock, imageUrl);
+      recordAudit(req, {
+        area: 'cardapio', action: 'raw_material.created', description: `Criou a matéria-prima "${material.name}"`,
+        target: { type: 'raw_material', id: material.id, label: material.name },
+      });
       res.json(201, material);
     });
 
     application.put('/restaurants/me/raw-materials/:id', ...authenticated, async (req: Request, res: Response) => {
       const { name, priceDelta, unit, minimumStockAlert, description, tracksStock, imageUrl } = parseBody(saveRawMaterialSchema, req.body);
-      await this.findOwnedRawMaterial(req.params.id, req.restaurantId!);
+      const before = await this.findOwnedRawMaterial(req.params.id, req.restaurantId!);
       const material = tracksStock === undefined
         ? await this.rawMaterialRepository.update(req.params.id, name, priceDelta, unit, minimumStockAlert, description, undefined, imageUrl)
         : await this.rawMaterialRepository.update(req.params.id, name, priceDelta, unit, minimumStockAlert, description, tracksStock, imageUrl);
+      const patch: Record<string, unknown> = { name, priceDelta, unit, minimumStockAlert, description, imageUrl };
+      if (tracksStock !== undefined) patch.tracksStock = tracksStock;
+      recordAudit(req, {
+        area: 'cardapio', action: 'raw_material.updated', description: `Editou a matéria-prima "${material.name}"`,
+        target: { type: 'raw_material', id: material.id, label: material.name },
+        changes: diffFields(before as unknown as Record<string, unknown>, patch, RAW_MATERIAL_AUDIT_FIELDS),
+        onlyIfChanged: true,
+      });
       res.json(200, material);
     });
 
@@ -95,6 +119,13 @@ export class RawMaterialsController extends BaseRouter {
         }
 
         const updated = await this.rawMaterialRepository.setActive(req.params.id, isActive);
+        if (material.isActive !== isActive) {
+          recordAudit(req, {
+            area: 'cardapio', action: isActive ? 'raw_material.activated' : 'raw_material.deactivated',
+            description: `${isActive ? 'Ativou' : 'Desativou'} a matéria-prima "${material.name}"`,
+            target: { type: 'raw_material', id: material.id, label: material.name },
+          });
+        }
         res.json(200, updated);
       },
     );
@@ -119,6 +150,12 @@ export class RawMaterialsController extends BaseRouter {
           quantity,
           reason,
           createdBy: req.user?.uid,
+        });
+        recordAudit(req, {
+          area: 'cardapio', action: 'raw_material.stock_adjusted',
+          description: `Ajustou o estoque de "${material.name}" (${type} de ${quantity}): ${material.currentStock} → ${updatedMaterial.currentStock} ${material.unit}`,
+          target: { type: 'raw_material', id: material.id, label: material.name },
+          reason,
         });
         res.json(201, { rawMaterial: updatedMaterial, movement });
       },
@@ -158,6 +195,10 @@ export class RawMaterialsController extends BaseRouter {
         throw new ConflictError('Matéria-prima já foi usada em algum produto e não pode ser excluída');
       }
       await this.rawMaterialRepository.remove(material.id);
+      recordAudit(req, {
+        area: 'cardapio', action: 'raw_material.deleted', description: `Excluiu a matéria-prima "${material.name}"`,
+        target: { type: 'raw_material', id: material.id, label: material.name },
+      });
       res.send(204);
     });
   }

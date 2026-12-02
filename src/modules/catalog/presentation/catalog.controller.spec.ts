@@ -7,6 +7,7 @@ import { IProductRepository } from '../domain/repositories/product.repository.in
 import { IStockMovementRepository } from '../../raw-materials/domain/repositories/stock-movement.repository.interface';
 import { IRestaurantRepository } from '../../restaurants/domain/repositories/restaurant.repository.interface';
 import { CatalogController } from './catalog.controller';
+import { configureAuditRecorder } from '../../audit-log/domain/audit-recorder';
 
 type FakeRequest = Partial<Pick<Request, 'params' | 'body' | 'query'>> & {
   restaurantId?: string;
@@ -1579,6 +1580,75 @@ describe('CatalogController', () => {
 
       expect(json).toHaveBeenCalledWith(200, { blocked: true });
       expect(menuCategoryRepository.listByRestaurant).not.toHaveBeenCalled();
+    });
+  });
+
+  // specs/0241 T007 — registro de atividades (quem fez o quê).
+  describe('specs/0241: registro de atividades', () => {
+    const auditCreate = jest.fn().mockResolvedValue(undefined);
+    const operator = { restaurantId: 'r-1', operatorId: 'op-1', operatorRole: 'gerente', operatorName: 'Gerente Teste' };
+    beforeEach(() => {
+      auditCreate.mockClear();
+      configureAuditRecorder({ create: auditCreate, list: jest.fn() });
+    });
+    afterEach(() => configureAuditRecorder(null));
+
+    it('AC-3: mudar o preço grava "Preço: R$ 50,00 → R$ 35,00" com o autor', async () => {
+      const { routes } = setup();
+      await runOperatorChain(
+        routes['PUT /restaurants/me/products/:id'],
+        { ...operator, params: { id: 'p-1' }, body: { name: 'Pizza', price: 35 } } as FakeRequest,
+        { json: jest.fn() },
+      );
+      expect(auditCreate).toHaveBeenCalledWith(expect.objectContaining({
+        restaurantId: 'r-1',
+        area: 'cardapio',
+        action: 'product.updated',
+        actor: expect.objectContaining({ operatorId: 'op-1', name: 'Gerente Teste', role: 'gerente' }),
+        changes: [expect.objectContaining({ label: 'Preço', from: expect.stringMatching(/^R\$\s50,00$/), to: expect.stringMatching(/^R\$\s35,00$/) })],
+      }));
+    });
+
+    it('REQ-5: salvar o produto sem mudar nada não grava registro', async () => {
+      const { routes } = setup();
+      await runOperatorChain(
+        routes['PUT /restaurants/me/products/:id'],
+        { ...operator, params: { id: 'p-1' }, body: { name: 'Pizza', price: 50 } } as FakeRequest,
+        { json: jest.fn() },
+      );
+      expect(auditCreate).not.toHaveBeenCalled();
+    });
+
+    it('excluir o produto grava "Excluiu o produto"', async () => {
+      const { routes } = setup();
+      await runOperatorChain(
+        routes['DELETE /restaurants/me/products/:id'],
+        { ...operator, operatorRole: 'dono', params: { id: 'p-1' } } as FakeRequest,
+        { json: jest.fn(), send: jest.fn() },
+      );
+      expect(auditCreate).toHaveBeenCalledWith(expect.objectContaining({
+        action: 'product.deleted', description: 'Excluiu o produto "Pizza"', target: { type: 'product', id: 'p-1', label: 'Pizza' },
+      }));
+    });
+
+    it('desligar o produto grava "Desligou o produto"', async () => {
+      const { routes } = setup();
+      await runOperatorChain(
+        routes['PATCH /restaurants/me/products/:id/available'],
+        { ...operator, params: { id: 'p-1' }, body: { isAvailable: false } } as FakeRequest,
+        { json: jest.fn() },
+      );
+      expect(auditCreate).toHaveBeenCalledWith(expect.objectContaining({ action: 'product.disabled', description: 'Desligou o produto "Pizza"' }));
+    });
+
+    it('sem operador na requisição (ex. plataforma), nada é gravado', async () => {
+      const { routes } = setup();
+      await runOperatorChain(
+        routes['PUT /restaurants/me/products/:id'],
+        { restaurantId: 'r-1', params: { id: 'p-1' }, body: { price: 35 } },
+        { json: jest.fn() },
+      );
+      expect(auditCreate).not.toHaveBeenCalled();
     });
   });
 });

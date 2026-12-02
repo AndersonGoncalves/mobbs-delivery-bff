@@ -1,5 +1,5 @@
 import type { Request, Response, Server } from 'restify';
-import { NotFoundError } from 'restify-errors';
+import { ConflictError, NotFoundError } from 'restify-errors';
 
 import { BaseRouter } from '../../../shared/router/base.router';
 import { parseBody } from '../../../shared/http/validate';
@@ -10,6 +10,16 @@ import { requireOperatorRole } from '../../../shared/http/require-operator-role.
 import { IAccountReceivableRepository } from '../domain/repositories/account-receivable.repository.interface';
 import { ICashRegisterRepository } from '../domain/repositories/cash-register.repository.interface';
 import { accountListQuerySchema, markAccountReceivablePaidSchema, saveAccountReceivableSchema } from './financeiro.schemas';
+import { AuditFieldSpec, diffFields, formatAuditValue, recordAudit } from '../../audit-log/domain/audit-recorder';
+
+/** specs/0241 — rótulos dos campos de um título a receber no registro de atividades. */
+const ACCOUNT_RECEIVABLE_AUDIT_FIELDS: Record<string, AuditFieldSpec> = {
+  description: 'Descrição',
+  customerId: 'Cliente',
+  issueDate: 'Emissão',
+  dueDate: 'Vencimento',
+  value: { label: 'Valor', format: 'money' },
+};
 
 type AsyncHandler = (req: Request, res: Response) => Promise<void>;
 
@@ -66,6 +76,13 @@ export class AccountsReceivableController extends BaseRouter {
     application.post('/restaurants/me/accounts-receivable', ...authenticated, async (req: Request, res: Response) => {
       const payload = parseBody(saveAccountReceivableSchema, req.body);
       const account = await this.accountReceivableRepository.create(req.restaurantId!, payload);
+      // specs/0241 REQ-1.
+      recordAudit(req, {
+        area: 'financeiro',
+        action: 'accounts_receivable.created',
+        description: `Cadastrou a conta a receber "${account.description}" (${formatAuditValue(account.value, 'money')})`,
+        target: { type: 'account_receivable', id: account.id, label: account.description },
+      });
       res.json(201, account);
     });
 
@@ -75,8 +92,17 @@ export class AccountsReceivableController extends BaseRouter {
       ...authenticated,
       async (req: Request, res: Response) => {
         const payload = parseBody(saveAccountReceivableSchema, req.body);
-        await this.findOwnedAccount(req.params.id, req.restaurantId!);
+        const before = await this.findOwnedAccount(req.params.id, req.restaurantId!);
         const account = await this.accountReceivableRepository.update(req.params.id, payload);
+        // specs/0241 REQ-1/REQ-5 — só os campos que mudaram; sem mudança, sem registro.
+        recordAudit(req, {
+          area: 'financeiro',
+          action: 'accounts_receivable.updated',
+          description: `Editou a conta a receber "${account.description}"`,
+          target: { type: 'account_receivable', id: account.id, label: account.description },
+          changes: diffFields(before as unknown as Record<string, unknown>, payload, ACCOUNT_RECEIVABLE_AUDIT_FIELDS),
+          onlyIfChanged: true,
+        });
         res.json(200, account);
       },
     );
@@ -104,7 +130,33 @@ export class AccountsReceivableController extends BaseRouter {
             });
           }
         }
+        // specs/0241 REQ-1.
+        recordAudit(req, {
+          area: 'financeiro',
+          action: 'accounts_receivable.received',
+          description: `Recebeu a conta "${existingAccount.description}" (${formatAuditValue(receivedValue, 'money')})`,
+          target: { type: 'account_receivable', id: existingAccount.id, label: existingAccount.description },
+        });
         res.json(200, account);
+      },
+    );
+
+    // specs/0242 REQ-3/REQ-4 — exclui só conta em aberto (paga/recebida tem efeito no caixa e no histórico).
+    application.del(
+      '/restaurants/me/accounts-receivable/:id',
+      ...authenticated,
+      async (req: Request, res: Response) => {
+        const account = await this.findOwnedAccount(req.params.id, req.restaurantId!);
+        if (account.status !== 'aberto' || !(await this.accountReceivableRepository.deleteIfOpen(account.id))) {
+          throw new ConflictError('Só é possível excluir conta em aberto');
+        }
+        recordAudit(req, {
+          area: 'financeiro',
+          action: 'accounts_receivable.deleted',
+          description: `Excluiu a conta a receber "${account.description}" (${formatAuditValue(account.value, 'money')}, venc. ${new Date(account.dueDate).toLocaleDateString('pt-BR', { timeZone: 'UTC' })})`,
+          target: { type: 'accounts_receivable', id: account.id, label: account.description },
+        });
+        res.send(204);
       },
     );
   }

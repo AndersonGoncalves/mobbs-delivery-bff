@@ -27,6 +27,7 @@ import type { IPlatformConfigRepository } from '../../platform-config/domain/pla
 import { IFiscalConfigRepository } from '../../fiscal-integration/domain/repositories/fiscal-config.repository.interface';
 import { OrdersController, describeOrderItemsForMercadoPago } from './orders.controller';
 import { environment } from '../../../shared/config/environment';
+import { configureAuditRecorder } from '../../audit-log/domain/audit-recorder';
 
 // specs/0101-integracao-asaas (fase 1) — `tryChargeOrderPixViaAsaas`/`tryRefundOrderPixViaAsaas`
 // instanciam `AsaasClient` direto (não injetado via construtor, diferente dos repositórios),
@@ -53,6 +54,7 @@ type FakeRequest = Partial<Pick<Request, 'params' | 'body' | 'query'>> & {
   user?: { uid: string; email?: string };
   restaurantId?: string;
   operatorRole?: string;
+  operatorName?: string;
   operatorId?: string;
 };
 type FakeResponse = Pick<Response, 'json'>;
@@ -4409,6 +4411,37 @@ describe('OrdersController', () => {
       await expect(
         runOperatorChain(routes2['POST /restaurants/me/orders/:id/payment/refund-resolved'], { restaurantId: 'r-1', params: { id: 'o-1' } }, { json: jest.fn() }),
       ).rejects.toThrow('Este pedido não tem estorno pendente');
+    });
+  });
+
+  // specs/0241 AC-1 — cancelamento pelo operador fica no registro de atividades, com quem e o motivo.
+  describe('specs/0241: registro de atividades', () => {
+    afterEach(() => configureAuditRecorder(null));
+
+    it('AC-1: cancelar grava quem cancelou, o pedido e o motivo', async () => {
+      const create = jest.fn().mockResolvedValue(undefined);
+      configureAuditRecorder({ create, list: jest.fn() });
+      const { routes } = setup({
+        orderRepository: {
+          findById: jest.fn().mockResolvedValue(buildOrder({ status: 'confirmado', orderNumber: 45, total: 52.9, paymentMethod: 'pix' })),
+          updateStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'cancelado', orderNumber: 45 })),
+        },
+      });
+
+      await runOperatorChain(
+        routes['PATCH /restaurants/me/orders/:id/cancel'],
+        { restaurantId: 'r-1', operatorId: 'op-9', operatorRole: 'financeiro', operatorName: 'Caixa Ana', params: { id: 'o-1' }, body: { reason: 'cliente desistiu' } },
+        { json: jest.fn() },
+      );
+
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({
+        actor: expect.objectContaining({ operatorId: 'op-9', name: 'Caixa Ana', role: 'financeiro' }),
+        area: 'pedidos',
+        action: 'order.cancelled',
+        description: 'Cancelou o pedido #45 (R$\u00a052,90, Pix)',
+        reason: 'cliente desistiu',
+        target: { type: 'order', id: 'o-1', label: 'Pedido #45' },
+      }));
     });
   });
 });

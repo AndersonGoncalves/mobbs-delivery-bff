@@ -59,6 +59,7 @@ describe('AutoPrintController', () => {
     const restaurantRepository: Partial<IRestaurantRepository> = {
       findById: jest.fn().mockResolvedValue(buildRestaurant()),
       regenerateAutoPrintApiKey: jest.fn().mockResolvedValue(buildRestaurant({ autoPrintApiKey: 'new-key' })),
+      touchAutoPrintPoll: jest.fn().mockResolvedValue(undefined),
       ...overrides.restaurantRepository,
     };
     const customerRepository: Partial<ICustomerRepository> = {
@@ -292,6 +293,56 @@ describe('AutoPrintController', () => {
           { json: jest.fn(), send: jest.fn() },
         ),
       ).rejects.toThrow();
+    });
+  });
+
+  // specs/0239 — hora da consulta do bridge (REQ-1/AC-1) e estado da impressão pra bolinha do menu (REQ-2).
+  describe('specs/0239: indicador da impressão automática', () => {
+    it('AC-1: várias consultas seguidas do bridge gravam a hora uma vez só (trava de 1 min)', async () => {
+      const { restaurantRepository, routes } = setup();
+      const handlers = routes['GET /restaurants/me/print-queue/pending'];
+      for (let poll = 0; poll < 5; poll++) {
+        await runBridgeChain(handlers, { restaurantId: 'r-1' }, { json: jest.fn(), send: jest.fn() });
+      }
+      expect(restaurantRepository.touchAutoPrintPoll).toHaveBeenCalledTimes(1);
+      expect(restaurantRepository.touchAutoPrintPoll).toHaveBeenCalledWith('r-1', expect.any(String));
+    });
+
+    it('AC-2: ligada, bridge consultou agora e nada atrasado -> ok', async () => {
+      const { routes } = setup({
+        orderRepository: { findPendingAutoPrint: jest.fn().mockResolvedValue([]) },
+        restaurantRepository: {
+          findById: jest.fn().mockResolvedValue(buildRestaurant({ isActive: true, autoPrintLastPolledAt: new Date().toISOString() })),
+        },
+      });
+      const json = jest.fn();
+      await runOperatorChain(routes['GET /restaurants/me/auto-print/status'], { restaurantId: 'r-1', operatorRole: 'financeiro' }, { json, send: jest.fn() });
+      expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ state: 'ok', latePendingCount: 0 }));
+    });
+
+    it('AC-3: pedido confirmado há 3 min sem imprimir, bridge consultando -> late', async () => {
+      const confirmedAt = new Date(Date.now() - 3 * 60_000).toISOString();
+      const { routes } = setup({
+        orderRepository: {
+          findPendingAutoPrint: jest.fn().mockResolvedValue([buildOrder({ statusHistory: [{ status: 'confirmado', changedAt: confirmedAt }] })]),
+        },
+        restaurantRepository: {
+          findById: jest.fn().mockResolvedValue(buildRestaurant({ isActive: true, autoPrintLastPolledAt: new Date().toISOString() })),
+        },
+      });
+      const json = jest.fn();
+      await runOperatorChain(routes['GET /restaurants/me/auto-print/status'], { restaurantId: 'r-1', operatorRole: 'dono' }, { json, send: jest.fn() });
+      expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ state: 'late', latePendingCount: 1 }));
+    });
+
+    it('AC-6: desligada -> off, sem consultar a fila', async () => {
+      const { orderRepository, routes } = setup({
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ autoPrintEnabled: false })) },
+      });
+      const json = jest.fn();
+      await runOperatorChain(routes['GET /restaurants/me/auto-print/status'], { restaurantId: 'r-1', operatorRole: 'dono' }, { json, send: jest.fn() });
+      expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ state: 'off' }));
+      expect(orderRepository.findPendingAutoPrint).not.toHaveBeenCalled();
     });
   });
 });

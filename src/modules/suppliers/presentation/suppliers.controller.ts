@@ -1,11 +1,17 @@
 import type { Request, Response, Server } from 'restify';
-import { NotFoundError } from 'restify-errors';
+import { ConflictError, NotFoundError } from 'restify-errors';
 
 import { BaseRouter } from '../../../shared/router/base.router';
 import { parseBody } from '../../../shared/http/validate';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
 import { requireOperatorRole } from '../../../shared/http/require-operator-role.middleware';
 import { ISupplierRepository } from '../domain/repositories/supplier.repository.interface';
+import { recordAudit } from '../../audit-log/domain/audit-recorder';
+
+/** specs/0242 — o que impede excluir um fornecedor (pedido de compra ou conta a pagar ligados a ele). */
+export interface SupplierUsageCheck {
+  existsBySupplier(restaurantId: string, supplierId: string): Promise<boolean>;
+}
 import { saveSupplierSchema, setSupplierActiveSchema } from './supplier.schemas';
 
 type AsyncHandler = (req: Request, res: Response) => Promise<void>;
@@ -18,6 +24,8 @@ export class SuppliersController extends BaseRouter {
   constructor(
     private readonly supplierRepository: ISupplierRepository,
     private readonly restaurantOperatorMiddleware: AsyncHandler,
+    // specs/0242 — pedidos de compra e contas a pagar que referenciam o fornecedor.
+    private readonly supplierUsageChecks: SupplierUsageCheck[] = [],
   ) {
     super();
   }
@@ -62,6 +70,25 @@ export class SuppliersController extends BaseRouter {
         res.json(200, supplier);
       },
     );
+
+    // specs/0242 REQ-3/REQ-4 — só fornecedor sem pedido de compra nem conta a pagar ligados (o histórico nunca perde
+    // a referência); com vínculo, a orientação é desativar.
+    application.del('/restaurants/me/suppliers/:id', ...authenticated, async (req: Request, res: Response) => {
+      const supplier = await this.findOwnedSupplier(req.params.id, req.restaurantId!);
+      for (const check of this.supplierUsageChecks) {
+        if (await check.existsBySupplier(req.restaurantId!, supplier.id)) {
+          throw new ConflictError('Este fornecedor tem pedidos de compra ou contas a pagar. Desative-o em vez de excluir.');
+        }
+      }
+      await this.supplierRepository.delete(supplier.id);
+      recordAudit(req, {
+        area: 'financeiro',
+        action: 'supplier.deleted',
+        description: `Excluiu o fornecedor "${supplier.name}"${supplier.document ? ` (${supplier.document})` : ''}`,
+        target: { type: 'supplier', id: supplier.id, label: supplier.name },
+      });
+      res.send(204);
+    });
   }
 
   private async findOwnedSupplier(id: string, restaurantId: string) {

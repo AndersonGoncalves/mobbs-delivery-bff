@@ -125,6 +125,9 @@ import { CustomerMongooseRepository } from './modules/customers/infra/repositori
 import { BlockedCustomerMongooseRepository } from './modules/customer-blocking/infra/repositories/blocked-customer.mongoose.repository';
 import { CustomerBlockingController } from './modules/customer-blocking/presentation/customer-blocking.controller';
 import { AutoPrintController } from './modules/auto-print/presentation/auto-print.controller';
+import { AuditLogController } from './modules/audit-log/presentation/audit-log.controller';
+import { AuditEventMongooseRepository } from './modules/audit-log/infra/repositories/audit-event.mongoose.repository';
+import { configureAuditRecorder } from './modules/audit-log/domain/audit-recorder';
 import { buildPrintApiKeyMiddleware } from './shared/http/print-api-key.middleware';
 import { TotemController } from './modules/totem/presentation/totem.controller';
 import { OperatorDraftsController } from './modules/operator-drafts/presentation/operator-drafts.controller';
@@ -277,6 +280,7 @@ const cashRegisterRepository = new CashRegisterMongooseRepository();
 const rawMaterialRepository = new RawMaterialMongooseRepository();
 const stockMovementRepository = new StockMovementMongooseRepository();
 const purchaseOrderRepository = new PurchaseOrderMongooseRepository();
+const accountPayableRepository = new AccountPayableMongooseRepository();
 const receivePurchaseOrderService = new ReceivePurchaseOrderService(
   purchaseOrderRepository,
   rawMaterialRepository,
@@ -518,6 +522,10 @@ const ordersController = new OrdersController(
   fiscalConfigRepository,
 );
 
+// specs/0241 — registro de atividades (quem fez o quê), gravado pelas rotas via `recordAudit`.
+const auditEventRepository = new AuditEventMongooseRepository();
+configureAuditRecorder(auditEventRepository);
+
 server
   .bootstrap([
     new SupportController(
@@ -541,6 +549,8 @@ server
     // specs/0105-modulo-ajuda-retaguarda — manual de ajuda da retaguarda.
     new HelpArticleController(new HelpArticleMongooseRepository(), restaurantOperatorMiddleware),
     new RestaurantsController(restaurantRepository, restaurantOperatorMiddleware),
+    // specs/0241 REQ-7 — relatório "Atividades" (só o dono).
+    new AuditLogController(auditEventRepository, restaurantOperatorMiddleware),
     new RestaurantSignupController(
       restaurantRepository,
       restaurantOperatorRepository,
@@ -594,7 +604,6 @@ server
       restaurantOperatorMiddleware,
       stockMovementRepository,
       rawMaterialRepository,
-      platformConfigRepository,
     ),
     // specs/0174-pdv-extensao-chrome-lateral — dois rascunhos de pedido sincronizados entre a
     // extensão Chrome e o PDV web, restritos a Dono/Gerente/Caixa (REQ-5), e finalização
@@ -768,7 +777,7 @@ server
     new CustomerBalanceController(customerBalanceService, restaurantRepository),
     new CustomerPaymentMethodsController(customerRepository, restaurantRepository, orderRepository, restaurantOperatorMiddleware),
     new WhatsAppConnectionController(whatsAppConnectionService, restaurantOperatorMiddleware),
-    new AccountsPayableController(new AccountPayableMongooseRepository(), cashRegisterRepository, restaurantOperatorMiddleware),
+    new AccountsPayableController(accountPayableRepository, cashRegisterRepository, restaurantOperatorMiddleware),
     new AccountsReceivableController(new AccountReceivableMongooseRepository(), cashRegisterRepository, restaurantOperatorMiddleware),
     new CashRegisterController(cashRegisterRepository, orderRepository, cashRegisterService, restaurantOperatorMiddleware, restaurantOperatorRepository),
     new TableServiceController(
@@ -786,7 +795,8 @@ server
       // specs/0202-emissao-fiscal-pedidos-mesa.
       fiscalEmissionService,
     ),
-    new SuppliersController(new SupplierMongooseRepository(), restaurantOperatorMiddleware),
+    // specs/0242 — exclusão só sem pedido de compra nem conta a pagar ligados.
+    new SuppliersController(new SupplierMongooseRepository(), restaurantOperatorMiddleware, [purchaseOrderRepository, accountPayableRepository]),
     new MotoboysController(new MotoboyMongooseRepository(), restaurantOperatorMiddleware),
     new PurchaseOrdersController(purchaseOrderRepository, receivePurchaseOrderService, restaurantOperatorMiddleware, rawMaterialRepository, productRepository, new SupplierMongooseRepository()),
     new CouponsController(couponRepository, orderRepository, restaurantOperatorMiddleware),

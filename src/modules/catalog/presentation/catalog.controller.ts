@@ -6,6 +6,9 @@ import { BaseRouter } from '../../../shared/router/base.router';
 import { parseBody } from '../../../shared/http/validate';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
 import { requireOperatorRole } from '../../../shared/http/require-operator-role.middleware';
+import { diffFields, recordAudit } from '../../audit-log/domain/audit-recorder';
+import { IAuditChange } from '../../audit-log/domain/entities/audit-event.entity';
+import { MENU_CATEGORY_AUDIT_FIELDS, PRODUCT_AUDIT_FIELDS, stripIds } from './catalog-audit-fields';
 import { IAdditionalGroupTemplateRepository } from '../../additional-group-templates/domain/repositories/additional-group-template.repository.interface';
 import { IOrderRepository } from '../../orders/domain/repositories/order.repository.interface';
 import { IMenuCategory } from '../domain/entities/menu-category.entity';
@@ -276,6 +279,10 @@ export class CatalogController extends BaseRouter {
     application.post('/restaurants/me/menu-categories', ...authenticated, async (req: Request, res: Response) => {
       const { name } = parseBody(menuCategoryNameSchema, req.body);
       const category = await this.menuCategoryRepository.create(req.restaurantId!, name);
+      recordAudit(req, {
+        area: 'cardapio', action: 'menu_category.created', description: `Criou a categoria "${category.name}"`,
+        target: { type: 'menu_category', id: category.id, label: category.name },
+      });
       res.json(201, category);
     });
 
@@ -284,8 +291,14 @@ export class CatalogController extends BaseRouter {
       ...authenticated,
       async (req: Request, res: Response) => {
         const input = parseBody(menuCategoryUpdateSchema, req.body);
-        await this.findOwnedMenuCategory(req.params.id, req.restaurantId!);
+        const before = await this.findOwnedMenuCategory(req.params.id, req.restaurantId!);
         const category = await this.menuCategoryRepository.update(req.params.id, input);
+        recordAudit(req, {
+          area: 'cardapio', action: 'menu_category.updated', description: `Editou a categoria "${category.name}"`,
+          target: { type: 'menu_category', id: category.id, label: category.name },
+          changes: diffFields(before as unknown as Record<string, unknown>, input, MENU_CATEGORY_AUDIT_FIELDS),
+          onlyIfChanged: true,
+        });
         res.json(200, category);
       },
     );
@@ -296,8 +309,15 @@ export class CatalogController extends BaseRouter {
       ...authenticated,
       async (req: Request, res: Response) => {
         const { isActive } = parseBody(setMenuCategoryActiveSchema, req.body);
-        await this.findOwnedMenuCategory(req.params.id, req.restaurantId!);
+        const before = await this.findOwnedMenuCategory(req.params.id, req.restaurantId!);
         const category = await this.menuCategoryRepository.setActive(req.params.id, isActive);
+        if (before.isActive !== isActive) {
+          recordAudit(req, {
+            area: 'cardapio', action: isActive ? 'menu_category.activated' : 'menu_category.deactivated',
+            description: `${isActive ? 'Ativou' : 'Desativou'} a categoria "${before.name}"`,
+            target: { type: 'menu_category', id: before.id, label: before.name },
+          });
+        }
         res.json(200, category);
       },
     );
@@ -337,6 +357,10 @@ export class CatalogController extends BaseRouter {
       const payload = parseBody(saveProductSchema, req.body);
       await this.rejectForeignAdditionalReferences(req.restaurantId!, payload.additionalGroups);
       const product = await this.productRepository.create(req.restaurantId!, payload);
+      recordAudit(req, {
+        area: 'cardapio', action: 'product.created', description: `Criou o produto "${product.name}"`,
+        target: { type: 'product', id: product.id, label: product.name },
+      });
       res.json(201, product);
     });
 
@@ -345,6 +369,12 @@ export class CatalogController extends BaseRouter {
       const existing = await this.findOwnedProduct(req.params.id, req.restaurantId!);
       await this.rejectForeignAdditionalReferences(req.restaurantId!, payload.additionalGroups);
       const product = await this.productRepository.update(req.params.id, payload);
+      recordAudit(req, {
+        area: 'cardapio', action: 'product.updated', description: `Editou o produto "${product.name}"`,
+        target: { type: 'product', id: product.id, label: product.name },
+        changes: await this.productAuditChanges(existing, payload, Object.keys((req.body ?? {}) as object)),
+        onlyIfChanged: true,
+      });
       // specs/0109-galeria-fotos-produto REQ-13 — foto removida da galeria só é apagada do S3 se
       // nenhum outro produto do restaurante ainda a referencia (checado antes de cada exclusão).
       if (payload.images !== undefined) {
@@ -395,8 +425,15 @@ export class CatalogController extends BaseRouter {
       ...authenticated,
       async (req: Request, res: Response) => {
         const { isAvailable } = parseBody(setProductAvailableSchema, req.body);
-        await this.findOwnedProduct(req.params.id, req.restaurantId!);
+        const before = await this.findOwnedProduct(req.params.id, req.restaurantId!);
         const product = await this.productRepository.setAvailable(req.params.id, isAvailable);
+        if (before.isAvailable !== isAvailable) {
+          recordAudit(req, {
+            area: 'cardapio', action: isAvailable ? 'product.enabled' : 'product.disabled',
+            description: `${isAvailable ? 'Ligou' : 'Desligou'} o produto "${before.name}"`,
+            target: { type: 'product', id: before.id, label: before.name },
+          });
+        }
         res.json(200, product);
       },
     );
@@ -421,6 +458,12 @@ export class CatalogController extends BaseRouter {
         createdBy: req.user?.uid,
       });
       const updatedProduct = await this.findOwnedProduct(product.id, req.restaurantId!);
+      recordAudit(req, {
+        area: 'cardapio', action: 'product.stock_adjusted',
+        description: `Ajustou o estoque de "${product.name}" (${type} de ${quantity}): ${product.stockQuantity ?? 0} → ${updatedProduct.stockQuantity ?? 0}`,
+        target: { type: 'product', id: product.id, label: product.name },
+        reason,
+      });
       res.json(201, { product: updatedProduct, movement });
     });
 
@@ -470,6 +513,10 @@ export class CatalogController extends BaseRouter {
       // cada foto checada individualmente contra uso por outro produto antes de apagar do S3.
       const allImages = product.images ?? (product.imageUrl ? [product.imageUrl] : []);
       await Promise.all(allImages.map((url) => this.deleteProductImageIfUnused(url, req.restaurantId!, product.id)));
+      recordAudit(req, {
+        area: 'cardapio', action: 'product.deleted', description: `Excluiu o produto "${product.name}"`,
+        target: { type: 'product', id: product.id, label: product.name },
+      });
       res.send(204);
     });
 
@@ -482,8 +529,43 @@ export class CatalogController extends BaseRouter {
         throw new ConflictError('Categoria tem produtos cadastrados e não pode ser excluída');
       }
       await this.menuCategoryRepository.remove(category.id);
+      recordAudit(req, {
+        area: 'cardapio', action: 'menu_category.deleted', description: `Excluiu a categoria "${category.name}"`,
+        target: { type: 'menu_category', id: category.id, label: category.name },
+      });
       res.send(204);
     });
+  }
+
+  /**
+   * specs/0241 — campos alterados do produto (antes → depois). Grupos de adicionais ficam fora (estrutura grande, só
+   * vira "alterado"); a categoria aparece pelo nome, não pelo id.
+   */
+  private async productAuditChanges(before: IProduct, parsed: Record<string, unknown>, sentKeys: string[]): Promise<IAuditChange[]> {
+    // Só o que veio no corpo: o schema completa defaults (`tracksStock`, `unit`) que não são alteração do operador.
+    const payload = Object.fromEntries(Object.entries(parsed).filter(([key]) => sentKeys.includes(key)));
+    const { additionalGroups, images, ...simple } = payload;
+    const changes = diffFields(before as unknown as Record<string, unknown>, simple, PRODUCT_AUDIT_FIELDS);
+    const categoryChange = changes.find((change) => change.field === 'menuCategoryId');
+    if (categoryChange) {
+      const [from, to] = await Promise.all([
+        this.menuCategoryRepository.findById(before.menuCategoryId),
+        this.menuCategoryRepository.findById(String(simple.menuCategoryId)),
+      ]);
+      categoryChange.from = from?.name ?? categoryChange.from;
+      categoryChange.to = to?.name ?? categoryChange.to;
+    }
+    if (images !== undefined) {
+      const beforeImages = before.images ?? (before.imageUrl ? [before.imageUrl] : []);
+      const afterImages = images as string[];
+      if (JSON.stringify(beforeImages) !== JSON.stringify(afterImages)) {
+        changes.push({ field: 'images', label: 'Fotos', from: `${beforeImages.length} foto(s)`, to: `${afterImages.length} foto(s)` });
+      }
+    }
+    if (additionalGroups !== undefined && JSON.stringify(stripIds(before.additionalGroups)) !== JSON.stringify(stripIds(additionalGroups))) {
+      changes.push({ field: 'additionalGroups', label: 'Grupos de adicionais', from: `${before.additionalGroups?.length ?? 0} grupo(s)`, to: `${(additionalGroups as unknown[]).length} grupo(s) (alterados)` });
+    }
+    return changes;
   }
 
   private async findOwnedMenuCategory(id: string, restaurantId: string): Promise<IMenuCategory> {

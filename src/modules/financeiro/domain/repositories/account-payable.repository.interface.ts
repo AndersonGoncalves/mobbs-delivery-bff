@@ -28,4 +28,8 @@ export interface IAccountPayableRepository {
   update(id: string, input: AccountPayableInput): Promise<IAccountPayable>;
   /** REQ-2 — `paidValue` pode diferir do `value` original (juros/desconto). */
   markAsPaid(id: string, paidValue: number, paidAt: Date): Promise<IAccountPayable>;
+  /** specs/0242 REQ-3 — exclui só se ainda `aberto` (condição no próprio delete, sem corrida com "pagar"). */
+  deleteIfOpen(id: string): Promise<boolean>;
+  /** specs/0242 — fornecedor com conta a pagar ligada não pode ser excluído. */
+  existsBySupplier(restaurantId: string, supplierId: string): Promise<boolean>;
 }

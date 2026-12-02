@@ -10,8 +10,9 @@ import type { IPlatformConfigRepository } from '../domain/platform-config.reposi
  * próprio switch (antes era um switch único, `cnpjIntegrationsEnabled`, specs/0201).
  *
  * (ajuste 10/11/2026, pedido explícito do usuário) — mesmo endpoint também devolve
- * `kdsAppEnabled`/`comandaAppEnabled`/`totemAppEnabled`, pros respectivos apps (mobbs-delivery-kds/
- * -comanda/-totem) se autoverificarem no boot, mesmo princípio dos switches acima.
+ * `kdsAppEnabled`/`comandaAppEnabled`/`totemAppEnabled`. Correção (02/12/2026, pedido explícito do usuário): esses
+ * três controlam só o menu da retaguarda (lançamento e tag "Novo") — os apps não consultam o switch e a API não
+ * bloqueia as rotas deles; um KDS/Comanda/Totem já instalado continua funcionando com o switch desligado.
  *
  * (ajuste 11/11/2026, pedido explícito do usuário) — mais um campo, `instagramAutomationEnabled`,
  * usado pelo menu lateral da retaguarda (`nav-items.tsx`) pra liberar "Automação Instagram".

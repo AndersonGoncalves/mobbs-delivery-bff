@@ -5,6 +5,7 @@ import { BaseRouter } from '../../../shared/router/base.router';
 import { parseBody } from '../../../shared/http/validate';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
 import { requireOperatorRole } from '../../../shared/http/require-operator-role.middleware';
+import { AuditFieldSpec, diffFields, recordAudit } from '../../audit-log/domain/audit-recorder';
 import { IOrderRepository } from '../../orders/domain/repositories/order.repository.interface';
 import { validateCoupon } from '../domain/services/coupon-validator';
 import { ICoupon } from '../domain/entities/coupon.entity';
@@ -32,6 +33,19 @@ type AsyncHandler = (req: Request, res: Response) => Promise<void>;
  * estoque/compras/pedidos). A rota de validação do cliente não leva `requireOperatorRole` — quem
  * chama não é operador nenhum.
  */
+/** specs/0241 — rótulos do registro de atividades (valores em reais; `discountValue` é % ou R$ conforme o tipo). */
+const COUPON_AUDIT_FIELDS: Record<string, AuditFieldSpec> = {
+  code: 'Código',
+  discountType: 'Tipo de desconto',
+  discountValue: 'Valor do desconto',
+  minOrderValue: { label: 'Pedido mínimo', format: 'money' },
+  validFrom: 'Válido a partir de',
+  validUntil: 'Válido até',
+  usageLimit: 'Limite de usos',
+  usageLimitPerCustomer: 'Limite por cliente',
+  isActive: 'Ativo',
+};
+
 export class CouponsController extends BaseRouter {
   constructor(
     private readonly couponRepository: ICouponRepository,
@@ -58,14 +72,24 @@ export class CouponsController extends BaseRouter {
     application.post('/restaurants/me/coupons', ...authenticated, async (req: Request, res: Response) => {
       const payload = this.normalizeInput(parseBody(saveCouponSchema, req.body));
       const coupon = await this.couponRepository.create(req.restaurantId!, payload);
+      recordAudit(req, {
+        area: 'marketing', action: 'coupon.created', description: `Criou o cupom "${coupon.code}"`,
+        target: { type: 'coupon', id: coupon.id, label: coupon.code },
+      });
       res.json(201, coupon);
     });
 
     // REQ-1 (editar/desativar — `isActive` faz parte do mesmo corpo, ver `coupons.schemas.ts`).
     application.put('/restaurants/me/coupons/:id', ...authenticated, async (req: Request, res: Response) => {
       const payload = this.normalizeInput(parseBody(saveCouponSchema, req.body));
-      await this.findOwnedCoupon(req.params.id, req.restaurantId!);
+      const before = await this.findOwnedCoupon(req.params.id, req.restaurantId!);
       const coupon = await this.couponRepository.update(req.params.id, payload);
+      recordAudit(req, {
+        area: 'marketing', action: 'coupon.updated', description: `Editou o cupom "${coupon.code}"`,
+        target: { type: 'coupon', id: coupon.id, label: coupon.code },
+        changes: diffFields(before as unknown as Record<string, unknown>, payload as unknown as Record<string, unknown>, COUPON_AUDIT_FIELDS),
+        onlyIfChanged: true,
+      });
       res.json(200, coupon);
     });
 

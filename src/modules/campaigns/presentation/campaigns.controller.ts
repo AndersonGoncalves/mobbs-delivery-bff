@@ -5,6 +5,7 @@ import { BaseRouter } from '../../../shared/router/base.router';
 import { parseBody } from '../../../shared/http/validate';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
 import { requireOperatorRole } from '../../../shared/http/require-operator-role.middleware';
+import { recordAudit } from '../../audit-log/domain/audit-recorder';
 import { generateCampaignCode } from '../domain/campaign-links';
 import { ICampaignOptOutRepository } from '../domain/repositories/campaign-opt-out.repository.interface';
 import { ICampaignRepository } from '../domain/repositories/campaign.repository.interface';
@@ -34,7 +35,8 @@ export class CampaignsController extends BaseRouter {
     const authenticated: AsyncHandler[] = [
       firebaseAuthMiddleware,
       this.restaurantOperatorMiddleware,
-      requireOperatorRole('dono', 'gerente'),
+      // specs/0240 REQ-5 — disparo em massa pode levar ao bloqueio do número da loja no WhatsApp: só o dono.
+      requireOperatorRole('dono'),
     ];
 
     // REQ-1/REQ-4 — cria a campanha e dispara o envio em segundo plano (sem aguardar, ver
@@ -49,6 +51,11 @@ export class CampaignsController extends BaseRouter {
       });
       this.campaignDispatchService.dispatch(campaign.id).catch((error) => {
         console.error(`[campaigns] dispatch da campanha ${campaign.id} falhou:`, error);
+      });
+      const preview = payload.message.length > 80 ? `${payload.message.slice(0, 79)}…` : payload.message;
+      recordAudit(req, {
+        area: 'marketing', action: 'campaign.sent', description: `Disparou uma campanha de WhatsApp: "${preview}"`,
+        target: { type: 'campaign', id: campaign.id, label: campaign.campaignCode ?? campaign.id },
       });
       res.json(201, campaign);
     });

@@ -165,6 +165,8 @@ export interface IRestaurantRepository {
    * bridge (`X-Print-Api-Key`); usado pelo middleware de autenticação do bridge, não por operador
    * logado. */
   findByAutoPrintApiKey(apiKey: string): Promise<IRestaurant | null>;
+  /** specs/0239 REQ-1 — grava a hora da última consulta do bridge à fila de impressão. */
+  touchAutoPrintPoll(id: string, polledAt: string): Promise<void>;
 
   /** specs/0140-confirmacao-automatica-pix REQ-1b — mesmo raciocínio de
    * `regenerateAutoPrintApiKey`: gera e grava uma chave nova, fora de `RestaurantProfileUpdate`
