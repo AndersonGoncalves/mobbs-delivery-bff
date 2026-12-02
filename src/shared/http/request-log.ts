@@ -67,3 +67,28 @@ export function registerWebhookRequestLog(application: Server): void {
     }
   });
 }
+
+/**
+ * specs/0245 REQ-1/REQ-2 — erros de regra das ações (fora de `/webhooks/`, que já têm a linha própria acima):
+ * 400 (validação/regra), 403 (permissão), 409 (conflito de estado) e 422. 401/404/429 ficam de fora (sessão expirada,
+ * rota inexistente e robôs são ruído). Mesmas regras de privacidade: sem query string, corpo nem cabeçalhos.
+ */
+const LOGGED_ACTION_ERROR_STATUSES: ReadonlySet<number> = new Set([400, 403, 409, 422]);
+
+export function shouldLogActionError(path: string, statusCode: number): boolean {
+  return !isWebhookPath(path) && LOGGED_ACTION_ERROR_STATUSES.has(statusCode);
+}
+
+export function formatActionErrorLogLine(input: { method: string; path: string; statusCode: number; errorMessage?: string }): string {
+  const base = `[erro ${input.statusCode}] ${input.method} ${pathWithoutQuery(input.path)}`;
+  return input.errorMessage ? `${base} — ${sanitizeLogMessage(input.errorMessage)}` : base;
+}
+
+export function registerActionErrorLog(application: Server): void {
+  application.on('after', (req: Request, res: Response, _route: unknown, err?: Error) => {
+    const path = req.getPath();
+    if (!shouldLogActionError(path, res.statusCode)) return;
+    // eslint-disable-next-line no-console
+    console.warn(formatActionErrorLogLine({ method: req.method ?? 'GET', path, statusCode: res.statusCode, errorMessage: err?.message }));
+  });
+}

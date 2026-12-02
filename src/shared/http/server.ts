@@ -5,7 +5,7 @@ import { MongooseConnection } from '../database/mongoose.connection';
 import type { BaseRouter } from '../router/base.router';
 import { BUILD_VERSION } from '../../buildInfo';
 import { handleError } from './error.handler';
-import { registerWebhookRequestLog } from './request-log';
+import { registerActionErrorLog, registerWebhookRequestLog } from './request-log';
 
 export class Server {
   private readonly application: RestifyServer;
@@ -54,6 +54,8 @@ export class Server {
     this.application.on('restifyError', handleError);
     // specs/0215 T019 — 1 linha de log por chamada de webhook (chegou? qual status/erro?).
     registerWebhookRequestLog(this.application);
+    // specs/0245 — 1 linha por erro de regra das ações (400/403/409/422), pra casar o relato do QA com o log.
+    registerActionErrorLog(this.application);
   }
 
   /**

@@ -2,6 +2,12 @@ services:
   api:
     image: ghcr.io/andersongoncalves/mobbs-delivery-bff:${IMAGE_TAG:-latest}
     restart: always
+    # specs/0245 — rotação do log do container (antes sem limite: o do MongoDB chegou a 2,9 GB em produção).
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
     # 2026-10-21 — a EC2 (t3.micro, 908MiB de RAM, sem swap até então) travou por completo (não só
     # o container: systemd/journald/snapd pararam de responder aos próprios watchdogs, nginx teve
     # workers mortos por SIGKILL — assinatura clássica do OOM-killer do kernel) depois de um pico
@@ -116,6 +122,12 @@ services:
   mongo:
     image: mongo:7
     restart: always
+    # specs/0245 — rotação do log do container (antes sem limite: o do MongoDB chegou a 2,9 GB em produção).
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
     # O mongod (PID 1) não faz reap dos `mongosh` do healthcheck — viravam zumbis até esgotar o limite de processos.
     init: true
     # 2026-10-21 — mesmo raciocínio do `mem_limit` do `api` acima. `wiredTigerCacheSizeGB` fixo

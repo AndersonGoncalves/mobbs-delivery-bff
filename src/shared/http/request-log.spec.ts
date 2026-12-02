@@ -1,11 +1,14 @@
 import restify, { type Server } from 'restify';
-import { UnauthorizedError } from 'restify-errors';
+import { BadRequestError, ConflictError, ForbiddenError, UnauthorizedError } from 'restify-errors';
 import type { AddressInfo } from 'net';
 
 jest.mock('@sentry/node', () => ({ captureException: jest.fn() }));
 
 import { handleError } from './error.handler';
 import {
+  formatActionErrorLogLine,
+  registerActionErrorLog,
+  shouldLogActionError,
   formatServerErrorLogLine,
   formatWebhookLogLine,
   isWebhookPath,
@@ -61,6 +64,12 @@ describe('request-log — servidor Restify de verdade', () => {
     server.use(restify.plugins.bodyParser());
     server.on('restifyError', handleError);
     registerWebhookRequestLog(server);
+    registerActionErrorLog(server);
+    // specs/0245 — rotas de ação com erro de regra/permissão/conflito.
+    server.patch('/restaurants/me/orders/:id/cancel', (_req, _res, next) => next(new BadRequestError('Pedido não pode mais ser cancelado')));
+    server.del('/restaurants/me/accounts-payable/:id', (_req, _res, next) => next(new ConflictError('Só é possível excluir conta em aberto')));
+    server.put('/restaurants/me/slug', (_req, _res, next) => next(new ForbiddenError('Papel do operador não tem acesso a este módulo')));
+    server.get('/restaurants/me/private', (_req, _res, next) => next(new UnauthorizedError('Token ausente')));
     server.post('/webhooks/ok', (_req, res, next) => {
       res.send(200, { ok: true });
       return next();
@@ -140,5 +149,45 @@ describe('request-log — servidor Restify de verdade', () => {
     expect(res.status).toBe(200);
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(logged.filter((line) => line.startsWith('[webhook]'))).toEqual([]);
+  });
+
+  // specs/0245 AC-1 a AC-3 — erros de regra das ações (fora de /webhooks/).
+  it('AC-1: erro de regra (400) gera [erro 400] com método, caminho e mensagem, sem a query', async () => {
+    const res = await fetch(`${baseUrl}/restaurants/me/orders/o-1/cancel?x=SEGREDO-Q`, { method: 'PATCH' });
+    expect(res.status).toBe(400);
+    const lines = await waitForLog('[erro 400]');
+    expect(lines).toContainEqual('[erro 400] PATCH /restaurants/me/orders/o-1/cancel — Pedido não pode mais ser cancelado');
+    expect(lines.join('\n')).not.toContain('SEGREDO-Q');
+  });
+
+  it('AC-1: conflito (409) e permissão (403) também aparecem', async () => {
+    await fetch(`${baseUrl}/restaurants/me/accounts-payable/ap-1`, { method: 'DELETE' });
+    await fetch(`${baseUrl}/restaurants/me/slug`, { method: 'PUT' });
+    const lines = await waitForLog('[erro 403]');
+    expect(lines).toContainEqual('[erro 409] DELETE /restaurants/me/accounts-payable/ap-1 — Só é possível excluir conta em aberto');
+    expect(lines).toContainEqual('[erro 403] PUT /restaurants/me/slug — Papel do operador não tem acesso a este módulo');
+  });
+
+  it('AC-2: 401 e 404 fora de webhook não geram linha; AC-3: webhook não ganha linha [erro 4xx] duplicada', async () => {
+    await fetch(`${baseUrl}/restaurants/me/private`);
+    await fetch(`${baseUrl}/rota/que/nao/existe`);
+    await fetch(`${baseUrl}/webhooks/uber-direct/r9`, { method: 'POST' });
+    await waitForLog('/webhooks/uber-direct/r9');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(logged.filter((line) => line.startsWith('[erro 4'))).toEqual([]);
+  });
+});
+
+describe('request-log — erros das ações (specs/0245, funções puras)', () => {
+  it('só 400/403/409/422 fora de /webhooks/', () => {
+    expect(shouldLogActionError('/restaurants/me', 409)).toBe(true);
+    expect(shouldLogActionError('/restaurants/me', 401)).toBe(false);
+    expect(shouldLogActionError('/restaurants/me', 404)).toBe(false);
+    expect(shouldLogActionError('/restaurants/me', 429)).toBe(false);
+    expect(shouldLogActionError('/webhooks/mercadopago', 400)).toBe(false);
+  });
+
+  it('formata numa linha só, curta', () => {
+    expect(formatActionErrorLogLine({ method: 'PUT', path: '/x?token=t', statusCode: 422, errorMessage: 'a\n  b' })).toBe('[erro 422] PUT /x — a b');
   });
 });
