@@ -100,7 +100,18 @@ export class RestaurantsController extends BaseRouter {
         'autoPrintIntervalSeconds',
         'autoPrintMaxAgeMinutes',
       ]);
-      if (fields.length > 0 && fields.every((field) => autoPrintFields.has(field))) {
+      // specs/0131 REQ-9 (T020) — cashback/fidelidade é política comercial (vira desconto em todo
+      // pedido): só o dono, como cupons/promoções; gerente com "Acesso total" passa pelo próprio
+      // `requireOperatorRole`. Os demais campos do perfil seguem dono/gerente.
+      const ownerOnlyFields = new Set([
+        'cashbackPercent',
+        'loyaltyGoalOrders',
+        'loyaltyRewardValue',
+        'loyaltyMinOrderValue',
+      ]);
+      if (fields.some((field) => ownerOnlyFields.has(field))) {
+        await requireOperatorRole('dono')(req);
+      } else if (fields.length > 0 && fields.every((field) => autoPrintFields.has(field))) {
         await requireOperatorRole('dono', 'gerente', 'financeiro')(req);
       } else {
         await requireOperatorRole('dono', 'gerente')(req);

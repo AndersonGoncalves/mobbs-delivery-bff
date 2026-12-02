@@ -313,6 +313,47 @@ describe('RestaurantsController', () => {
       expect(repository.updateProfile).toHaveBeenCalledWith('1', { autoPrintEnabled: true });
     });
 
+    // specs/0131 REQ-9/AC-8 (T022) — cashback e fidelidade só pelo dono (ou gerente com "Acesso total").
+    describe('specs/0131 AC-8: cashback e fidelidade só pelo dono', () => {
+      const cashbackBody = { cashbackPercent: 5, loyaltyGoalOrders: 10, loyaltyRewardValue: 20, loyaltyMinOrderValue: 0 };
+
+      it.each([
+        ['cashbackPercent', { cashbackPercent: 30 }],
+        ['loyaltyGoalOrders', { loyaltyGoalOrders: 2 }],
+        ['loyaltyRewardValue', { loyaltyRewardValue: 100 }],
+        ['loyaltyMinOrderValue', { loyaltyMinOrderValue: 1 }],
+      ])('gerente sem acesso total recebe 403 ao salvar %s', async (_field, body) => {
+        const { repository, routes } = setup();
+
+        await expect(
+          routes['PUT /restaurants/me'][2]({ restaurantId: '1', operatorRole: 'gerente', body }, { json: jest.fn() }),
+        ).rejects.toMatchObject({ statusCode: 403 });
+        expect(repository.updateProfile).not.toHaveBeenCalled();
+      });
+
+      it('gerente sem acesso total continua salvando os outros campos do perfil', async () => {
+        const { repository, routes } = setup();
+
+        await routes['PUT /restaurants/me'][2](
+          { restaurantId: '1', operatorRole: 'gerente', body: { name: 'Novo nome' } },
+          { json: jest.fn() },
+        );
+
+        expect(repository.updateProfile).toHaveBeenCalledWith('1', { name: 'Novo nome' });
+      });
+
+      it.each([
+        ['dono', { operatorRole: 'dono' as const }],
+        ['gerente com acesso total', { operatorRole: 'gerente' as const, hasFullAccess: true }],
+      ])('%s salva cashback e fidelidade', async (_label, operator) => {
+        const { repository, routes } = setup();
+
+        await routes['PUT /restaurants/me'][2]({ restaurantId: '1', ...operator, body: cashbackBody }, { json: jest.fn() });
+
+        expect(repository.updateProfile).toHaveBeenCalledWith('1', cashbackBody);
+      });
+    });
+
     it('bloqueia Caixa ao alterar dados reservados a dono e gerente', async () => {
       const { repository, routes } = setup();
 
