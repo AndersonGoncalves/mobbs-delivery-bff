@@ -12,9 +12,10 @@
  *   ifoodIntegrationEnabled            menu iFood na retaguarda (visual só, sem enforcement no BFF)
  *   ninetyNineFoodIntegrationEnabled   menu 99Food na retaguarda (visual só, sem enforcement no BFF)
  *   keetaIntegrationEnabled            menu Keeta na retaguarda (visual só, sem enforcement no BFF)
- *   kdsAppEnabled                      app KDS (mobbs-delivery-kds)
- *   comandaAppEnabled                  app Comanda (mobbs-delivery-comanda)
- *   totemAppEnabled                    app Totem/Autoatendimento (mobbs-delivery-totem) —
+ *   kdsAppEnabled                      menu KDS na retaguarda (o app instalado não é bloqueado)
+ *   comandaAppEnabled                  menu Comanda na retaguarda (o app instalado não é bloqueado)
+ *   totemAppEnabled                    menu Autoatendimento na retaguarda (o totem instalado não é
+ *                                      bloqueado, desde 02/12/2026) —
  *                                      platform-wide, não confundir com `restaurant.totemEnabled`
  *                                      (por restaurante)
  *   instagramAutomationEnabled        item "Automação Instagram" no menu da retaguarda
