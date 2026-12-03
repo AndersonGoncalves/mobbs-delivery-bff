@@ -47,7 +47,8 @@ export interface CashClosingSummary {
   totalSales: number;
   /** `openingBalance` + entradas − saídas, sempre recalculado (nunca persistido). */
   calculatedBalance: number;
-  /** Sessão aberta: sempre `0` (ainda não fechou). Sessão fechada: `closingBalance` − `calculatedBalance`. */
+  /** Sessão aberta: sempre `0` (ainda não fechou). Sessão fechada: `closingBalance` − `session.expectedCash`
+   * (ou − `calculatedBalance`, em fechamento anterior ao QA B08). */
   difference: number;
   /** (achado real, pedido explícito do usuário) — mesmo recorte de `tableSales`/`deliverySales`
    * já usado em "Movimento do dia", agora também no histórico de fechamentos. */

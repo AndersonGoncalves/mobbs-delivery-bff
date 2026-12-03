@@ -17,6 +17,9 @@ export interface ICashRegisterSession {
   closedAt?: string;
   openingBalance: number;
   closingBalance?: number;
+  /** QA B08 — dinheiro esperado na gaveta, congelado no fechamento (abertura + movimentos em
+   * dinheiro). Ausente em fechamentos anteriores a esta regra, que mantêm a comparação com o saldo total. */
+  expectedCash?: number;
   status: CashRegisterStatus;
   openedBy?: string;
   closedBy?: string;

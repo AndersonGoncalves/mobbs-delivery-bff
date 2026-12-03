@@ -364,8 +364,9 @@ export class CashRegisterService implements ICashRegisterService {
     const closeTime = restaurant.cashRegisterAutoCloseTime || '04:00';
     if (now.getTime() < nextAutoCloseAt(new Date(session.openedAt), closeTime).getTime()) return;
 
-    const calculatedBalance = await this.cashRegisterRepository.getCalculatedBalance(session.id);
-    await this.cashRegisterRepository.close(session.id, calculatedBalance, AUTOMATIC_ACTOR, true);
+    // QA B08 — sem contagem física, o "contado" é o próprio dinheiro esperado (diferença zero).
+    const expectedCash = await this.cashRegisterRepository.getExpectedCash(session.id);
+    await this.cashRegisterRepository.close(session.id, expectedCash, AUTOMATIC_ACTOR, true);
   }
 
   async getBalanceByPaymentMethod(sessionId: string): Promise<CashBalanceByPaymentMethod> {
@@ -462,7 +463,10 @@ export class CashRegisterService implements ICashRegisterService {
     }
 
     const calculatedBalance = await this.cashRegisterRepository.getCalculatedBalance(sessionId);
-    const difference = session.closingBalance !== undefined ? session.closingBalance - calculatedBalance : 0;
+    // QA B08 — só o dinheiro é contado na gaveta. Fechamento antigo (sem `expectedCash`) mantém a conta de antes.
+    const difference = session.closingBalance !== undefined
+      ? Math.round((session.closingBalance - (session.expectedCash ?? calculatedBalance)) * 100) / 100
+      : 0;
 
     // Pedido explícito do usuário (follow-up, achado real 06/11/2026) — venda automática lançada
     // num caixa já fechado (`addAutomaticEntry`, caso 2 do cabeçalho daquele método) fica de fora

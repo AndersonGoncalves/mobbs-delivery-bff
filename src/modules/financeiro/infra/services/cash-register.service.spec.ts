@@ -65,6 +65,7 @@ describe('CashRegisterService (specs/0014-financeiro REQ-5, specs/0118-controle-
       listMovements: jest.fn().mockResolvedValue([]),
       listMovementsByOrder: jest.fn().mockResolvedValue([]),
       getCalculatedBalance: jest.fn().mockResolvedValue(100),
+      getExpectedCash: jest.fn().mockResolvedValue(100),
       ...overrides.cashRegisterRepository,
     };
     const restaurantRepository: Partial<IRestaurantRepository> = {
@@ -461,7 +462,7 @@ describe('CashRegisterService (specs/0014-financeiro REQ-5, specs/0118-controle-
     // dela), então cada sessão de teste precisa de um `openedAt` realista.
     const MONDAY_8AM_OPENED = '2026-10-12T11:00:00.000Z'; // segunda, 08:00 em Brasília
 
-    it('AC-2: fecha a sessão de HOJE de um restaurante elegível cujo horário já passou, com o saldo calculado', async () => {
+    it('AC-2: fecha a sessão de HOJE de um restaurante elegível cujo horário já passou, com o dinheiro esperado', async () => {
       const { service, cashRegisterRepository } = setup({
         restaurantRepository: {
           listAll: jest.fn().mockResolvedValue([
@@ -470,7 +471,7 @@ describe('CashRegisterService (specs/0014-financeiro REQ-5, specs/0118-controle-
         },
         cashRegisterRepository: {
           findPendingSessions: jest.fn().mockResolvedValue([buildSession({ businessDate: TODAY, openedAt: MONDAY_8AM_OPENED })]),
-          getCalculatedBalance: jest.fn().mockResolvedValue(123.45),
+          getExpectedCash: jest.fn().mockResolvedValue(123.45),
         },
       });
 
@@ -524,7 +525,7 @@ describe('CashRegisterService (specs/0014-financeiro REQ-5, specs/0118-controle-
         },
         cashRegisterRepository: {
           findPendingSessions: jest.fn().mockResolvedValue([buildSession({ businessDate: '2026-10-10', openedAt: '2026-10-10T21:00:00.000Z' })]),
-          getCalculatedBalance: jest.fn().mockResolvedValue(50),
+          getExpectedCash: jest.fn().mockResolvedValue(50),
         },
       });
 
@@ -544,7 +545,7 @@ describe('CashRegisterService (specs/0014-financeiro REQ-5, specs/0118-controle-
           },
           cashRegisterRepository: {
             findPendingSessions: jest.fn().mockResolvedValue([buildSession({ businessDate, openedAt })]),
-            getCalculatedBalance: jest.fn().mockResolvedValue(0),
+            getExpectedCash: jest.fn().mockResolvedValue(0),
           },
         });
       }
@@ -562,7 +563,7 @@ describe('CashRegisterService (specs/0014-financeiro REQ-5, specs/0118-controle-
         expect(cashRegisterRepository.close).not.toHaveBeenCalled();
       });
 
-      it('aberta 09:23 fecha às 04:00 do dia seguinte, com o saldo calculado', async () => {
+      it('aberta 09:23 fecha às 04:00 do dia seguinte, com o dinheiro esperado', async () => {
         const { service, cashRegisterRepository } = setup0400(OPENED_0923);
         await service.closeDueAutomaticSessions(new Date('2026-10-13T07:00:00.000Z')); // ter 04:00
         expect(cashRegisterRepository.close).toHaveBeenCalledWith('cr-1', 0, 'automatico', true);
@@ -864,6 +865,20 @@ describe('CashRegisterService (specs/0014-financeiro REQ-5, specs/0118-controle-
       expect(summary.balanceByPaymentMethod.cash).toBe(0);
       expect(summary.calculatedBalance).toBe(100);
       expect(summary.difference).toBe(0);
+    });
+
+    // QA B08
+    it('getClosingSummary compara o contado com o dinheiro esperado gravado; fechamento antigo mantém o saldo total', async () => {
+      const closedAt = '2026-09-09T09:13:56.000Z';
+      const summaryOf = (expectedCash?: number) => setup({
+        cashRegisterRepository: {
+          findById: jest.fn().mockResolvedValue(buildSession({ status: 'fechado', closedAt, closingBalance: 6, expectedCash })),
+          getCalculatedBalance: jest.fn().mockResolvedValue(12),
+        },
+      }).service.getClosingSummary('cr-1');
+
+      expect((await summaryOf(6)).difference).toBe(0);
+      expect((await summaryOf()).difference).toBe(-6);
     });
 
     it('sessão ainda aberta nunca tem lateMovements, mesmo com lançamentos recentes', async () => {

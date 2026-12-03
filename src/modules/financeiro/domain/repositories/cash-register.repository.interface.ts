@@ -14,7 +14,9 @@ export interface CloseCashRegisterResult {
   session: ICashRegisterSession;
   /** `openingBalance` + entradas − saídas, calculado sob demanda (nunca persistido). */
   calculatedBalance: number;
-  /** REQ-7 — `countedValue` (contado fisicamente) − `calculatedBalance`. */
+  /** QA B08 — dinheiro esperado na gaveta (abertura + movimentos em dinheiro), sem Pix/cartões. */
+  expectedCash: number;
+  /** REQ-7 — `countedValue` (contado fisicamente) − `expectedCash`. */
   difference: number;
   tableSales?: number;
   deliverySales?: number;
@@ -42,6 +44,8 @@ export interface ICashRegisterRepository {
   listMovementsByOrder(orderId: string): Promise<ICashMovementEntry[]>;
   /** REQ-7 — calcula o saldo (abertura + entradas − saídas) sem persistir nada. */
   getCalculatedBalance(sessionId: string): Promise<number>;
+  /** QA B08 — só a parte em dinheiro do saldo; movimento sem forma de pagamento conta como dinheiro. */
+  getExpectedCash(sessionId: string): Promise<number>;
   /** Fechamento sempre manual; campo legado permanece somente por compatibilidade histórica. */
   close(sessionId: string, countedValue: number, closedBy?: string, closedAutomatically?: boolean): Promise<CloseCashRegisterResult>;
   /** Ajuste explícito do usuário (02/11/2026) — reabre um caixa `fechado` (volta a `aberto`, sem

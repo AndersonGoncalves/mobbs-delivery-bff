@@ -13,6 +13,7 @@ const cashRegisterSessionSchema = new Schema(
     closedAt: { type: Date },
     openingBalance: { type: Number, required: true },
     closingBalance: { type: Number },
+    expectedCash: { type: Number },
     status: { type: String, enum: ['aberto', 'fechado'], required: true, default: 'aberto' },
     openedBy: { type: String },
     closedBy: { type: String },
