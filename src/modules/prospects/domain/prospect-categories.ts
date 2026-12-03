@@ -1,15 +1,15 @@
 /**
  * specs/0123-prospeccao-restaurantes-google-maps REQ-4 — lista curada de ramos de atividade,
  * mapeada pros `includedTypes` que a Google Places API (New) realmente aceita (ela tem um
- * vocabulário fixo de tipos — não é texto livre). Resolve o [NEEDS CLARIFICATION] da spec: sem
- * tipo de "pastelaria" na API, por exemplo, por isso não entra aqui. Espelhado no lado web
+ * vocabulário fixo de tipos). Sem tipo próprio na API (ex. "pastelaria"), a busca é só pelo nome
+ * do ramo (specs/0247 REQ-10). Espelhado no lado web
  * (`shared/prospectCategories.ts`), mesmo padrão de `message-placeholders.ts`/`whatsappTemplates.ts`.
  */
 export interface ProspectCategory {
   value: string;
   label: string;
-  /** Tipo aceito por `includedTypes` no `places:searchNearby` da Google Places API (New). */
-  placesType: string;
+  /** Tipo aceito por `includedType` no `places:searchText` da Google Places API (New); ausente = só pelo nome. */
+  placesType?: string;
 }
 
 export const PROSPECT_CATEGORIES: readonly ProspectCategory[] = [
@@ -22,7 +22,8 @@ export const PROSPECT_CATEGORIES: readonly ProspectCategory[] = [
   { value: 'cafeteria', label: 'Cafeteria', placesType: 'cafe' },
   { value: 'sorveteria', label: 'Sorveteria', placesType: 'ice_cream_shop' },
   { value: 'sanduicheria', label: 'Sanduicheria', placesType: 'sandwich_shop' },
-] as const;
+  { value: 'pastelaria', label: 'Pastelaria' },
+];
 
 export const PROSPECT_CATEGORY_VALUES = PROSPECT_CATEGORIES.map((category) => category.value) as [string, ...string[]];
 

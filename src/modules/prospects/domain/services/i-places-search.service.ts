@@ -2,10 +2,12 @@
 export interface PlacesSearchInput {
   latitude: number;
   longitude: number;
-  /** Máximo aceito pela Google Places API (New) `searchNearby`: 50000. */
+  /** Até 50000. */
   radiusMeters: number;
+  /** `ProspectCategory.label` — texto procurado. */
+  query: string;
   /** `ProspectCategory.placesType` (`domain/prospect-categories.ts`). */
-  placesType: string;
+  placesType?: string;
 }
 
 export interface PlacesSearchResultItem {

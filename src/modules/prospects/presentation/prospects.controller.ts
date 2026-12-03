@@ -52,6 +52,7 @@ export class ProspectsController extends BaseRouter {
           latitude: query.latitude,
           longitude: query.longitude,
           radiusMeters: query.radiusMeters,
+          query: category.label,
           placesType: category.placesType,
         });
         res.json(200, results);

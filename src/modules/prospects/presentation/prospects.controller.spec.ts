@@ -103,6 +103,7 @@ describe('ProspectsController (specs/0123-prospeccao-restaurantes-google-maps)',
       latitude: -3.73,
       longitude: -38.52,
       radiusMeters: 5000,
+      query: 'Pizzaria',
       placesType: 'pizza_restaurant',
     });
     expect(json).toHaveBeenCalledWith(200, expect.arrayContaining([expect.objectContaining({ placeId: 'place-1' })]));
@@ -129,7 +130,7 @@ describe('ProspectsController (specs/0123-prospeccao-restaurantes-google-maps)',
     await expect(
       runAdminChain(
         routes['GET /platform/prospects/search'],
-        { query: { latitude: '-3.73', longitude: '-38.52', radiusMeters: '5000', category: 'pastelaria' } },
+        { query: { latitude: '-3.73', longitude: '-38.52', radiusMeters: '5000', category: 'floricultura' } },
         { json: jest.fn() },
       ),
     ).rejects.toMatchObject({ statusCode: 400 });
