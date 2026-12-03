@@ -12,12 +12,12 @@ export interface ICustomerSummary {
   name: string;
   /** snapshot de `Customer.phone`, que é opcional — nem todo cliente preencheu telefone. */
   phone?: string;
-  /** REQ-1 — total de pedidos feitos **neste** restaurante (todos os status, mesmo critério
-   * literal de `docs/architecture/data-model.md`, sem excluir cancelados como `SalesSummary`
-   * faz pra receita realizada — aqui é contagem de relacionamento com o cliente, não faturamento). */
+  /** REQ-1 — total de pedidos feitos **neste** restaurante sem contar os cancelados (QA B11);
+   * pedido em andamento conta. */
   totalOrders: number;
-  /** REQ-1 — soma de `Order.total` **neste** restaurante. */
+  /** REQ-1 — soma de `Order.total` **neste** restaurante, sem os cancelados (QA B11). */
   totalSpent: number;
+  /** Data do último pedido feito, inclusive se foi cancelado. */
   lastOrderAt?: string;
   /**
    * specs/0171-meios-pagamento-por-cliente — snapshot de `Customer.allowedPaymentMethods`,
