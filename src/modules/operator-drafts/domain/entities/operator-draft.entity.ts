@@ -12,8 +12,8 @@ export type OperatorDraftModality = 'delivery' | 'pickup' | 'counter';
 
 /** `'draft'`: editável livremente. `'finalizing'`: claim atômico em andamento (uma finalização já
  * está criando o pedido) — nenhuma segunda finalização pode progredir enquanto este status durar
- * (plan.md §6, "consistência da finalização concorrente"). `'finalized'`: pedido já criado; só
- * resta liberar o espaço (`clear`) pra um pedido novo. */
+ * (plan.md §6, "consistência da finalização concorrente"). `'finalized'`: só em rascunhos antigos
+ * (antes de T032); hoje o espaço é liberado assim que o pedido é criado. */
 export type OperatorDraftStatus = 'draft' | 'finalizing' | 'finalized';
 
 export interface IOperatorDraftAdjustment {
@@ -48,12 +48,14 @@ export interface IOperatorDraft {
   paymentMethod?: PaymentMethod;
   cashChangeFor?: number;
   status: OperatorDraftStatus;
-  /** Preenchido só quando `status === 'finalized'`. */
+  /** T032 — último pedido criado a partir deste espaço (sobrevive à liberação). */
   orderId?: string;
-  /** `client-request-id` que ganhou a corrida de finalização deste rascunho (REQ-23) — qualquer
-   * outra tentativa de finalizar o MESMO rascunho, com qualquer id, devolve este mesmo pedido em
-   * vez de criar um segundo. */
+  /** T032 (REQ-23) — envio que criou `orderId`: repetir o MESMO envio devolve o mesmo pedido. */
   finalizedClientRequestId?: string;
+  /** T033 — pedido e envio do claim em andamento (`status === 'finalizing'`): se o servidor cair no
+   * meio, dizem se o pedido chegou a ser criado. */
+  claimedOrderId?: string;
+  claimedClientRequestId?: string;
   lastEditedFrom?: OperatorDraftOrigin;
   updatedAt: string;
 }

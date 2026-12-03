@@ -8,6 +8,12 @@ export interface OperatorDraftWriteResult {
   draft: IOperatorDraft;
 }
 
+/** T033 — pedido que será criado e o envio que o pediu. */
+export interface FinalizeClaim {
+  orderId: string;
+  clientRequestId: string;
+}
+
 export interface IOperatorDraftRepository {
   /** Devolve o rascunho do slot, criando um vazio (revision 0, `status: 'draft'`) se ainda não
    * existir — primeira leitura de uma combinação operador+restaurante+slot nunca é 404 (REQ-8). */
@@ -32,14 +38,17 @@ export interface IOperatorDraftRepository {
    * estar `'finalizing'` ou `'finalized'` por outra corrida). Base de REQ-23: nenhum pedido é
    * criado antes deste claim ser vencido.
    */
-  tryClaimForFinalize(restaurantId: string, operatorId: string, slot: 1 | 2, expectedRevision: number): Promise<OperatorDraftWriteResult>;
+  tryClaimForFinalize(restaurantId: string, operatorId: string, slot: 1 | 2, expectedRevision: number, claim: FinalizeClaim): Promise<OperatorDraftWriteResult>;
 
-  /** Confirma a finalização depois do pedido criado com sucesso — sempre chamado por quem venceu
-   * o claim, portanto incondicional (sem checagem de revisão: já é dono exclusivo do rascunho). */
-  markFinalized(restaurantId: string, operatorId: string, slot: 1 | 2, orderId: string, clientRequestId: string): Promise<IOperatorDraft>;
+  /** T032 — pedido criado: esvazia o espaço (volta pra `'draft'`) e guarda `orderId`/envio do claim.
+   * Só age se o claim ainda for deste pedido. */
+  releaseClaim(restaurantId: string, operatorId: string, slot: 1 | 2, claim: FinalizeClaim): Promise<IOperatorDraft>;
+
+  /** T032 — libera um rascunho `'finalized'` antigo, mantendo `orderId`/envio. */
+  releaseFinalized(restaurantId: string, operatorId: string, slot: 1 | 2): Promise<IOperatorDraft>;
 
   /** Desfaz o claim (volta pra `'draft'`) quando a criação do pedido falha depois do claim vencido
    * — devolve o rascunho pro operador tentar de novo, sem perder os dados (REQ-24: "falha de
    * criação deve manter o rascunho"). */
-  rollbackClaim(restaurantId: string, operatorId: string, slot: 1 | 2): Promise<IOperatorDraft>;
+  rollbackClaim(restaurantId: string, operatorId: string, slot: 1 | 2, claimedOrderId?: string): Promise<IOperatorDraft>;
 }

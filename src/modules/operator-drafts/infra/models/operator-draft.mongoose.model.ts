@@ -20,6 +20,8 @@ const operatorDraftSchema = new Schema({
   status: { type: String, required: true, default: 'draft', enum: ['draft', 'finalizing', 'finalized'] },
   orderId: { type: String },
   finalizedClientRequestId: { type: String },
+  claimedOrderId: { type: String },
+  claimedClientRequestId: { type: String },
   lastEditedFrom: { type: String },
   updatedAt: { type: Date, required: true, default: Date.now },
 });

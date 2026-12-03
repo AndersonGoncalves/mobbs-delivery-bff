@@ -16,7 +16,7 @@ import { IRestaurantOperatorRepository } from '../../restaurant-operators/domain
 import { ICashRegisterService } from '../../financeiro/domain/services/i-cash-register.service';
 import { FiscalEmissionService } from '../../fiscal-integration/domain/services/fiscal-emission.service';
 import { IOperatorDraft, OperatorDraftPatch, emptyDraftPatch } from '../domain/entities/operator-draft.entity';
-import { IOperatorDraftRepository, OperatorDraftWriteResult } from '../domain/repositories/operator-draft.repository.interface';
+import { FinalizeClaim, IOperatorDraftRepository, OperatorDraftWriteResult } from '../domain/repositories/operator-draft.repository.interface';
 import { OperatorDraftsController } from './operator-drafts.controller';
 
 type FakeRequest = Partial<Pick<Request, 'params' | 'body' | 'query'>> & {
@@ -119,8 +119,8 @@ class FakeOperatorDraftRepository implements IOperatorDraftRepository {
       ...current,
       ...emptyDraftPatch(),
       status: 'draft',
-      orderId: undefined,
-      finalizedClientRequestId: undefined,
+      claimedOrderId: undefined,
+      claimedClientRequestId: undefined,
       revision: expectedRevision + 1,
       updatedAt: new Date().toISOString(),
     };
@@ -128,28 +128,56 @@ class FakeOperatorDraftRepository implements IOperatorDraftRepository {
     return { ok: true, draft: updated };
   }
 
-  async tryClaimForFinalize(restaurantId: string, operatorId: string, slot: 1 | 2, expectedRevision: number): Promise<OperatorDraftWriteResult> {
+  async tryClaimForFinalize(restaurantId: string, operatorId: string, slot: 1 | 2, expectedRevision: number, claim: FinalizeClaim): Promise<OperatorDraftWriteResult> {
     const key = this.key(restaurantId, operatorId, slot);
     const current = this.readSync(restaurantId, operatorId, slot);
     if (current.status !== 'draft' || current.revision !== expectedRevision) return { ok: false, draft: current };
-    const updated: IOperatorDraft = { ...current, status: 'finalizing', revision: expectedRevision + 1, updatedAt: new Date().toISOString() };
+    const updated: IOperatorDraft = { ...current, status: 'finalizing', claimedOrderId: claim.orderId, claimedClientRequestId: claim.clientRequestId, revision: expectedRevision + 1, updatedAt: new Date().toISOString() };
     this.byKey.set(key, updated);
     return { ok: true, draft: updated };
   }
 
-  async markFinalized(restaurantId: string, operatorId: string, slot: 1 | 2, orderId: string, clientRequestId: string): Promise<IOperatorDraft> {
-    const key = this.key(restaurantId, operatorId, slot);
-    const current = this.readSync(restaurantId, operatorId, slot);
-    const updated: IOperatorDraft = { ...current, status: 'finalized', orderId, finalizedClientRequestId: clientRequestId, updatedAt: new Date().toISOString() };
-    this.byKey.set(key, updated);
+  /** Só pros testes: põe o rascunho num estado qualquer. */
+  seed(patch: Partial<IOperatorDraft>): void {
+    this.byKey.set(this.key('r-1', 'op-1', 1), { ...this.readSync('r-1', 'op-1', 1), ...patch });
+  }
+
+  private release(current: IOperatorDraft, patch: Partial<IOperatorDraft>): IOperatorDraft {
+    const updated: IOperatorDraft = {
+      id: current.id,
+      restaurantId: current.restaurantId,
+      operatorId: current.operatorId,
+      slot: current.slot,
+      ...emptyDraftPatch(),
+      status: 'draft',
+      orderId: current.orderId,
+      finalizedClientRequestId: current.finalizedClientRequestId,
+      revision: current.revision + 1,
+      updatedAt: new Date().toISOString(),
+      ...patch,
+    };
+    this.byKey.set(this.key(current.restaurantId, current.operatorId, current.slot), updated);
     return updated;
   }
 
-  async rollbackClaim(restaurantId: string, operatorId: string, slot: 1 | 2): Promise<IOperatorDraft> {
-    const key = this.key(restaurantId, operatorId, slot);
+  async releaseClaim(restaurantId: string, operatorId: string, slot: 1 | 2, claim: FinalizeClaim): Promise<IOperatorDraft> {
     const current = this.readSync(restaurantId, operatorId, slot);
-    const updated: IOperatorDraft = { ...current, status: 'draft', updatedAt: new Date().toISOString() };
-    this.byKey.set(key, updated);
+    if (current.status !== 'finalizing' || current.claimedOrderId !== claim.orderId) return current;
+    return this.release(current, { orderId: claim.orderId, finalizedClientRequestId: claim.clientRequestId });
+  }
+
+  async releaseFinalized(restaurantId: string, operatorId: string, slot: 1 | 2): Promise<IOperatorDraft> {
+    const current = this.readSync(restaurantId, operatorId, slot);
+    return current.status === 'finalized' ? this.release(current, {}) : current;
+  }
+
+  async rollbackClaim(restaurantId: string, operatorId: string, slot: 1 | 2, claimedOrderId?: string): Promise<IOperatorDraft> {
+    const current = this.readSync(restaurantId, operatorId, slot);
+    if (current.status !== 'finalizing' || (claimedOrderId && current.claimedOrderId !== claimedOrderId)) return current;
+    const updated: IOperatorDraft = {
+      ...current, status: 'draft', claimedOrderId: undefined, claimedClientRequestId: undefined, updatedAt: new Date().toISOString(),
+    };
+    this.byKey.set(this.key(restaurantId, operatorId, slot), updated);
     return updated;
   }
 }
@@ -352,6 +380,85 @@ describe('OperatorDraftsController (specs/0174-pdv-extensao-chrome-lateral)', ()
       ]);
 
       expect(orderRepository.create).toHaveBeenCalledTimes(1);
+    });
+
+    describe('T032/T033: espaço liberado ao criar o pedido e destravamento', () => {
+      const FINALIZE = 'POST /restaurants/me/operator-drafts/:slot/finalize';
+      const GET = 'GET /restaurants/me/operator-drafts/:slot';
+      const run = async (routes: Record<string, RouteHandler[]>, route: string, body: Record<string, unknown> = {}) => {
+        const res = { json: jest.fn() };
+        await runOperatorChain(routes[route], financeiroReq('1', body), res);
+        const [status, responseBody] = (res.json as jest.Mock).mock.calls[0];
+        return { status, body: responseBody };
+      };
+      const ready = { modality: 'counter' as const, items: [buildItem()], paymentMethod: 'cash' as const };
+      const oldDate = () => new Date(Date.now() - 3 * 60 * 1000).toISOString();
+      const setup = (seed: Partial<IOperatorDraft>, overrides: Parameters<typeof buildController>[0] = {}) => {
+        const drafts = new FakeOperatorDraftRepository();
+        drafts.seed({ revision: 1, ...ready, ...seed } as Partial<IOperatorDraft>);
+        return { drafts, ...buildController({ operatorDraftRepository: drafts, ...overrides }) };
+      };
+
+      it('pedido criado: espaço volta vazio e aceita outro pedido igual, com outro envio', async () => {
+        const { routes, orderRepository, drafts } = setup({});
+        const first = await run(routes, FINALIZE, { revision: 1, clientRequestId: 'a' });
+        expect(first.status).toBe(201);
+        expect(first.body.draft).toEqual(expect.objectContaining({ status: 'draft', items: [], revision: 3, finalizedClientRequestId: 'a' }));
+
+        drafts.seed({ ...ready, revision: 4 } as Partial<IOperatorDraft>);
+        const second = await run(routes, FINALIZE, { revision: 4, clientRequestId: 'b' });
+        expect(second.status).toBe(201);
+        expect(second.body.order.id).not.toBe(first.body.order.id);
+        expect(orderRepository.create).toHaveBeenCalledTimes(2);
+      });
+
+      it('envio diferente com a revisão antiga: 409 com o espaço vazio, sem novo pedido', async () => {
+        const { routes, orderRepository } = setup({});
+        await run(routes, FINALIZE, { revision: 1, clientRequestId: 'a' });
+        const other = await run(routes, FINALIZE, { revision: 1, clientRequestId: 'b' });
+        expect(other.status).toBe(409);
+        expect(other.body.draft.items).toEqual([]);
+        expect(orderRepository.create).toHaveBeenCalledTimes(1);
+      });
+
+      it('rascunho "finalized" antigo é liberado ao abrir', async () => {
+        const { routes } = setup({ status: 'finalized', orderId: 'o-1', finalizedClientRequestId: 'a' });
+        const { body } = await run(routes, GET);
+        expect(body).toEqual(expect.objectContaining({ status: 'draft', items: [], orderId: 'o-1' }));
+      });
+
+      it('finalização interrompida sem pedido: volta pra edição com os itens', async () => {
+        const { routes } = setup({ status: 'finalizing', claimedOrderId: 'o-x', claimedClientRequestId: 'a', updatedAt: oldDate() });
+        const { body } = await run(routes, GET);
+        expect(body.status).toBe('draft');
+        expect(body.items).toHaveLength(1);
+      });
+
+      it('finalização interrompida com pedido criado: libera e o mesmo envio devolve o pedido', async () => {
+        const findById = jest.fn().mockResolvedValue({ id: 'o-x', restaurantId: 'r-1', status: 'entregue' });
+        const { routes, orderRepository } = setup(
+          { status: 'finalizing', claimedOrderId: 'o-x', claimedClientRequestId: 'a', updatedAt: oldDate() },
+          { orderRepository: { findById } },
+        );
+        const retry = await run(routes, FINALIZE, { revision: 1, clientRequestId: 'a' });
+        expect(retry.status).toBe(200);
+        expect(retry.body.order.id).toBe('o-x');
+        expect(retry.body.draft.items).toEqual([]);
+        expect(orderRepository.create).not.toHaveBeenCalled();
+      });
+
+      it('finalização recente (menos de 2 min) não é mexida', async () => {
+        const { routes } = setup({ status: 'finalizing', claimedOrderId: 'o-x', updatedAt: new Date().toISOString() });
+        expect((await run(routes, GET)).body.status).toBe('finalizing');
+      });
+
+      it('falha ao liberar depois de criar o pedido não devolve os itens pra edição', async () => {
+        const { routes, drafts, orderRepository } = setup({});
+        jest.spyOn(drafts, 'releaseClaim').mockRejectedValueOnce(new Error('Mongo indisponível'));
+        await expect(run(routes, FINALIZE, { revision: 1, clientRequestId: 'a' })).rejects.toThrow('Mongo indisponível');
+        expect((await run(routes, FINALIZE, { revision: 2, clientRequestId: 'b' })).status).toBe(202);
+        expect(orderRepository.create).toHaveBeenCalledTimes(1);
+      });
     });
 
     it('AC-8: revisão desatualizada não finaliza — devolve 409 preservando o rascunho atual', async () => {

@@ -1,5 +1,5 @@
 import { IOperatorDraft, OperatorDraftPatch, emptyDraftPatch } from '../../domain/entities/operator-draft.entity';
-import { IOperatorDraftRepository, OperatorDraftWriteResult } from '../../domain/repositories/operator-draft.repository.interface';
+import { FinalizeClaim, IOperatorDraftRepository, OperatorDraftWriteResult } from '../../domain/repositories/operator-draft.repository.interface';
 import { OperatorDraftModel } from '../models/operator-draft.mongoose.model';
 
 interface OperatorDraftLeanDocument {
@@ -23,6 +23,8 @@ interface OperatorDraftLeanDocument {
   status: IOperatorDraft['status'];
   orderId?: string;
   finalizedClientRequestId?: string;
+  claimedOrderId?: string;
+  claimedClientRequestId?: string;
   lastEditedFrom?: IOperatorDraft['lastEditedFrom'];
   updatedAt: Date;
 }
@@ -49,10 +51,30 @@ function toEntity(doc: OperatorDraftLeanDocument): IOperatorDraft {
     status: doc.status,
     orderId: doc.orderId,
     finalizedClientRequestId: doc.finalizedClientRequestId,
+    claimedOrderId: doc.claimedOrderId,
+    claimedClientRequestId: doc.claimedClientRequestId,
     lastEditedFrom: doc.lastEditedFrom,
     updatedAt: doc.updatedAt.toISOString(),
   };
 }
+
+/** Campos de um espaço vazio. `orderId`/`finalizedClientRequestId` ficam: repetir o envio do último
+ * pedido continua devolvendo esse pedido (T032). */
+const UNSET_DRAFT_FIELDS = {
+  customerId: 1,
+  customerName: 1,
+  customerPhone: 1,
+  deliveryAddress: 1,
+  deliveryNeighborhood: 1,
+  notes: 1,
+  couponCode: 1,
+  adjustment: 1,
+  paymentMethod: 1,
+  cashChangeFor: 1,
+  lastEditedFrom: 1,
+  claimedOrderId: 1,
+  claimedClientRequestId: 1,
+} as const;
 
 /**
  * specs/0174-pdv-extensao-chrome-lateral — toda escrita condicional (`save`/`clear`/
@@ -97,20 +119,30 @@ export class OperatorDraftMongooseRepository implements IOperatorDraftRepository
       { restaurantId, operatorId, slot, revision: expectedRevision, status: { $in: ['draft', 'finalized'] } },
       {
         $set: { ...emptyDraftPatch(), status: 'draft', revision: expectedRevision + 1, updatedAt: new Date() },
-        $unset: {
-          customerId: 1,
-          customerName: 1,
-          customerPhone: 1,
-          deliveryAddress: 1,
-          deliveryNeighborhood: 1,
-          notes: 1,
-          couponCode: 1,
-          adjustment: 1,
-          paymentMethod: 1,
-          cashChangeFor: 1,
-          orderId: 1,
-          finalizedClientRequestId: 1,
-          lastEditedFrom: 1,
+        $unset: UNSET_DRAFT_FIELDS,
+      },
+      { new: true },
+    ).lean<OperatorDraftLeanDocument>();
+    if (updated) return { ok: true, draft: toEntity(updated) };
+    return { ok: false, draft: await this.findOrCreate(restaurantId, operatorId, slot) };
+  }
+
+  async tryClaimForFinalize(
+    restaurantId: string,
+    operatorId: string,
+    slot: 1 | 2,
+    expectedRevision: number,
+    claim: FinalizeClaim,
+  ): Promise<OperatorDraftWriteResult> {
+    const updated = await OperatorDraftModel.findOneAndUpdate(
+      { restaurantId, operatorId, slot, revision: expectedRevision, status: 'draft' },
+      {
+        $set: {
+          status: 'finalizing',
+          claimedOrderId: claim.orderId,
+          claimedClientRequestId: claim.clientRequestId,
+          revision: expectedRevision + 1,
+          updatedAt: new Date(),
         },
       },
       { new: true },
@@ -119,31 +151,40 @@ export class OperatorDraftMongooseRepository implements IOperatorDraftRepository
     return { ok: false, draft: await this.findOrCreate(restaurantId, operatorId, slot) };
   }
 
-  async tryClaimForFinalize(restaurantId: string, operatorId: string, slot: 1 | 2, expectedRevision: number): Promise<OperatorDraftWriteResult> {
+  async releaseClaim(restaurantId: string, operatorId: string, slot: 1 | 2, claim: FinalizeClaim): Promise<IOperatorDraft> {
     const updated = await OperatorDraftModel.findOneAndUpdate(
-      { restaurantId, operatorId, slot, revision: expectedRevision, status: 'draft' },
-      { $set: { status: 'finalizing', revision: expectedRevision + 1, updatedAt: new Date() } },
+      { restaurantId, operatorId, slot, status: 'finalizing', claimedOrderId: claim.orderId },
+      {
+        $set: {
+          ...emptyDraftPatch(),
+          status: 'draft',
+          orderId: claim.orderId,
+          finalizedClientRequestId: claim.clientRequestId,
+          updatedAt: new Date(),
+        },
+        $inc: { revision: 1 },
+        $unset: UNSET_DRAFT_FIELDS,
+      },
       { new: true },
     ).lean<OperatorDraftLeanDocument>();
-    if (updated) return { ok: true, draft: toEntity(updated) };
-    return { ok: false, draft: await this.findOrCreate(restaurantId, operatorId, slot) };
+    return updated ? toEntity(updated) : this.findOrCreate(restaurantId, operatorId, slot);
   }
 
-  async markFinalized(restaurantId: string, operatorId: string, slot: 1 | 2, orderId: string, clientRequestId: string): Promise<IOperatorDraft> {
+  async releaseFinalized(restaurantId: string, operatorId: string, slot: 1 | 2): Promise<IOperatorDraft> {
     const updated = await OperatorDraftModel.findOneAndUpdate(
-      { restaurantId, operatorId, slot },
-      { $set: { status: 'finalized', orderId, finalizedClientRequestId: clientRequestId, updatedAt: new Date() } },
+      { restaurantId, operatorId, slot, status: 'finalized' },
+      { $set: { ...emptyDraftPatch(), status: 'draft', updatedAt: new Date() }, $inc: { revision: 1 }, $unset: UNSET_DRAFT_FIELDS },
       { new: true },
     ).lean<OperatorDraftLeanDocument>();
-    return toEntity(updated!);
+    return updated ? toEntity(updated) : this.findOrCreate(restaurantId, operatorId, slot);
   }
 
-  async rollbackClaim(restaurantId: string, operatorId: string, slot: 1 | 2): Promise<IOperatorDraft> {
+  async rollbackClaim(restaurantId: string, operatorId: string, slot: 1 | 2, claimedOrderId?: string): Promise<IOperatorDraft> {
     const updated = await OperatorDraftModel.findOneAndUpdate(
-      { restaurantId, operatorId, slot, status: 'finalizing' },
-      { $set: { status: 'draft', updatedAt: new Date() } },
+      { restaurantId, operatorId, slot, status: 'finalizing', ...(claimedOrderId ? { claimedOrderId } : {}) },
+      { $set: { status: 'draft', updatedAt: new Date() }, $unset: { claimedOrderId: 1, claimedClientRequestId: 1 } },
       { new: true },
     ).lean<OperatorDraftLeanDocument>();
-    return toEntity(updated ?? (await OperatorDraftModel.findOne({ restaurantId, operatorId, slot }).lean<OperatorDraftLeanDocument>())!);
+    return updated ? toEntity(updated) : this.findOrCreate(restaurantId, operatorId, slot);
   }
 }
