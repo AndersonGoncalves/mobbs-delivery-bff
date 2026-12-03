@@ -108,11 +108,22 @@ export class MercadoPagoApiError extends Error {
   }
 }
 
+/** specs/0226 T024 — estorno: 3 tentativas, sem começar outra depois de 12 s (o operador está esperando). */
+const REFUND_ATTEMPTS = 3;
+const REFUND_DEADLINE_MS = 12_000;
+
+/** 5xx, limite de chamadas ou sem resposta: vale tentar de novo (4xx é recusa definitiva). */
+function isTransient(error: unknown): boolean {
+  return !(error instanceof MercadoPagoApiError) || error.status >= 500 || error.status === 429;
+}
+
 export class MercadoPagoClient {
   constructor(
     private readonly clientId: string,
     private readonly clientSecret: string,
     private readonly baseUrl: string,
+    /** Injetável pra testes (0 = sem espera real). */
+    private readonly refundRetryDelayMs: number = 1000,
   ) {}
 
   private async request<T>(method: string, path: string, accessToken: string, body?: unknown, idempotencyKey?: string): Promise<T> {
@@ -286,7 +297,10 @@ export class MercadoPagoClient {
 
   /** specs/0226 REQ-B4 — `POST /v1/orders/:id/refund` sem corpo = estorno total do Pix pago. */
   async refundOrder(accessToken: string, orderId: string): Promise<void> {
-    await this.request('POST', `/v1/orders/${orderId}/refund`, accessToken, undefined, `refund-${orderId}`);
+    await this.refundWithRetry(
+      () => this.request('POST', `/v1/orders/${orderId}/refund`, accessToken, undefined, `refund-${orderId}`),
+      async () => (await this.getOrder(accessToken, orderId)).status,
+    );
   }
 
   /** `POST /v1/payments/:id/refunds` com o `accessToken` DO RESTAURANTE — sem corpo = estorno
@@ -294,6 +308,33 @@ export class MercadoPagoClient {
   async refundPayment(accessToken: string, paymentId: string): Promise<void> {
     // specs/0226 REQ-A11 — o Mercado Pago recusa o estorno sem `X-Idempotency-Key` (achado em
     // produção, pedido #255). Chave fixa por pagamento: repetir o pedido nunca estorna duas vezes.
-    await this.request('POST', `/v1/payments/${paymentId}/refunds`, accessToken, {}, `refund-payment-${paymentId}`);
+    await this.refundWithRetry(
+      () => this.request('POST', `/v1/payments/${paymentId}/refunds`, accessToken, {}, `refund-payment-${paymentId}`),
+      async () => (await this.getPayment(accessToken, paymentId)).status,
+    );
+  }
+
+  /** specs/0226 T024 — falha passageira do Mercado Pago (bug B09, pedido #45: 500) não vira "estorno pendente" de
+   * primeira. Repetir usa a MESMA chave de idempotência (não devolve em dobro). Uma tentativa sem resposta clara pode
+   * ter estornado: antes de desistir, confere o status, senão o operador seria avisado para devolver de novo. */
+  private async refundWithRetry(refund: () => Promise<unknown>, currentStatus: () => Promise<string>): Promise<void> {
+    const startedAt = Date.now();
+    let uncertain = false;
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        await refund();
+        return;
+      } catch (error) {
+        const transient = isTransient(error);
+        uncertain = uncertain || transient;
+        if (transient && attempt < REFUND_ATTEMPTS && Date.now() - startedAt < REFUND_DEADLINE_MS) {
+          console.warn(`[mercadopago] estorno: tentativa ${attempt} falhou, tentando de novo:`, error instanceof Error ? error.message : error);
+          await new Promise((resolve) => setTimeout(resolve, this.refundRetryDelayMs * attempt));
+          continue;
+        }
+        if (uncertain && (await currentStatus().catch(() => undefined)) === 'refunded') return;
+        throw error;
+      }
+    }
   }
 }

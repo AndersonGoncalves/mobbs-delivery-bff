@@ -4441,6 +4441,105 @@ describe('OrdersController', () => {
       expect(payload[0]).toMatchObject({ payment: { method: 'creditCardOnline', status: 'aprovado', provider: 'mercadopago', refundPending: true } });
     });
 
+    // specs/0226 T022 — bug B09 do QA: a coluna "Cancelado" vem desta rota.
+    it('T022: a lista do dia (coluna "Cancelado") também mostra payment.refundPending', async () => {
+      const { routes } = setup({
+        orderRepository: { findByRestaurantBetween: jest.fn().mockResolvedValue([buildOrder({ id: 'o-1', paymentMethod: 'creditCardOnline', status: 'cancelado' })]) },
+        paymentRepository: {
+          findManyByOrderIds: jest.fn().mockResolvedValue([
+            buildPayment({ orderId: 'o-1', method: 'creditCardOnline', status: 'aprovado', provider: 'mercadopago', refundFailedAt: '2026-12-01T18:01:16.000Z' }),
+          ]),
+        },
+      });
+      const json = jest.fn();
+
+      await runOperatorChain(
+        routes['GET /restaurants/me/orders/map'],
+        { restaurantId: 'r-1', query: { from: '2026-12-01T03:00:00.000Z', to: '2026-12-02T03:00:00.000Z' } },
+        { json },
+      );
+
+      expect(json).toHaveBeenCalledWith(200, [expect.objectContaining({ payment: expect.objectContaining({ refundPending: true }) })]);
+    });
+
+    it('T022: cartão do Mercado Pago com a loja desvinculada também fica pendente', async () => {
+      const markRefundFailed = jest.fn().mockResolvedValue(buildPayment());
+      const { routes } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ paymentMethod: 'creditCardOnline', status: 'confirmado' })) },
+        paymentRepository: {
+          findByOrderId: jest.fn().mockResolvedValue(buildPayment({ method: 'creditCardOnline', status: 'aprovado', externalReference: '1', provider: 'mercadopago' })),
+          markRefundFailed,
+        },
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ mercadoPagoAccessToken: undefined })) },
+      });
+
+      await runOperatorChain(routes['PATCH /restaurants/me/orders/:id/cancel'], { restaurantId: 'r-1', params: { id: 'o-1' }, body: { reason: 'teste' } }, { json: jest.fn() });
+
+      expect(markRefundFailed).toHaveBeenCalledWith('o-1', expect.stringContaining('não está mais vinculado'));
+    });
+
+    it('T023: estorno que falhou não lança a saída no caixa ao cancelar', async () => {
+      const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      MockedMp.prototype.refundPayment = jest.fn().mockRejectedValue(new Error('401'));
+      let payment: Record<string, unknown> = buildPayment({ method: 'creditCardOnline', status: 'aprovado', externalReference: '1', provider: 'mercadopago' });
+      const { cashRegisterService, routes } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ paymentMethod: 'creditCardOnline', status: 'confirmado' })) },
+        paymentRepository: {
+          findByOrderId: jest.fn().mockImplementation(() => Promise.resolve(payment)),
+          markRefundFailed: jest.fn().mockImplementation(() => {
+            payment = { ...payment, refundFailedAt: '2026-12-03T11:38:53.000Z' };
+            return Promise.resolve(payment);
+          }),
+        },
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ mercadoPagoAccessToken: 'token' })) },
+      });
+
+      await runOperatorChain(routes['PATCH /restaurants/me/orders/:id/cancel'], { restaurantId: 'r-1', params: { id: 'o-1' }, body: { reason: 'teste' } }, { json: jest.fn() });
+
+      expect(cashRegisterService.addAutomaticReversalEntry).not.toHaveBeenCalled();
+      errorSpy.mockRestore();
+    });
+
+    it.each([
+      ['passou por confirmado: lança a saída', 'confirmado' as const, 1],
+      ['nunca foi confirmado: não houve entrada, não lança', 'aguardandoConfirmacao' as const, 0],
+    ])('T023: "Já devolvi" — %s', async (_label, previousStatus, calls) => {
+      const { cashRegisterService, routes } = setup({
+        orderRepository: {
+          findById: jest.fn().mockResolvedValue(
+            buildOrder({ paymentMethod: 'pix', status: 'cancelado', statusHistory: [{ status: previousStatus, changedAt: '2026-12-03T11:37:38.000Z' }] }),
+          ),
+        },
+        paymentRepository: {
+          findByOrderId: jest.fn().mockResolvedValue(buildPayment({ method: 'pix', status: 'aprovado', refundFailedAt: '2026-12-03T11:38:53.000Z' })),
+          markAsRefunded: jest.fn().mockResolvedValue(buildPayment({ method: 'pix', status: 'estornado' })),
+        },
+      });
+
+      await runOperatorChain(routes['POST /restaurants/me/orders/:id/payment/refund-resolved'], { restaurantId: 'r-1', params: { id: 'o-1' } }, { json: jest.fn() });
+
+      expect(cashRegisterService.addAutomaticReversalEntry).toHaveBeenCalledTimes(calls);
+    });
+
+    it('T023: se o caixa falhar no "Já devolvi", o aviso continua (não marca como estornado)', async () => {
+      const { cashRegisterService, paymentRepository, routes } = setup({
+        orderRepository: {
+          findById: jest.fn().mockResolvedValue(
+            buildOrder({ paymentMethod: 'pix', status: 'cancelado', statusHistory: [{ status: 'confirmado', changedAt: '2026-12-03T11:37:38.000Z' }] }),
+          ),
+        },
+        paymentRepository: {
+          findByOrderId: jest.fn().mockResolvedValue(buildPayment({ method: 'pix', status: 'aprovado', refundFailedAt: '2026-12-03T11:38:53.000Z' })),
+        },
+      });
+      (cashRegisterService.addAutomaticReversalEntry as jest.Mock).mockRejectedValue(new Error('banco fora'));
+
+      await expect(
+        runOperatorChain(routes['POST /restaurants/me/orders/:id/payment/refund-resolved'], { restaurantId: 'r-1', params: { id: 'o-1' } }, { json: jest.fn() }),
+      ).rejects.toThrow('banco fora');
+      expect(paymentRepository.markAsRefunded).not.toHaveBeenCalled();
+    });
+
     it('"Já devolvi": marca como estornado; sem estorno pendente responde 409', async () => {
       const { paymentRepository, routes } = setup({
         orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ paymentMethod: 'creditCardOnline', status: 'cancelado' })) },

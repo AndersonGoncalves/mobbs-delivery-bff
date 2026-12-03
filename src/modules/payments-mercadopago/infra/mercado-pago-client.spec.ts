@@ -283,4 +283,46 @@ describe('MercadoPagoClient (specs/0170-integracao-mercado-pago)', () => {
       expect.objectContaining({ method: 'POST', headers: expect.objectContaining({ 'X-Idempotency-Key': 'cancel-ORD01ABC' }) }),
     );
   });
+
+  // specs/0226 T024 — bug B09 do QA, pedido #45 (500 no estorno).
+  describe('T024: estorno com falha passageira', () => {
+    const retryClient = new MercadoPagoClient('id', 'secret', 'https://api.mercadopago.com', 0);
+    const reply = (status: number, body: unknown = {}) => ({
+      ok: status < 300,
+      status,
+      json: () => Promise.resolve(body),
+      text: () => Promise.resolve(JSON.stringify(body)),
+    });
+    const mockReplies = (...replies: unknown[]) => {
+      const mock = jest.fn();
+      replies.forEach((item) => (item instanceof Error ? mock.mockRejectedValueOnce(item) : mock.mockResolvedValueOnce(item)));
+      global.fetch = mock as unknown as typeof fetch;
+      return mock;
+    };
+    beforeEach(() => jest.spyOn(console, 'warn').mockImplementation(() => undefined));
+
+    it('500 e depois sucesso: tenta de novo com a mesma chave de idempotência', async () => {
+      const mock = mockReplies(reply(500), reply(201));
+      await retryClient.refundOrder('t', 'ORD1');
+      expect(mock).toHaveBeenCalledTimes(2);
+      mock.mock.calls.forEach(([, init]) => expect(init.headers['X-Idempotency-Key']).toBe('refund-ORD1'));
+    });
+
+    it('401 não é repetido', async () => {
+      const mock = mockReplies(reply(401));
+      await expect(retryClient.refundPayment('t', '1')).rejects.toThrow('401');
+      expect(mock).toHaveBeenCalledTimes(1);
+    });
+
+    it('3 falhas 500 e o pagamento não estornado: falha', async () => {
+      const mock = mockReplies(reply(500), reply(500), reply(500), reply(200, { id: 1, status: 'approved' }));
+      await expect(retryClient.refundPayment('t', '1')).rejects.toThrow('500');
+      expect(mock).toHaveBeenCalledTimes(4);
+    });
+
+    it('sem resposta, mas o estorno aconteceu: conta como sucesso', async () => {
+      mockReplies(new Error('timeout'), reply(400), reply(200, { id: 1, status: 'refunded' }));
+      await expect(retryClient.refundPayment('t', '1')).resolves.toBeUndefined();
+    });
+  });
 });

@@ -38,6 +38,8 @@ export interface ICashRegisterRepository {
   open(restaurantId: string, openingBalance: number, openedBy?: string, openedAutomatically?: boolean, now?: Date): Promise<ICashRegisterSession>;
   addMovement(sessionId: string, input: NewCashMovementInput): Promise<ICashMovementEntry>;
   listMovements(sessionId: string): Promise<ICashMovementEntry[]>;
+  /** specs/0226 T023 — movimentos automáticos de um pedido, em qualquer sessão. */
+  listMovementsByOrder(orderId: string): Promise<ICashMovementEntry[]>;
   /** REQ-7 — calcula o saldo (abertura + entradas − saídas) sem persistir nada. */
   getCalculatedBalance(sessionId: string): Promise<number>;
   /** Fechamento sempre manual; campo legado permanece somente por compatibilidade histórica. */

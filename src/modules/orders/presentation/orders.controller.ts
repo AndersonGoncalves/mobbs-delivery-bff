@@ -534,7 +534,10 @@ export class OrdersController extends BaseRouter {
         this.restaurantRepository.findById(req.restaurantId!),
       ]);
       // specs/0156-filtro-idade-impressao-automatica REQ-3.
-      res.json(200, this.attachAutoPrintMissed(await this.attachCustomers(orders), restaurant!));
+      // specs/0226 T022 — com o pagamento: a coluna "Cancelado" do quadro vem desta lista e sem ele nunca mostrava
+      // o aviso de estorno pendente (bug B09 do QA).
+      const withCustomersAndPayments = await this.attachCustomers(await this.attachPaymentSummaries(orders));
+      res.json(200, this.attachAutoPrintMissed(withCustomersAndPayments, restaurant!));
     });
 
     // specs/0187-kds-cozinha REQ-6/REQ-9/REQ-10/REQ-20 — leitura dedicada e redigida pro KDS,
@@ -774,7 +777,8 @@ export class OrdersController extends BaseRouter {
         // specs/0213-caixa-pix-na-confirmacao REQ-3/REQ-4 — estorna o movimento automático de
         // caixa (ledger interno, diferente do estorno de dinheiro real acima) se o pedido Pix já
         // tinha passado por "confirmado" antes de ser cancelado.
-        await this.tryReverseAutomaticCashEntry(order);
+        // specs/0226 T023 — estorno que falhou: o dinheiro ainda não saiu; a saída entra no "Já devolvi".
+        if (!(await this.isRefundPending(order.id))) await this.tryReverseAutomaticCashEntry(order);
         await this.refundCashbackIfUsed(order);
         // specs/0090-integracao-ifood REQ-6 — cancelar na retaguarda um pedido de origem iFood
         // também solicita o cancelamento na API deles.
@@ -825,6 +829,9 @@ export class OrdersController extends BaseRouter {
         if (order.status !== 'cancelado' || !payment || payment.status !== 'aprovado' || !payment.refundFailedAt) {
           throw new ConflictError('Este pedido não tem estorno pendente');
         }
+        // specs/0226 T023 — só houve entrada no caixa se o pedido passou por "confirmado". Antes de marcar como
+        // estornado: se o lançamento falhar, o aviso continua e o operador clica de novo (não duplica).
+        if (order.statusHistory.some((history) => history.status === 'confirmado')) await this.reverseAutomaticCashEntry(order);
         const updatedPayment = await this.paymentRepository.markAsRefunded(order.id);
         recordAudit(req, {
           area: 'pedidos',
@@ -1176,20 +1183,30 @@ export class OrdersController extends BaseRouter {
    * aconteceu.
    */
   private async tryReverseAutomaticCashEntry(order: IOrder): Promise<void> {
-    // specs/0234 — também o cartão online do app (Mercado Pago), que lança em "confirmado".
-    if (order.orderType === 'table' || !isPaidBeforeDelivery(order)) return;
     if (order.status === 'aguardandoConfirmacao') return;
     try {
-      await this.cashRegisterService.addAutomaticReversalEntry({
-        restaurantId: order.restaurantId,
-        orderId: order.id,
-        orderNumber: order.orderNumber,
-        amount: order.total,
-        paymentMethod: order.paymentMethod,
-      });
+      await this.reverseAutomaticCashEntry(order);
     } catch (error) {
       console.error(`[financeiro] erro inesperado estornando movimento automático de caixa do pedido ${order.id}:`, error);
     }
+  }
+
+  private async reverseAutomaticCashEntry(order: IOrder): Promise<void> {
+    // specs/0234 — também o cartão online do app (Mercado Pago), que lança em "confirmado".
+    if (order.orderType === 'table' || !isPaidBeforeDelivery(order)) return;
+    await this.cashRegisterService.addAutomaticReversalEntry({
+      restaurantId: order.restaurantId,
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      amount: order.total,
+      paymentMethod: order.paymentMethod,
+    });
+  }
+
+  /** specs/0226 T023 — o estorno automático falhou e o operador ainda não devolveu. */
+  private async isRefundPending(orderId: string): Promise<boolean> {
+    const payment = await this.paymentRepository.findByOrderId(orderId);
+    return payment?.status === 'aprovado' && Boolean(payment.refundFailedAt);
   }
 
   /**
@@ -1399,7 +1416,10 @@ export class OrdersController extends BaseRouter {
     if (payment.provider === 'mercadopago') return;
 
     const restaurant = await this.restaurantRepository.findById(order.restaurantId);
-    if (!restaurant?.asaasApiKey) return;
+    if (!restaurant?.asaasApiKey) {
+      if (payment.provider === 'asaas') await this.recordRefundFailure(order, 'Asaas', new Error('restaurante não está mais vinculado ao Asaas'));
+      return;
+    }
 
     try {
       const client = new AsaasClient(restaurant.asaasApiKey, environment.asaas.baseUrl);
@@ -1694,7 +1714,10 @@ export class OrdersController extends BaseRouter {
     // `provider` segue a regra antiga (Mercado Pago tem prioridade se o restaurante tiver os dois).
     if (payment.provider === 'mercadopago') return;
     const restaurant = await this.restaurantRepository.findById(order.restaurantId);
-    if (!restaurant?.asaasApiKey) return;
+    if (!restaurant?.asaasApiKey) {
+      if (payment.provider === 'asaas') await this.recordRefundFailure(order, 'Asaas', new Error('restaurante não está mais vinculado ao Asaas'));
+      return;
+    }
     if (!payment.provider && restaurant.mercadoPagoAccessToken) return;
 
     try {
@@ -1717,7 +1740,13 @@ export class OrdersController extends BaseRouter {
     if (payment.provider === 'asaas') return;
 
     const restaurant = await this.restaurantRepository.findById(order.restaurantId);
-    if (!restaurant?.mercadoPagoAccessToken) return;
+    if (!restaurant?.mercadoPagoAccessToken) {
+      // specs/0226 T022 — loja desvinculada: ninguém vai estornar sozinho, então avisa (o Pix já avisava).
+      if (payment.provider === 'mercadopago') {
+        await this.recordRefundFailure(order, 'Mercado Pago', new Error('restaurante não está mais vinculado ao Mercado Pago'));
+      }
+      return;
+    }
 
     try {
       const client = new MercadoPagoClient(environment.mercadoPago.clientId ?? '', environment.mercadoPago.clientSecret ?? '', environment.mercadoPago.baseUrl);

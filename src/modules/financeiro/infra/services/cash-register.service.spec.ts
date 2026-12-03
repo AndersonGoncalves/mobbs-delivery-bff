@@ -63,6 +63,7 @@ describe('CashRegisterService (specs/0014-financeiro REQ-5, specs/0118-controle-
         createdAt: '2026-09-09T09:00:00.000Z',
       }),
       listMovements: jest.fn().mockResolvedValue([]),
+      listMovementsByOrder: jest.fn().mockResolvedValue([]),
       getCalculatedBalance: jest.fn().mockResolvedValue(100),
       ...overrides.cashRegisterRepository,
     };
@@ -239,9 +240,9 @@ describe('CashRegisterService (specs/0014-financeiro REQ-5, specs/0118-controle-
     it('nunca estorna duas vezes o mesmo pedido', async () => {
       const { cashRegisterRepository, service } = setup({
         cashRegisterRepository: {
-          listMovements: jest.fn().mockResolvedValue([
+          listMovementsByOrder: jest.fn().mockResolvedValue([
             { id: 'mv-entrada', cashRegisterSessionId: 'cr-1', type: 'entrada', amount: 50, description: 'Venda #1 (Pix)', orderId: 'o-1', createdAt: '2026-09-09T09:00:00.000Z' },
-            { id: 'mv-estorno', cashRegisterSessionId: 'cr-1', type: 'saida', amount: 50, description: 'Estorno - Venda #1 (Pix)', orderId: 'o-1', createdAt: '2026-09-09T10:00:00.000Z' },
+            { id: 'mv-estorno', cashRegisterSessionId: 'cr-de-ontem', type: 'saida', amount: 50, description: 'Estorno - Venda #1 (Pix)', orderId: 'o-1', createdAt: '2026-09-09T10:00:00.000Z' },
           ]),
         },
       });
@@ -953,6 +954,37 @@ describe('CashRegisterService (specs/0014-financeiro REQ-5, specs/0118-controle-
       expect(summary.totalSales).toBe(0);
       expect(summary.deliverySales).toBe(0);
       expect(summary.balanceByPaymentMethod.pix).toBe(0);
+    });
+
+    // specs/0226 T023 — o saldo por forma de pagamento acompanha o caixa.
+    describe('specs/0226 T023: estorno pendente', () => {
+      const movement = (type: 'entrada' | 'saida') => ({
+        id: `mv-${type}`,
+        cashRegisterSessionId: 'cr-1',
+        type,
+        amount: 50,
+        description: type === 'entrada' ? 'Venda #1 (Pix)' : 'Estorno - Venda #1 (Pix)',
+        orderId: 'o-1',
+        paymentMethod: 'pix',
+        createdAt: '2026-09-09T09:00:00.000Z',
+      });
+      const cancelled = [buildDeliveredOrder({ id: 'o-1', status: 'cancelado', paymentMethod: 'pix', total: 50 })];
+
+      it.each([
+        ['só a entrada (pendente): o dinheiro ainda está no caixa', cancelled, [movement('entrada')], 50],
+        ['entrada e saída na mesma sessão se anulam', cancelled, [movement('entrada'), movement('saida')], 0],
+        ['devolvido noutro dia: só a saída', [], [movement('saida')], -50],
+      ])('%s', async (_label, orders, movements, expected) => {
+        const { service } = setup({
+          orderRepository: { findPaidBeforeDeliverySalesBetween: jest.fn().mockResolvedValue(orders) },
+          cashRegisterRepository: { listMovements: jest.fn().mockResolvedValue(movements) },
+        });
+
+        const summary = await service.getClosingSummary('cr-1');
+
+        expect(summary.balanceByPaymentMethod.pix).toBe(expected);
+        expect(summary.totalSales).toBe(0);
+      });
     });
 
     // specs/0213 REQ-6 — um pedido Pix que JÁ chegou em "entregue" aparece nas duas buscas

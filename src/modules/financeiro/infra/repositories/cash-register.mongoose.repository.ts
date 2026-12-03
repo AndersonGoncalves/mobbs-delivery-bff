@@ -249,6 +249,11 @@ export class CashRegisterMongooseRepository implements ICashRegisterRepository {
     return docs.map(toMovementEntity);
   }
 
+  async listMovementsByOrder(orderId: string): Promise<ICashMovementEntry[]> {
+    const docs = await CashMovementEntryModel.find({ orderId }).sort({ createdAt: 1 }).lean<MovementLeanDocument[]>();
+    return docs.map(toMovementEntity);
+  }
+
   /**
    * REQ-7 — abertura + entradas − saídas, sempre recalculado (nunca persistido).
    *

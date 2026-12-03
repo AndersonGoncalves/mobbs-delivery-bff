@@ -16,5 +16,7 @@ const cashMovementEntrySchema = new Schema(
 );
 
 cashMovementEntrySchema.index({ cashRegisterSessionId: 1, createdAt: 1 });
+// specs/0226 T023 — movimentos de um pedido em qualquer sessão.
+cashMovementEntrySchema.index({ orderId: 1 }, { sparse: true });
 
 export const CashMovementEntryModel = model('CashMovementEntry', cashMovementEntrySchema, 'cashMovementEntry');
