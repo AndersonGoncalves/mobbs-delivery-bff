@@ -543,6 +543,19 @@ describe('OrdersController', () => {
   // Achado crítico da auditoria pré-produção (31/10/2026) — "preço do pedido nunca é revalidado
   // contra o catálogo real".
   describe('achado crítico de auditoria (2026-10-31): revalidação de preço contra o catálogo real', () => {
+    it('QA B13: rejeita (409) produto desligado na retaguarda, sem criar o pedido', async () => {
+      const { orderRepository, routes } = setup({
+        productRepository: {
+          findById: jest.fn().mockResolvedValue({ id: 'p-1', restaurantId: 'r-1', name: 'Marmita', price: 25, isAvailable: false, additionalGroups: [] }),
+        },
+      });
+
+      await expect(
+        runAuthenticatedChain(routes['POST /orders'], { body: buildValidBody(), user: { uid: 'customer-1' } }, { json: jest.fn() }),
+      ).rejects.toMatchObject({ statusCode: 409, message: 'Marmita não está mais disponível. Remova do pedido para continuar.' });
+      expect(orderRepository.create).not.toHaveBeenCalled();
+    });
+
     it('rejeita (400) quando unitPrice enviado não bate com o preço real do produto, sem criar o pedido', async () => {
       const { orderRepository, routes } = setup();
 

@@ -46,6 +46,7 @@ import { computeOrderPricing } from '../domain/compute-order-pricing';
 import { resolveInitialOrderStatus } from '../domain/resolve-initial-order-status';
 import { isPaidBeforeDelivery } from '../domain/is-paid-before-delivery';
 import { resolveOrderItemLinkedProducts } from '../domain/resolve-order-item-linked-products';
+import { assertOrderItemsAvailable } from '../domain/unavailable-order-items';
 import { findOrderItemPriceMismatches } from '../domain/validate-order-item-price';
 import { IOrderRepository } from '../domain/repositories/order.repository.interface';
 import { IRestaurantTableRepository } from '../../table-service/domain/repositories/table.repository.interface';
@@ -1017,6 +1018,8 @@ export class OrdersController extends BaseRouter {
     const productsById = new Map(
       products.filter((product) => product !== null && product.restaurantId === restaurantId).map((product) => [product.id, product]),
     );
+
+    assertOrderItemsAvailable(items, productsById);
 
     const mismatches = findOrderItemPriceMismatches(items, productsById);
     if (mismatches.length > 0) {

@@ -289,6 +289,19 @@ describe('TotemController (specs/0155-app-totem-autoatendimento)', () => {
       expect(orderRepository.create).not.toHaveBeenCalled();
     });
 
+    it('QA B13: rejeita (409) produto desligado na retaguarda, sem criar o pedido', async () => {
+      const { routes, orderRepository } = buildController({
+        productRepository: {
+          findById: jest.fn().mockResolvedValue({ id: 'p-1', restaurantId: 'r-1', name: 'Marmita', price: 25, isAvailable: false, additionalGroups: [] }),
+        },
+      });
+
+      await expect(
+        runTotemChain(routes['POST /restaurants/me/totem/orders'], { restaurantId: 'r-1', body: buildValidBody() }, { json: jest.fn() }),
+      ).rejects.toMatchObject({ statusCode: 409 });
+      expect(orderRepository.create).not.toHaveBeenCalled();
+    });
+
     it('achado de auditoria (2026-10-31): rejeita (400) quando productId é de outro restaurante, mesmo com unitPrice "correto"', async () => {
       const { routes, orderRepository } = buildController({
         productRepository: { findById: jest.fn().mockResolvedValue({ id: 'p-1', restaurantId: 'outro-restaurante', price: 25, additionalGroups: [] }) },

@@ -18,6 +18,7 @@ import { buildOrderPixCode } from '../../orders/domain/build-order-pix-code';
 import { computeOrderPricing } from '../../orders/domain/compute-order-pricing';
 import { resolveInitialOrderStatus } from '../../orders/domain/resolve-initial-order-status';
 import { resolveOrderItemLinkedProducts } from '../../orders/domain/resolve-order-item-linked-products';
+import { assertOrderItemsAvailable } from '../../orders/domain/unavailable-order-items';
 import { findOrderItemPriceMismatches } from '../../orders/domain/validate-order-item-price';
 import { isRestaurantOpenNow } from '../../restaurants/domain/is-restaurant-open-now';
 import { IOrderItem } from '../../orders/domain/entities/order.entity';
@@ -281,6 +282,8 @@ export class TotemController extends BaseRouter {
     const productsById = new Map(
       products.filter((product) => product !== null && product.restaurantId === restaurantId).map((product) => [product.id, product]),
     );
+
+    assertOrderItemsAvailable(items, productsById);
 
     const mismatches = findOrderItemPriceMismatches(items, productsById);
     if (mismatches.length > 0) {
