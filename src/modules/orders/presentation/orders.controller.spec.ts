@@ -4462,6 +4462,29 @@ describe('OrdersController', () => {
       expect(json).toHaveBeenCalledWith(200, [expect.objectContaining({ payment: expect.objectContaining({ refundPending: true }) })]);
     });
 
+    // specs/0226 T027 — bug B10 do QA (#41).
+    it.each([
+      ['sem código e sem chave manual avisa', {}, {}, { pixKey: undefined }, true],
+      ['com a chave manual não avisa', {}, {}, { pixKey: 'chave@loja.com' }, false],
+      ['com o código do Mercado Pago não avisa', {}, { pixPayload: '000201' }, { pixKey: undefined }, false],
+      ['já pago não avisa', {}, { status: 'aprovado' }, { pixKey: undefined }, false],
+      ['cancelado não avisa', { status: 'cancelado' }, {}, { pixKey: undefined }, false],
+      ['recém-criado ainda não avisa', { createdAt: new Date().toISOString() }, {}, { pixKey: undefined }, false],
+      ['pedido do PDV não avisa', { source: 'operador-web' }, {}, { pixKey: undefined }, false],
+    ])('T027: %s', async (_name, orderPatch, paymentPatch, restaurantPatch, expected) => {
+      const { routes } = setup({
+        orderRepository: { findActiveByRestaurant: jest.fn().mockResolvedValue([buildOrder({ id: 'o-1', restaurantId: 'r-1', paymentMethod: 'pix', status: 'aguardandoConfirmacao', createdAt: new Date(Date.now() - 60_000).toISOString(), ...orderPatch } as never)]) },
+        paymentRepository: { findManyByOrderIds: jest.fn().mockResolvedValue([buildPayment({ orderId: 'o-1', method: 'pix', status: 'pendente', ...paymentPatch } as never)]) },
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ id: 'r-1', ...restaurantPatch } as never)) },
+      });
+      const json = jest.fn();
+
+      await runOperatorChain(routes['GET /restaurants/me/orders'], { restaurantId: 'r-1' }, { json });
+
+      const [, payload] = json.mock.calls[0] as [number, { payment: { pixCodeMissing?: boolean } }[]];
+      expect(payload[0].payment.pixCodeMissing ?? false).toBe(expected);
+    });
+
     it('T022: cartão do Mercado Pago com a loja desvinculada também fica pendente', async () => {
       const markRefundFailed = jest.fn().mockResolvedValue(buildPayment());
       const { routes } = setup({

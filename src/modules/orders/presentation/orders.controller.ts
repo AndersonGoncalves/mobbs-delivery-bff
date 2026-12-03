@@ -1806,11 +1806,35 @@ export class OrdersController extends BaseRouter {
   private async attachPaymentSummaries(orders: IOrder[]): Promise<(IOrder & { payment?: Pick<IPayment, 'method' | 'status' | 'provider'> })[]> {
     const payments = await this.paymentRepository.findManyByOrderIds(orders.map((order) => order.id));
     const paymentByOrderId = new Map(payments.map((payment) => [payment.orderId, payment]));
+    const withoutPixCode = await this.findOrderIdsWithoutPixCode(orders, paymentByOrderId);
 
     return orders.map((order) => {
       const payment = paymentByOrderId.get(order.id);
-      return payment ? { ...order, payment: this.toPaymentSummary(payment) } : order;
+      if (!payment) return order;
+      return { ...order, payment: { ...this.toPaymentSummary(payment), ...(withoutPixCode.has(order.id) ? { pixCodeMissing: true } : {}) } };
     });
+  }
+
+  /** specs/0226 T027 (QA B10) — pedidos do app com Pix a pagar em que o cliente não recebeu código nenhum (nem do
+   * Mercado Pago nem da chave manual): mesma conta de `attachPaymentDetails`, que decide o que o app mostra. Só busca o
+   * restaurante quando existe algum pedido assim, uma vez por restaurante. Pedido recém-criado fica de fora: o código do
+   * Mercado Pago ainda pode estar sendo buscado (`waitForPixCode`). */
+  private async findOrderIdsWithoutPixCode(orders: IOrder[], paymentByOrderId: Map<string, IPayment>): Promise<Set<string>> {
+    const createdBefore = Date.now() - 30_000;
+    const candidates = orders.filter((order) => {
+      if (new Date(order.createdAt).getTime() > createdBefore) return false;
+      const payment = paymentByOrderId.get(order.id);
+      return order.paymentMethod === 'pix' && !order.source && order.status !== 'cancelado' && payment?.status === 'pendente' && !payment.pixPayload;
+    });
+    const restaurantIds = [...new Set(candidates.map((order) => order.restaurantId))];
+    const restaurants = await Promise.all(restaurantIds.map((id) => this.restaurantRepository.findById(id)));
+    const restaurantById = new Map(restaurants.flatMap((restaurant) => (restaurant ? [[restaurant.id, restaurant] as const] : [])));
+    return new Set(candidates
+      .filter((order) => {
+        const restaurant = restaurantById.get(order.restaurantId);
+        return restaurant !== undefined && !buildOrderPixCode(restaurant, order);
+      })
+      .map((order) => order.id));
   }
 
   /** specs/0066 REQ-4 — nome/telefone do cliente pra retaguarda mostrar nos pedidos em andamento
