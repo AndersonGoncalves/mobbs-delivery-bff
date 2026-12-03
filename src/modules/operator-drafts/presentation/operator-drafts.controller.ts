@@ -19,8 +19,10 @@ import { IProductRepository } from '../../catalog/domain/repositories/product.re
 import { computeOrderPricing } from '../../orders/domain/compute-order-pricing';
 import { resolveInitialOrderStatus } from '../../orders/domain/resolve-initial-order-status';
 import { findOrderItemPriceMismatches } from '../../orders/domain/validate-order-item-price';
+import { findInvalidSelectionGroup, selectionRuleMessage } from '../../orders/domain/find-invalid-selection-group';
+import { resolveOrderItemLinkedProducts } from '../../orders/domain/resolve-order-item-linked-products';
 import { IProduct } from '../../catalog/domain/entities/product.entity';
-import { IOrderItem, OrderType, PaymentMethod } from '../../orders/domain/entities/order.entity';
+import { IOrder, IOrderItem, OrderType, PaymentMethod } from '../../orders/domain/entities/order.entity';
 import { IOrderRepository } from '../../orders/domain/repositories/order.repository.interface';
 import { StockReservationService } from '../../orders/domain/services/stock-reservation.service';
 import { resolveDeliveryFee } from '../../orders/presentation/orders.controller';
@@ -36,7 +38,7 @@ import { ICashRegisterService } from '../../financeiro/domain/services/i-cash-re
 import { FiscalEmissionService } from '../../fiscal-integration/domain/services/fiscal-emission.service';
 import { TableOrderService } from '../../table-service/domain/services/table-order.service';
 import { applyManualAdjustment } from '../domain/apply-manual-adjustment';
-import { OperatorDraftModality } from '../domain/entities/operator-draft.entity';
+import { IOperatorDraft, OperatorDraftModality } from '../domain/entities/operator-draft.entity';
 import { validateDraftForFinalize } from '../domain/validate-draft-for-finalize';
 import { IOperatorDraftRepository } from '../domain/repositories/operator-draft.repository.interface';
 import {
@@ -49,6 +51,9 @@ import {
 } from './operator-drafts.schemas';
 
 type AsyncHandler = (req: Request, res: Response) => Promise<void>;
+
+/** T033 — acima disso uma finalização em andamento é dada como interrompida. */
+const STALE_CLAIM_MS = 2 * 60 * 1000;
 
 const MODALITY_TO_ORDER_TYPE: Record<OperatorDraftModality, OrderType> = {
   delivery: 'delivery',
@@ -121,8 +126,7 @@ export class OperatorDraftsController extends BaseRouter {
     // REQ-4/REQ-8 — primeira leitura de um slot nunca é 404: cria vazio na hora.
     application.get('/restaurants/me/operator-drafts/:slot', ...authenticated, async (req: Request, res: Response) => {
       const slot = parseSlotParam(req.params);
-      const draft = await this.operatorDraftRepository.findOrCreate(req.restaurantId!, req.operatorId!, slot);
-      res.json(200, draft);
+      res.json(200, await this.loadDraft(req.restaurantId!, req.operatorId!, slot));
     });
 
     // REQ-9/REQ-11 — escrita otimista; 409 com o estado atual do servidor em conflito.
@@ -134,7 +138,7 @@ export class OperatorDraftsController extends BaseRouter {
         ...patch,
         lastEditedFrom: origin,
       });
-      res.json(result.ok ? 200 : 409, result.draft);
+      res.json(result.ok ? 200 : 409, result.ok ? result.draft : await this.loadDraft(req.restaurantId!, req.operatorId!, slot));
     });
 
     // REQ-12 — limpar exige confirmação já feita no client; aqui só a concorrência otimista
@@ -234,12 +238,11 @@ export class OperatorDraftsController extends BaseRouter {
     const restaurantId = req.restaurantId!;
     const operatorId = req.operatorId!;
 
-    const current = await this.operatorDraftRepository.findOrCreate(restaurantId, operatorId, slot);
+    const current = await this.loadDraft(restaurantId, operatorId, slot);
 
-    // REQ-23 — rascunho já finalizado: qualquer finalize subsequente (clique duplo, reenvio após
-    // timeout, ou uma segunda superfície tentando o mesmo rascunho) devolve o MESMO pedido, nunca
-    // cria outro — independente do `clientRequestId` recebido.
-    if (current.status === 'finalized' && current.orderId) {
+    // REQ-23/T032 — o MESMO envio repetido (clique duplo, nova tentativa após queda) devolve o mesmo
+    // pedido. Outro envio com a revisão antiga cai no 409 abaixo, com o espaço já vazio.
+    if (current.orderId && current.finalizedClientRequestId === payload.clientRequestId) {
       const order = await this.orderRepository.findById(current.orderId);
       res.json(200, { order, draft: current });
       return;
@@ -275,9 +278,7 @@ export class OperatorDraftsController extends BaseRouter {
     // atômico. `productRepository` é opcional só pra não quebrar testes que não o passam
     // (mesmo padrão já usado acima pro `StockReservationService`); em produção (`main.ts`) é
     // sempre injetado, então esta checagem sempre roda de verdade.
-    if (this.productRepository) {
-      await this.rejectPriceMismatches(restaurantId, current.items);
-    }
+    const orderItems = this.productRepository ? await this.resolveItems(restaurantId, current.items) : current.items;
 
     // Pedido explícito do usuário (achado real) — mesmo raciocínio do GET .../customers acima:
     // sem `customerBlockingEnabled`, nem consulta a lista de bloqueados.
@@ -297,9 +298,11 @@ export class OperatorDraftsController extends BaseRouter {
     }
 
     // Claim atômico — só depois dele é seguro criar o pedido (plan.md §6).
-    const claim = await this.operatorDraftRepository.tryClaimForFinalize(restaurantId, operatorId, slot, payload.revision);
+    const orderId = randomUUID();
+    const finalizeClaim = { orderId, clientRequestId: payload.clientRequestId };
+    const claim = await this.operatorDraftRepository.tryClaimForFinalize(restaurantId, operatorId, slot, payload.revision, finalizeClaim);
     if (!claim.ok) {
-      if (claim.draft.status === 'finalized' && claim.draft.orderId) {
+      if (claim.draft.orderId && claim.draft.finalizedClientRequestId === payload.clientRequestId) {
         const order = await this.orderRepository.findById(claim.draft.orderId);
         res.json(200, { order, draft: claim.draft });
         return;
@@ -340,12 +343,11 @@ export class OperatorDraftsController extends BaseRouter {
       // o mesmo padrão de cliente avulso do totem, specs/0155 REQ-16a) e carimba `operatorId`.
       const resolvedCustomer = customer ?? (await this.resolveOrCreateCustomer(current.modality, current.customerName, current.customerPhone));
 
-      const orderId = randomUUID();
-      let items = current.items;
+      let items = orderItems;
       if (restaurant.stockControlEnabled && this.stockReservationService) {
         items = await this.stockReservationService.reserveOrderItems(
           restaurantId,
-          current.items,
+          orderItems,
           true,
           orderId,
           `operator-draft:${operatorId}:${slot}:${payload.clientRequestId}`,
@@ -374,35 +376,61 @@ export class OperatorDraftsController extends BaseRouter {
         initialStatus,
       });
 
-      const finalizedDraft = await this.operatorDraftRepository.markFinalized(restaurantId, operatorId, slot, order.id, payload.clientRequestId);
-
       // Pedido explícito do usuário (16/11/2026) — balcão fecha sozinho aqui, sem precisar
       // visitar Atendimento de mesas: mesmo fechamento que uma mesa manual teria (emissão fiscal,
       // caixa automático), e o pedido já nasce na aba "Fechados" (`findClosedTableOrders`, que
       // não exige `tableId`). Nunca falha a resposta de finalizar: o pedido já foi criado e pago
       // de verdade — se o fechamento automático falhar por algum motivo, o operador ainda
       // consegue fechar manualmente em Atendimento de mesas, como já era antes desta mudança.
-      let finalOrder = order;
-      if (current.modality === 'counter' && this.tableOrderService) {
-        try {
-          finalOrder = await this.tableOrderService.closeOrder(
-            restaurantId,
-            order.id,
-            [{ method: current.paymentMethod!, amount: total }],
-            operatorId,
-            payload.clientRequestId,
-          );
-        } catch (error) {
-          console.error(`[operator-drafts] erro inesperado fechando automaticamente o pedido de balcão ${order.id}:`, error);
-        }
-      }
+      const finalOrder = current.modality === 'counter' ? await this.closeCounterOrder(order, operatorId, payload.clientRequestId) : order;
 
-      res.json(201, { order: finalOrder, draft: finalizedDraft });
+      // T032 — só depois de fechar: se o servidor cair antes daqui, `loadDraft` termina o serviço.
+      const releasedDraft = await this.operatorDraftRepository.releaseClaim(restaurantId, operatorId, slot, finalizeClaim);
+      res.json(201, { order: finalOrder, draft: releasedDraft });
     } catch (error) {
       // REQ-24 — falha antes da criação mantém o rascunho (nunca finalizado, nunca perdido):
       // desfaz o claim pra o operador poder tentar de novo com os mesmos dados.
-      await this.operatorDraftRepository.rollbackClaim(restaurantId, operatorId, slot);
+      // Com o pedido já gravado (ou sem como confirmar que não foi), desfazer permitiria vendê-lo de
+      // novo: fica em 'finalizing' e `loadDraft` resolve depois (T033).
+      const orderExists = await this.orderRepository.findById(orderId).then(Boolean, () => true);
+      if (!orderExists) await this.operatorDraftRepository.rollbackClaim(restaurantId, operatorId, slot, orderId);
       throw error;
+    }
+  }
+
+  /** T032/T033 — rascunho pronto pra uso: libera os `'finalized'` antigos e destrava uma finalização
+   * interrompida (servidor caiu no meio): pedido criado → termina e libera; não criado → volta a editar. */
+  private async loadDraft(restaurantId: string, operatorId: string, slot: 1 | 2): Promise<IOperatorDraft> {
+    const draft = await this.operatorDraftRepository.findOrCreate(restaurantId, operatorId, slot);
+    if (draft.status === 'finalized') return this.operatorDraftRepository.releaseFinalized(restaurantId, operatorId, slot);
+    if (draft.status !== 'finalizing' || Date.now() - new Date(draft.updatedAt).getTime() < STALE_CLAIM_MS) return draft;
+
+    const order = draft.claimedOrderId ? await this.orderRepository.findById(draft.claimedOrderId) : null;
+    if (!order) {
+      console.warn(`[operator-drafts] finalização interrompida sem pedido criado (espaço ${slot}, operador ${operatorId}) — devolvida pra edição`);
+      return this.operatorDraftRepository.rollbackClaim(restaurantId, operatorId, slot, draft.claimedOrderId);
+    }
+    console.warn(`[operator-drafts] finalização interrompida, pedido ${order.id} já criado — espaço liberado`);
+    const clientRequestId = draft.claimedClientRequestId ?? order.id;
+    if (draft.modality === 'counter' && order.status !== 'entregue' && order.status !== 'cancelado') {
+      await this.closeCounterOrder(order, operatorId, clientRequestId);
+    }
+    return this.operatorDraftRepository.releaseClaim(restaurantId, operatorId, slot, { orderId: order.id, clientRequestId });
+  }
+
+  private async closeCounterOrder(order: IOrder, operatorId: string, clientRequestId: string): Promise<IOrder> {
+    if (!this.tableOrderService) return order;
+    try {
+      return await this.tableOrderService.closeOrder(
+        order.restaurantId,
+        order.id,
+        [{ method: order.paymentMethod, amount: order.total }],
+        operatorId,
+        clientRequestId,
+      );
+    } catch (error) {
+      console.error(`[operator-drafts] erro inesperado fechando automaticamente o pedido de balcão ${order.id}:`, error);
+      return order;
     }
   }
 
@@ -410,10 +438,9 @@ export class OperatorDraftsController extends BaseRouter {
    * comentário gêmeo lá) — busca cada `Product` só uma vez e rejeita (400) se `unitPrice` de
    * algum item não bater com o preço recalculado do catálogo atual. Filtra por `restaurantId`
    * pelo mesmo motivo: `productRepository.findById` busca por id GLOBAL, sem isso um
-   * `productId` de outro restaurante passaria como "real". Diferente das outras duas rotas, o
-   * PDV não precisa do retorno (não resolve `linkedProductId`/`rawMaterialId` aqui — reserva de
-   * estoque do PDV é tratada separadamente por `stockReservationService.reserveOrderItems`). */
-  private async rejectPriceMismatches(restaurantId: string, items: IOrderItem[]): Promise<void> {
+   * `productId` de outro restaurante passaria como "real". T035/T036 (specs/0174) — também
+   * confere mínimo/máximo dos adicionais e devolve os itens com os vínculos de estoque resolvidos. */
+  private async resolveItems(restaurantId: string, items: IOrderItem[]): Promise<IOrderItem[]> {
     const productIds = [...new Set(items.map((item) => item.productId))];
     const products = await Promise.all(productIds.map((id) => this.productRepository!.findById(id)));
     const productsById = new Map<string, IProduct>(
@@ -425,6 +452,16 @@ export class OperatorDraftsController extends BaseRouter {
       const description = mismatches.map((mismatch) => `${mismatch.productName} (enviado R$ ${mismatch.sentUnitPrice})`).join(', ');
       throw new BadRequestError(`Preço divergente do catálogo atual: ${description}`);
     }
+
+    return items.map((item) => {
+      const groups = productsById.get(item.productId)!.additionalGroups ?? [];
+      const selections = item.selections ?? [];
+      const invalid = findInvalidSelectionGroup(groups, selections);
+      if (invalid) {
+        throw new BadRequestError(`${item.productName}: ${selectionRuleMessage(invalid)}`);
+      }
+      return selections.length > 0 ? { ...item, selections: resolveOrderItemLinkedProducts(selections, groups) } : item;
+    });
   }
 
   private resolveAllowedPaymentMethods(restaurant: IRestaurant, customerAllowed?: PaymentMethod[] | null): PaymentMethod[] {

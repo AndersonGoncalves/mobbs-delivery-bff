@@ -46,6 +46,8 @@ import { computeOrderPricing } from '../domain/compute-order-pricing';
 import { resolveInitialOrderStatus } from '../domain/resolve-initial-order-status';
 import { isPaidBeforeDelivery } from '../domain/is-paid-before-delivery';
 import { resolveOrderItemLinkedProducts } from '../domain/resolve-order-item-linked-products';
+import { assertCashChangeCoversTotal } from '../domain/assert-cash-change';
+import { assertOrderItemsAvailable } from '../domain/unavailable-order-items';
 import { findOrderItemPriceMismatches } from '../domain/validate-order-item-price';
 import { IOrderRepository } from '../domain/repositories/order.repository.interface';
 import { IRestaurantTableRepository } from '../../table-service/domain/repositories/table.repository.interface';
@@ -263,16 +265,30 @@ export class OrdersController extends BaseRouter {
       // resolvido abaixo, por isso o cálculo aqui é em duas etapas (mesmo comportamento de antes).
       const subtotal = computeOrderPricing({ items: payload.items, deliveryFee: 0, discount: 0, cashbackUsed: 0 }).subtotal;
 
+      // Resolve os vínculos atuais. O corpo enviado pelo cliente nunca fornece ids de estoque; só nomes
+      // de grupo/opção são casados com o catálogo. Antes do cupom: um item recusado (preço, produto
+      // indisponível) não pode gastar um uso do cupom.
+      const resolvedItems = await this.resolveItemsLinkedProducts(payload.items, payload.restaurantId);
+
       // specs/0022-cupons-desconto REQ-2/REQ-4 — primeiro consumidor real de `Order.discount`
       // (antes hardcoded em `0`). **Nunca confia no desconto calculado pelo app**: revalida tudo
       // de novo aqui, mesmo que o cliente já tenha "aplicado" o cupom antes via
       // `POST /restaurants/:id/coupons/validate` (feedback de UX, não fonte de verdade).
-      const { discount, couponCode } = await this.applyCoupon(payload.couponCode, payload.restaurantId, req.user!.uid, subtotal);
+      const { discount, couponCode, couponId } = await this.validateOrderCoupon(payload.couponCode, payload.restaurantId, req.user!.uid, subtotal);
       const orderTotalBeforeCashback = subtotal + deliveryFee - discount;
 
-      // Resolve os vínculos atuais e reserva saldo antes de aceitar o pedido. O corpo enviado pelo
-      // cliente nunca fornece ids de estoque; só nomes de grupo/opção são casados com o catálogo.
-      const resolvedItems = await this.resolveItemsLinkedProducts(payload.items, payload.restaurantId);
+      // specs/0080 REQ-4 (QA B14) — antes de gastar cupom e cashback: só LÊ o saldo pra saber o total.
+      if (payload.paymentMethod === 'cash' && payload.cashChangeFor !== undefined) {
+        const availableCashback =
+          payload.cashbackAmount && this.customerBalanceService
+            ? (await this.customerBalanceService.getOrCreate(req.user!.uid, payload.restaurantId)).balance
+            : 0;
+        const expectedCashback = Math.max(0, Math.min(payload.cashbackAmount ?? 0, availableCashback, orderTotalBeforeCashback));
+        assertCashChangeCoversTotal(payload.paymentMethod, payload.cashChangeFor, orderTotalBeforeCashback - expectedCashback);
+      }
+
+      if (couponId) await this.consumeCouponUsage(couponId);
+
       const orderId = randomUUID();
 
       // specs/0131-cashback-app REQ-4/REQ-5/REQ-7 — nunca confia no valor pedido pelo app: capa
@@ -534,7 +550,10 @@ export class OrdersController extends BaseRouter {
         this.restaurantRepository.findById(req.restaurantId!),
       ]);
       // specs/0156-filtro-idade-impressao-automatica REQ-3.
-      res.json(200, this.attachAutoPrintMissed(await this.attachCustomers(orders), restaurant!));
+      // specs/0226 T022 — com o pagamento: a coluna "Cancelado" do quadro vem desta lista e sem ele nunca mostrava
+      // o aviso de estorno pendente (bug B09 do QA).
+      const withCustomersAndPayments = await this.attachCustomers(await this.attachPaymentSummaries(orders));
+      res.json(200, this.attachAutoPrintMissed(withCustomersAndPayments, restaurant!));
     });
 
     // specs/0187-kds-cozinha REQ-6/REQ-9/REQ-10/REQ-20 — leitura dedicada e redigida pro KDS,
@@ -774,7 +793,8 @@ export class OrdersController extends BaseRouter {
         // specs/0213-caixa-pix-na-confirmacao REQ-3/REQ-4 — estorna o movimento automático de
         // caixa (ledger interno, diferente do estorno de dinheiro real acima) se o pedido Pix já
         // tinha passado por "confirmado" antes de ser cancelado.
-        await this.tryReverseAutomaticCashEntry(order);
+        // specs/0226 T023 — estorno que falhou: o dinheiro ainda não saiu; a saída entra no "Já devolvi".
+        if (!(await this.isRefundPending(order.id))) await this.tryReverseAutomaticCashEntry(order);
         await this.refundCashbackIfUsed(order);
         // specs/0090-integracao-ifood REQ-6 — cancelar na retaguarda um pedido de origem iFood
         // também solicita o cancelamento na API deles.
@@ -825,6 +845,9 @@ export class OrdersController extends BaseRouter {
         if (order.status !== 'cancelado' || !payment || payment.status !== 'aprovado' || !payment.refundFailedAt) {
           throw new ConflictError('Este pedido não tem estorno pendente');
         }
+        // specs/0226 T023 — só houve entrada no caixa se o pedido passou por "confirmado". Antes de marcar como
+        // estornado: se o lançamento falhar, o aviso continua e o operador clica de novo (não duplica).
+        if (order.statusHistory.some((history) => history.status === 'confirmado')) await this.reverseAutomaticCashEntry(order);
         const updatedPayment = await this.paymentRepository.markAsRefunded(order.id);
         recordAudit(req, {
           area: 'pedidos',
@@ -919,12 +942,12 @@ export class OrdersController extends BaseRouter {
    * risco aceito, raro (sem I/O de rede no meio) e reconciliável manualmente, mesmo racional do
    * ADR de `specs/0015-estoque-compras`.
    */
-  private async applyCoupon(
+  private async validateOrderCoupon(
     couponCode: string | undefined,
     restaurantId: string,
     customerId: string,
     orderSubtotal: number,
-  ): Promise<{ discount: number; couponCode?: string }> {
+  ): Promise<{ discount: number; couponCode?: string; couponId?: string }> {
     if (!couponCode) return { discount: 0 };
 
     const normalizedCode = couponCode.trim().toUpperCase();
@@ -942,14 +965,16 @@ export class OrdersController extends BaseRouter {
       throw new BadRequestError(result.reason);
     }
 
-    // REQ-4 — enforcement atômico do limite total (a checagem acima, contra o dado já lido, não
-    // basta sob concorrência).
-    const incremented = await this.couponRepository.incrementUsageIfWithinLimit(coupon!.id);
+    return { discount: result.discountAmount, couponCode: coupon!.code, couponId: coupon!.id };
+  }
+
+  /** REQ-4 — enforcement atômico do limite total (a validação acima, contra o dado já lido, não basta
+   * sob concorrência). */
+  private async consumeCouponUsage(couponId: string): Promise<void> {
+    const incremented = await this.couponRepository.incrementUsageIfWithinLimit(couponId);
     if (!incremented) {
       throw new ConflictError('Cupom atingiu o limite de uso');
     }
-
-    return { discount: result.discountAmount, couponCode: coupon!.code };
   }
 
   /**
@@ -1010,6 +1035,8 @@ export class OrdersController extends BaseRouter {
     const productsById = new Map(
       products.filter((product) => product !== null && product.restaurantId === restaurantId).map((product) => [product.id, product]),
     );
+
+    assertOrderItemsAvailable(items, productsById);
 
     const mismatches = findOrderItemPriceMismatches(items, productsById);
     if (mismatches.length > 0) {
@@ -1176,19 +1203,36 @@ export class OrdersController extends BaseRouter {
    * aconteceu.
    */
   private async tryReverseAutomaticCashEntry(order: IOrder): Promise<void> {
-    // specs/0234 — também o cartão online do app (Mercado Pago), que lança em "confirmado".
-    if (order.orderType === 'table' || !isPaidBeforeDelivery(order)) return;
     if (order.status === 'aguardandoConfirmacao') return;
     try {
-      await this.cashRegisterService.addAutomaticReversalEntry({
-        restaurantId: order.restaurantId,
-        orderId: order.id,
-        orderNumber: order.orderNumber,
-        amount: order.total,
-        paymentMethod: order.paymentMethod,
-      });
+      await this.reverseAutomaticCashEntry(order);
     } catch (error) {
       console.error(`[financeiro] erro inesperado estornando movimento automático de caixa do pedido ${order.id}:`, error);
+    }
+  }
+
+  private async reverseAutomaticCashEntry(order: IOrder): Promise<void> {
+    // specs/0234 — também o cartão online do app (Mercado Pago), que lança em "confirmado".
+    if (order.orderType === 'table' || !isPaidBeforeDelivery(order)) return;
+    await this.cashRegisterService.addAutomaticReversalEntry({
+      restaurantId: order.restaurantId,
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      amount: order.total,
+      paymentMethod: order.paymentMethod,
+    });
+  }
+
+  /** specs/0226 T023 — o estorno automático falhou e o operador ainda não devolveu. */
+  private async isRefundPending(orderId: string): Promise<boolean> {
+    try {
+      const payment = await this.paymentRepository.findByOrderId(orderId);
+      return payment?.status === 'aprovado' && Boolean(payment.refundFailedAt);
+    } catch (error) {
+      // O pedido já está cancelado: não pode interromper os passos seguintes. Sem saber, lança a saída
+      // (como antes do T023); "Já devolvi" não duplica.
+      console.error(`[financeiro] erro consultando estorno pendente do pedido ${orderId}:`, error);
+      return false;
     }
   }
 
@@ -1315,10 +1359,38 @@ export class OrdersController extends BaseRouter {
         idempotencyKey: `pix-${order.id}`,
       });
 
-      await this.paymentRepository.setMercadoPagoPixDetails(order.id, { externalReference: pixOrder.id, pixPayload: pixOrder.qrCode });
+      if (pixOrder.qrCode) {
+        await this.paymentRepository.setMercadoPagoPixDetails(order.id, { externalReference: pixOrder.id, pixPayload: pixOrder.qrCode });
+        return;
+      }
+      await this.resolvePixOrderWithoutCode(client, restaurant.mercadoPagoAccessToken!, order, pixOrder);
     } catch (error) {
       console.error(`[mercadopago] erro inesperado gerando o Pix do pedido ${order.id} — caindo na chave Pix manual:`, error);
     }
+  }
+
+  /**
+   * specs/0226 T021 (achado do QA, 03/12/2026, pedido #41) — o Mercado Pago criou a order mas respondeu `processing`, sem
+   * o código Pix. Antes o id se perdia: o código nunca era buscado, cancelar o pedido não cancelava a order e o aviso
+   * dela era ignorado. Agora: guarda o id ANTES de esperar; busca o código por alguns segundos; se não vier, cancela a
+   * order e o pedido cai na chave manual (D4). Se o cancelamento falhar, o id fica guardado — a order pode ter sido paga
+   * e o aviso precisa encontrá-la.
+   */
+  private async resolvePixOrderWithoutCode(client: MercadoPagoClient, accessToken: string, order: IOrder, pixOrder: { id: string; status: string }): Promise<void> {
+    await this.paymentRepository.setMercadoPagoPixReference(order.id, pixOrder.id);
+    const qrCode = await client.waitForPixCode(accessToken, pixOrder.id);
+    if (qrCode) {
+      await this.paymentRepository.setMercadoPagoPixDetails(order.id, { externalReference: pixOrder.id, pixPayload: qrCode });
+      return;
+    }
+    console.error(`[mercadopago] order ${pixOrder.id} do pedido ${order.id} criada sem código Pix (status ${pixOrder.status}) — cancelando e caindo na chave Pix manual`);
+    try {
+      await client.cancelOrder(accessToken, pixOrder.id);
+    } catch (error) {
+      console.error(`[mercadopago] não foi possível cancelar a order ${pixOrder.id} do pedido ${order.id} — mantida vinculada ao pedido:`, error);
+      return;
+    }
+    await this.paymentRepository.clearMercadoPagoPixReference(order.id, pixOrder.id);
   }
 
   /** specs/0226 REQ-B4/REQ-B5 — pedido com Pix do Mercado Pago cancelado: pago → estorno
@@ -1371,7 +1443,10 @@ export class OrdersController extends BaseRouter {
     if (payment.provider === 'mercadopago') return;
 
     const restaurant = await this.restaurantRepository.findById(order.restaurantId);
-    if (!restaurant?.asaasApiKey) return;
+    if (!restaurant?.asaasApiKey) {
+      if (payment.provider === 'asaas') await this.recordRefundFailure(order, 'Asaas', new Error('restaurante não está mais vinculado ao Asaas'));
+      return;
+    }
 
     try {
       const client = new AsaasClient(restaurant.asaasApiKey, environment.asaas.baseUrl);
@@ -1666,7 +1741,10 @@ export class OrdersController extends BaseRouter {
     // `provider` segue a regra antiga (Mercado Pago tem prioridade se o restaurante tiver os dois).
     if (payment.provider === 'mercadopago') return;
     const restaurant = await this.restaurantRepository.findById(order.restaurantId);
-    if (!restaurant?.asaasApiKey) return;
+    if (!restaurant?.asaasApiKey) {
+      if (payment.provider === 'asaas') await this.recordRefundFailure(order, 'Asaas', new Error('restaurante não está mais vinculado ao Asaas'));
+      return;
+    }
     if (!payment.provider && restaurant.mercadoPagoAccessToken) return;
 
     try {
@@ -1689,7 +1767,13 @@ export class OrdersController extends BaseRouter {
     if (payment.provider === 'asaas') return;
 
     const restaurant = await this.restaurantRepository.findById(order.restaurantId);
-    if (!restaurant?.mercadoPagoAccessToken) return;
+    if (!restaurant?.mercadoPagoAccessToken) {
+      // specs/0226 T022 — loja desvinculada: ninguém vai estornar sozinho, então avisa (o Pix já avisava).
+      if (payment.provider === 'mercadopago') {
+        await this.recordRefundFailure(order, 'Mercado Pago', new Error('restaurante não está mais vinculado ao Mercado Pago'));
+      }
+      return;
+    }
 
     try {
       const client = new MercadoPagoClient(environment.mercadoPago.clientId ?? '', environment.mercadoPago.clientSecret ?? '', environment.mercadoPago.baseUrl);
@@ -1749,11 +1833,35 @@ export class OrdersController extends BaseRouter {
   private async attachPaymentSummaries(orders: IOrder[]): Promise<(IOrder & { payment?: Pick<IPayment, 'method' | 'status' | 'provider'> })[]> {
     const payments = await this.paymentRepository.findManyByOrderIds(orders.map((order) => order.id));
     const paymentByOrderId = new Map(payments.map((payment) => [payment.orderId, payment]));
+    const withoutPixCode = await this.findOrderIdsWithoutPixCode(orders, paymentByOrderId);
 
     return orders.map((order) => {
       const payment = paymentByOrderId.get(order.id);
-      return payment ? { ...order, payment: this.toPaymentSummary(payment) } : order;
+      if (!payment) return order;
+      return { ...order, payment: { ...this.toPaymentSummary(payment), ...(withoutPixCode.has(order.id) ? { pixCodeMissing: true } : {}) } };
     });
+  }
+
+  /** specs/0226 T027 (QA B10) — pedidos do app com Pix a pagar em que o cliente não recebeu código nenhum (nem do
+   * Mercado Pago nem da chave manual): mesma conta de `attachPaymentDetails`, que decide o que o app mostra. Só busca o
+   * restaurante quando existe algum pedido assim, uma vez por restaurante. Pedido recém-criado fica de fora: o código do
+   * Mercado Pago ainda pode estar sendo buscado (`waitForPixCode`). */
+  private async findOrderIdsWithoutPixCode(orders: IOrder[], paymentByOrderId: Map<string, IPayment>): Promise<Set<string>> {
+    const createdBefore = Date.now() - 30_000;
+    const candidates = orders.filter((order) => {
+      if (new Date(order.createdAt).getTime() > createdBefore) return false;
+      const payment = paymentByOrderId.get(order.id);
+      return order.paymentMethod === 'pix' && !order.source && order.status !== 'cancelado' && payment?.status === 'pendente' && !payment.pixPayload;
+    });
+    const restaurantIds = [...new Set(candidates.map((order) => order.restaurantId))];
+    const restaurants = await Promise.all(restaurantIds.map((id) => this.restaurantRepository.findById(id)));
+    const restaurantById = new Map(restaurants.flatMap((restaurant) => (restaurant ? [[restaurant.id, restaurant] as const] : [])));
+    return new Set(candidates
+      .filter((order) => {
+        const restaurant = restaurantById.get(order.restaurantId);
+        return restaurant !== undefined && !buildOrderPixCode(restaurant, order);
+      })
+      .map((order) => order.id));
   }
 
   /** specs/0066 REQ-4 — nome/telefone do cliente pra retaguarda mostrar nos pedidos em andamento

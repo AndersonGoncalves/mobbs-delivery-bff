@@ -43,6 +43,21 @@ function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+// specs/0016 REQ-1 (QA B11) — pedido cancelado não conta nos totais do cliente; com período, só
+// conta o pedido feito dentro dele. Fica dentro do `$sum` (não no `$match`) pra um cliente sem
+// nenhum pedido que conte continuar na lista, com totais zerados.
+function countsTowardTotals(fromDate?: Date, toDate?: Date) {
+  const notCancelled = { $ne: ['$status', 'cancelado'] };
+  if (!fromDate && !toDate) return notCancelled;
+  return {
+    $and: [
+      notCancelled,
+      { $gte: ['$createdAt', fromDate ?? new Date(0)] },
+      { $lte: ['$createdAt', toDate ?? new Date('9999-12-31')] },
+    ],
+  };
+}
+
 /**
  * specs/0016-clientes-retaguarda REQ-1/REQ-2/REQ-4 — agrega direto na coleção `order` (mesma
  * mecânica de `OrderMongooseRepository.getSalesSummary`, `docs/architecture/patterns.md` §16.6.1
@@ -60,18 +75,15 @@ export class CustomerSummaryMongooseRepository implements ICustomerSummaryReposi
     // Pedido explícito do usuário (follow-up) — `$match` continua sobre TODO o histórico (decide
     // quem aparece na lista); o período só entra como condição dentro do `$sum` condicional, pra
     // um cliente sem pedido no período ficar com os totais zerados em vez de sumir da lista.
-    const isInPeriod =
-      fromDate || toDate
-        ? { $and: [{ $gte: ['$createdAt', fromDate ?? new Date(0)] }, { $lte: ['$createdAt', toDate ?? new Date('9999-12-31')] }] }
-        : { $literal: true };
+    const isCounted = countsTowardTotals(fromDate, toDate);
 
     const pipeline: PipelineStage[] = [
       { $match: { restaurantId } },
       {
         $group: {
           _id: '$customerId',
-          totalOrders: { $sum: { $cond: [isInPeriod, 1, 0] } },
-          totalSpent: { $sum: { $cond: [isInPeriod, '$total', 0] } },
+          totalOrders: { $sum: { $cond: [isCounted, 1, 0] } },
+          totalSpent: { $sum: { $cond: [isCounted, '$total', 0] } },
           lastOrderAt: { $max: '$createdAt' },
         },
       },
@@ -148,18 +160,15 @@ export class CustomerSummaryMongooseRepository implements ICustomerSummaryReposi
     fromDate?: Date,
     toDate?: Date,
   ): Promise<{ items: ICustomerSummary[]; total: number }> {
-    const isInPeriod =
-      fromDate || toDate
-        ? { $and: [{ $gte: ['$createdAt', fromDate ?? new Date(0)] }, { $lte: ['$createdAt', toDate ?? new Date('9999-12-31')] }] }
-        : { $literal: true };
+    const isCounted = countsTowardTotals(fromDate, toDate);
 
     const pipeline: PipelineStage[] = [
       { $match: { restaurantId } },
       {
         $group: {
           _id: '$customerId',
-          totalOrders: { $sum: { $cond: [isInPeriod, 1, 0] } },
-          totalSpent: { $sum: { $cond: [isInPeriod, '$total', 0] } },
+          totalOrders: { $sum: { $cond: [isCounted, 1, 0] } },
+          totalSpent: { $sum: { $cond: [isCounted, '$total', 0] } },
           lastOrderAt: { $max: '$createdAt' },
         },
       },

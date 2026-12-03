@@ -107,3 +107,21 @@ describe('UberDirectClient (specs/0121-integracao-uber-entregas)', () => {
     ).rejects.toThrow('fora da área de cobertura');
   });
 });
+
+// specs/0121 T017 — o erro da Uber carrega o HTTP, o código e o detalhe, para quem chama distinguir recusa de falha.
+describe('UberDirectApiError (specs/0121 T017)', () => {
+  function mockError(status: number, text: string) {
+    global.fetch = jest.fn().mockResolvedValue({ ok: false, status, text: () => Promise.resolve(text) }) as unknown as typeof fetch;
+  }
+  const address = { streetAddress: 'Rua A', city: 'Fortaleza', state: 'CE', zipCode: '60000000' };
+
+  it('lê código e detalhe do corpo JSON', async () => {
+    mockError(400, JSON.stringify({ code: 'address_undeliverable', message: 'm', metadata: { details: 'longe demais' } }));
+    await expect(new UberDirectClient().createQuote('t', 'c', address, address)).rejects.toMatchObject({ name: 'UberDirectApiError', status: 400, code: 'address_undeliverable', detail: 'longe demais' });
+  });
+
+  it('corpo que não é JSON não quebra', async () => {
+    mockError(502, '<html>bad gateway</html>');
+    await expect(new UberDirectClient().createQuote('t', 'c', address, address)).rejects.toMatchObject({ status: 502, code: undefined, detail: undefined });
+  });
+});

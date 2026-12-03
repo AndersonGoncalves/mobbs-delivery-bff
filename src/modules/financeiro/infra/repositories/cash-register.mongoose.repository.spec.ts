@@ -187,6 +187,7 @@ describe('persistência concorrente do caixa (sem banco real)', () => {
     const state = session();
     jest.spyOn(CashRegisterSessionModel, 'findById').mockImplementation(() => lean({ ...state }) as never);
     jest.spyOn(repository, 'getCalculatedBalance').mockResolvedValue(10);
+    jest.spyOn(repository, 'getExpectedCash').mockResolvedValue(10);
     jest.spyOn(CashRegisterSessionModel, 'findOneAndUpdate').mockImplementation(((_filter: unknown, update: { $set: object }) => lean(() => {
       if (state.status !== 'aberto') return null;
       Object.assign(state, update.$set);
@@ -209,6 +210,7 @@ describe('persistência concorrente do caixa (sem banco real)', () => {
     const repository = new CashRegisterMongooseRepository();
     jest.spyOn(CashRegisterSessionModel, 'findById').mockReturnValue(lean(session()) as never);
     jest.spyOn(repository, 'getCalculatedBalance').mockResolvedValue(10);
+    jest.spyOn(repository, 'getExpectedCash').mockResolvedValue(10);
     const update = jest.spyOn(CashRegisterSessionModel, 'findOneAndUpdate').mockReturnValue(lean(null) as never);
     await expect(repository.close('s', 10)).rejects.toMatchObject({ statusCode: 409 });
     expect(update).toHaveBeenCalledWith(expect.objectContaining({ movementVersion: 0, movementWrites: 0, status: 'aberto' }), expect.anything(), { new: true });
@@ -287,5 +289,39 @@ describe('persistência concorrente do caixa (sem banco real)', () => {
     const balance = await repository.getCalculatedBalance('s');
 
     expect(balance).toBe(57);
+  });
+
+  // QA B08 — caso real: R$ 6 em dinheiro + R$ 6 em Pix, R$ 6 contados na gaveta.
+  it('fechamento compara o contado só com o dinheiro esperado e grava esse valor', async () => {
+    const repository = new CashRegisterMongooseRepository();
+    jest.spyOn(CashRegisterSessionModel, 'findById').mockReturnValue(lean({ ...session(), openingBalance: 0 }) as never);
+    jest.spyOn(CashMovementEntryModel, 'find').mockReturnValue({
+      sort: () => lean([
+        { _id: 'mv-1', cashRegisterSessionId: 's', type: 'entrada', amount: 6, description: 'Mesa/balcão #35', orderId: 'o-35', paymentMethod: 'cash', createdAt: new Date() },
+        { _id: 'mv-2', cashRegisterSessionId: 's', type: 'entrada', amount: 6, description: 'Mesa/balcão #36', orderId: 'o-36', paymentMethod: 'pix', createdAt: new Date() },
+      ]),
+    } as never);
+    const update = jest.spyOn(CashRegisterSessionModel, 'findOneAndUpdate').mockReturnValue(lean({ ...session(), status: 'fechado', closingBalance: 6, expectedCash: 6 }) as never);
+
+    const result = await repository.close('s', 6);
+
+    expect(result).toMatchObject({ calculatedBalance: 12, expectedCash: 6, difference: 0 });
+    expect(update).toHaveBeenCalledWith(expect.anything(), { $set: expect.objectContaining({ closingBalance: 6, expectedCash: 6 }) }, { new: true });
+  });
+
+  it('getExpectedCash soma abertura e dinheiro, desconta sangria e ignora Pix e cartões', async () => {
+    const repository = new CashRegisterMongooseRepository();
+    jest.spyOn(CashRegisterSessionModel, 'findById').mockReturnValue(lean({ ...session(), openingBalance: 100 }) as never);
+    jest.spyOn(CashMovementEntryModel, 'find').mockReturnValue({
+      sort: () => lean([
+        { _id: '1', type: 'entrada', amount: 50, paymentMethod: 'cash', createdAt: new Date() },
+        { _id: '2', type: 'saida', amount: 30.1, createdAt: new Date() },
+        { _id: '3', type: 'entrada', amount: 20, paymentMethod: 'pix', createdAt: new Date() },
+        { _id: '4', type: 'entrada', amount: 20, paymentMethod: 'debitCard', createdAt: new Date() },
+        { _id: '5', type: 'saida', amount: 5, paymentMethod: 'pix', createdAt: new Date() },
+      ]),
+    } as never);
+
+    expect(await repository.getExpectedCash('s')).toBe(119.9);
   });
 });

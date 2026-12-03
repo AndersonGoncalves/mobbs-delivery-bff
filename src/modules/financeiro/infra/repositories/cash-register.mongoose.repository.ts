@@ -25,6 +25,7 @@ interface SessionLeanDocument {
   closedAt?: Date;
   openingBalance: number;
   closingBalance?: number;
+  expectedCash?: number;
   status: CashRegisterStatus;
   openedBy?: string;
   closedBy?: string;
@@ -56,6 +57,7 @@ function toSessionEntity(doc: SessionLeanDocument): ICashRegisterSession {
     closedAt: doc.closedAt?.toISOString(),
     openingBalance: doc.openingBalance,
     closingBalance: doc.closingBalance,
+    expectedCash: doc.expectedCash,
     status: doc.status,
     openedBy: doc.openedBy,
     closedBy: doc.closedBy,
@@ -249,6 +251,11 @@ export class CashRegisterMongooseRepository implements ICashRegisterRepository {
     return docs.map(toMovementEntity);
   }
 
+  async listMovementsByOrder(orderId: string): Promise<ICashMovementEntry[]> {
+    const docs = await CashMovementEntryModel.find({ orderId }).sort({ createdAt: 1 }).lean<MovementLeanDocument[]>();
+    return docs.map(toMovementEntity);
+  }
+
   /**
    * REQ-7 — abertura + entradas − saídas, sempre recalculado (nunca persistido).
    *
@@ -261,13 +268,22 @@ export class CashRegisterMongooseRepository implements ICashRegisterRepository {
    * `closedAt`) soma tudo normalmente, nada pode ser "tardio" antes do fechamento existir.
    */
   async getCalculatedBalance(sessionId: string): Promise<number> {
+    return this.sumBalance(sessionId, () => true);
+  }
+
+  async getExpectedCash(sessionId: string): Promise<number> {
+    const cash = await this.sumBalance(sessionId, (movement) => (movement.paymentMethod ?? 'cash') === 'cash');
+    return Math.round(cash * 100) / 100;
+  }
+
+  private async sumBalance(sessionId: string, include: (movement: ICashMovementEntry) => boolean): Promise<number> {
     const session = await CashRegisterSessionModel.findById(sessionId).lean<SessionLeanDocument>();
     if (!session) return 0;
     const movements = await this.listMovements(sessionId);
     const reconciled = session.closedAt
       ? movements.filter((movement) => new Date(movement.createdAt) <= new Date(session.closedAt!))
       : movements;
-    return reconciled.reduce(
+    return reconciled.filter(include).reduce(
       (balance, movement) => balance + (movement.type === 'entrada' ? movement.amount : -movement.amount),
       session.openingBalance,
     );
@@ -284,6 +300,7 @@ export class CashRegisterMongooseRepository implements ICashRegisterRepository {
       throw new ConflictError('Caixa fechado ou recebendo lançamentos. Atualize e confira novamente');
     }
     const calculatedBalance = await this.getCalculatedBalance(sessionId);
+    const expectedCash = await this.getExpectedCash(sessionId);
     // Pedido explícito do usuário (follow-up) — `accountingEndAt` passa a ser sempre o instante
     // real do fechamento, nunca mais recalculado/travado na meia-noite (ver cabeçalho de
     // `cashRegisterPeriodEnd`); por isso usa o mesmo `now` de `closedAt`, não chama mais aquela
@@ -298,14 +315,15 @@ export class CashRegisterMongooseRepository implements ICashRegisterRepository {
       // Achado real de produção (21/11/2026) — este `$set` ignorava o parâmetro recebido e
       // gravava `closedAutomatically: false` sempre, não importa quem chamou; todo o histórico
       // mostrava fechamento manual mesmo quando era o worker automático que fechou.
-      { $set: { status: 'fechado', closedAt: now, accountingEndAt: now, closingBalance: countedValue, closedBy, closedAutomatically } },
+      { $set: { status: 'fechado', closedAt: now, accountingEndAt: now, closingBalance: countedValue, expectedCash, closedBy, closedAutomatically } },
       { new: true },
     ).lean<SessionLeanDocument>();
     if (!doc) throw new ConflictError('O caixa foi fechado ou recebeu novos lançamentos. Atualize e confira novamente');
     return {
       session: toSessionEntity(doc as SessionLeanDocument),
       calculatedBalance,
-      difference: countedValue - calculatedBalance,
+      expectedCash,
+      difference: Math.round((countedValue - expectedCash) * 100) / 100,
     };
   }
 
@@ -325,7 +343,7 @@ export class CashRegisterMongooseRepository implements ICashRegisterRepository {
       { _id: sessionId, status: 'fechado' },
       {
         $set: { status: 'aberto', reopenedBy, reopenedAt: now },
-        $unset: { closedAt: '', closingBalance: '', closedAutomatically: '', accountingEndAt: '' },
+        $unset: { closedAt: '', closingBalance: '', expectedCash: '', closedAutomatically: '', accountingEndAt: '' },
       },
       { new: true },
     ).lean<SessionLeanDocument>();

@@ -77,6 +77,19 @@ export class PaymentMongooseRepository implements IPaymentRepository {
     return toEntity(doc as PaymentLeanDocument);
   }
 
+  // specs/0226 T021.
+  async setMercadoPagoPixReference(orderId: string, externalReference: string): Promise<void> {
+    await PaymentModel.updateOne({ orderId }, { $set: { externalReference, provider: 'mercadopago' } });
+  }
+
+  // specs/0226 T021 — condicional: nunca desfaz um pagamento que o aviso já aprovou nesse meio-tempo.
+  async clearMercadoPagoPixReference(orderId: string, externalReference: string): Promise<void> {
+    await PaymentModel.updateOne(
+      { orderId, externalReference, status: 'pendente', pixPayload: { $exists: false } },
+      { $unset: { externalReference: 1, provider: 1 } },
+    );
+  }
+
   // specs/0101-integracao-asaas (fase 1).
   async setAsaasPixDetails(orderId: string, data: { externalReference: string; pixPayload: string }): Promise<IPayment> {
     const doc = await PaymentModel.findOneAndUpdate({ orderId }, { $set: { ...data, provider: 'asaas' } }, { new: true }).lean<PaymentLeanDocument>();

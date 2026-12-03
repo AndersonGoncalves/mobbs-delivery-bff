@@ -66,3 +66,21 @@ describe('PaymentMongooseRepository — cartão recusado (specs/0226 REQ-A19)', 
     expect(update).toHaveBeenCalledWith({ orderId: 'o-1', status: { $in: ['pendente', 'recusado'] } }, { $set: { status: 'aprovado' } }, { new: true });
   });
 });
+
+// specs/0226 T021 — order Pix criada sem código.
+describe('PaymentMongooseRepository — order Pix sem código (specs/0226 T021)', () => {
+  it('guarda o id da order e só a desvincula se o pagamento continuar pendente e sem código', async () => {
+    const updateOne = jest.fn().mockResolvedValue({});
+    (PaymentModel as unknown as { updateOne: jest.Mock }).updateOne = updateOne;
+    const repository = new PaymentMongooseRepository();
+
+    await repository.setMercadoPagoPixReference('o-1', 'ORD1');
+    expect(updateOne).toHaveBeenLastCalledWith({ orderId: 'o-1' }, { $set: { externalReference: 'ORD1', provider: 'mercadopago' } });
+
+    await repository.clearMercadoPagoPixReference('o-1', 'ORD1');
+    expect(updateOne).toHaveBeenLastCalledWith(
+      { orderId: 'o-1', externalReference: 'ORD1', status: 'pendente', pixPayload: { $exists: false } },
+      { $unset: { externalReference: 1, provider: 1 } },
+    );
+  });
+});

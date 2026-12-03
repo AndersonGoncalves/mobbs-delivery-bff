@@ -102,7 +102,8 @@ describe('CashRegisterController', () => {
       addMovement: jest.fn().mockResolvedValue(buildMovement()),
       listMovements: jest.fn().mockResolvedValue([buildMovement()]),
       getCalculatedBalance: jest.fn().mockResolvedValue(150),
-      close: jest.fn().mockResolvedValue({ session: buildSession({ status: 'fechado', closingBalance: 150 }), calculatedBalance: 150, difference: 0 }),
+      getExpectedCash: jest.fn().mockResolvedValue(150),
+      close: jest.fn().mockResolvedValue({ session: buildSession({ status: 'fechado', closingBalance: 150 }), calculatedBalance: 150, expectedCash: 150, difference: 0 }),
       reopen: jest.fn().mockResolvedValue(buildSession({ status: 'aberto' })),
       findClosedSessionsBetween: jest.fn().mockResolvedValue([]),
       findMovementsByRestaurantBetween: jest.fn().mockResolvedValue([]),
@@ -276,7 +277,7 @@ describe('CashRegisterController', () => {
       cashRegisterRepository: {
         findById: jest.fn().mockResolvedValue(previous),
         findPendingSessions: jest.fn().mockResolvedValue([previous, buildSession()]),
-        close: jest.fn().mockResolvedValue({ session: { ...previous, status: 'fechado' }, calculatedBalance: 150, difference: 0 }),
+        close: jest.fn().mockResolvedValue({ session: { ...previous, status: 'fechado' }, calculatedBalance: 150, expectedCash: 150, difference: 0 }),
       },
     });
     const json = jest.fn();
@@ -863,7 +864,7 @@ describe('CashRegisterController', () => {
       }));
     });
 
-    it('fechar registra o contado, o calculado e a diferença', async () => {
+    it('fechar registra o contado, o dinheiro esperado e a diferença', async () => {
       const { routes } = setup({ cashRegisterRepository: { findById: jest.fn().mockResolvedValue(buildSession()) } });
       await runOperatorChain(
         routes['POST /restaurants/me/cash-register/:id/close'],
@@ -872,7 +873,7 @@ describe('CashRegisterController', () => {
       );
       expect(create).toHaveBeenCalledWith(expect.objectContaining({
         action: 'cash_register.closed',
-        description: expect.stringMatching(/^Fechou o caixa \(contado R\$\s150,00, calculado R\$\s150,00, diferença R\$\s0,00\)$/),
+        description: expect.stringMatching(/^Fechou o caixa \(contado R\$\s150,00, dinheiro esperado R\$\s150,00, diferença R\$\s0,00\)$/),
       }));
     });
   });

@@ -4,6 +4,7 @@ import { isPaidBeforeDelivery } from '../../../orders/domain/is-paid-before-deli
 import { getRestaurantLocalTime, minutesSinceMidnight } from '../../../restaurants/domain/is-restaurant-open-now';
 import { IRestaurant } from '../../../restaurants/domain/entities/restaurant.entity';
 import { IRestaurantRepository } from '../../../restaurants/domain/repositories/restaurant.repository.interface';
+import { ICashMovementEntry } from '../../domain/entities/cash-register.entity';
 import { ICashRegisterRepository } from '../../domain/repositories/cash-register.repository.interface';
 import { cashRegisterDate, cashRegisterPeriodEnd, nextAutoCloseAt } from '../../domain/cash-register-date';
 import {
@@ -24,6 +25,9 @@ const PAYMENT_LABEL: Record<string, string> = {
   creditCardOnline: 'Cartão (online)',
   debitCard: 'Cartão de Débito Maquininha',
 };
+
+/** Descrição do estorno de uma venda inteira — diferente do troco parcial de mesa. */
+const SALE_REVERSAL_PREFIX = 'Estorno - Venda #';
 
 // Identifica apenas a abertura automática; fechamento exige um operador.
 const AUTOMATIC_ACTOR = 'automatico';
@@ -117,15 +121,16 @@ export class CashRegisterService implements ICashRegisterService {
   }
 
   private async recordAutomaticReversalEntry(sessionId: string, input: AutomaticCashEntryInput): Promise<void> {
-    const movements = await this.cashRegisterRepository.listMovements(sessionId);
-    const alreadyReversed = movements.some((movement) => movement.orderId === input.orderId && movement.type === 'saida');
+    // specs/0226 T023 — em qualquer sessão: o "Já devolvi" pode vir dias depois do cancelamento.
+    const movements = await this.cashRegisterRepository.listMovementsByOrder(input.orderId);
+    const alreadyReversed = movements.some((movement) => movement.type === 'saida');
     if (alreadyReversed) return;
 
     const methodLabel = PAYMENT_LABEL[input.paymentMethod] ?? input.paymentMethod;
     await this.cashRegisterRepository.addMovement(sessionId, {
       type: 'saida',
       amount: input.amount,
-      description: `Estorno - Venda #${input.orderNumber} (${methodLabel})`,
+      description: `${SALE_REVERSAL_PREFIX}${input.orderNumber} (${methodLabel})`,
       orderId: input.orderId,
       paymentMethod: input.paymentMethod,
     });
@@ -359,8 +364,9 @@ export class CashRegisterService implements ICashRegisterService {
     const closeTime = restaurant.cashRegisterAutoCloseTime || '04:00';
     if (now.getTime() < nextAutoCloseAt(new Date(session.openedAt), closeTime).getTime()) return;
 
-    const calculatedBalance = await this.cashRegisterRepository.getCalculatedBalance(session.id);
-    await this.cashRegisterRepository.close(session.id, calculatedBalance, AUTOMATIC_ACTOR, true);
+    // QA B08 — sem contagem física, o "contado" é o próprio dinheiro esperado (diferença zero).
+    const expectedCash = await this.cashRegisterRepository.getExpectedCash(session.id);
+    await this.cashRegisterRepository.close(session.id, expectedCash, AUTOMATIC_ACTOR, true);
   }
 
   async getBalanceByPaymentMethod(sessionId: string): Promise<CashBalanceByPaymentMethod> {
@@ -430,9 +436,24 @@ export class CashRegisterService implements ICashRegisterService {
 
     const balanceByPaymentMethod: Record<PaymentMethod, number> = { ...salesByPaymentMethod };
     const movements = await this.cashRegisterRepository.listMovements(sessionId);
-    for (const movement of movements) {
+    const reconciled = movements.filter((movement) => !session.closedAt || new Date(movement.createdAt) <= new Date(session.closedAt));
+    // specs/0226 T023 — pedido cancelado não é venda (fora dos totais acima), mas o saldo por forma de pagamento
+    // acompanha o caixa: com o estorno pendente só existe a entrada nesta sessão; e o "Já devolvi" noutro dia lança
+    // só a saída. Entrada e saída na mesma sessão se anulam.
+    const cancelledIds = new Set(paidBeforeDeliveryOrders.filter((order) => order.status === 'cancelado').map((order) => order.id));
+    const isSaleReversal = (movement: ICashMovementEntry) => movement.type === 'saida' && movement.description.startsWith(SALE_REVERSAL_PREFIX);
+    for (const movement of reconciled) {
+      const method = movement.paymentMethod as PaymentMethod | undefined;
+      if (!movement.orderId || !method || !(method in balanceByPaymentMethod)) continue;
+      const counterpart = reconciled.some(
+        (other) => other.orderId === movement.orderId && (movement.type === 'entrada' ? isSaleReversal(other) : other.type === 'entrada'),
+      );
+      if (counterpart) continue;
+      if (movement.type === 'entrada' && cancelledIds.has(movement.orderId)) balanceByPaymentMethod[method] += movement.amount;
+      if (isSaleReversal(movement)) balanceByPaymentMethod[method] -= movement.amount;
+    }
+    for (const movement of reconciled) {
       if (movement.orderId) continue;
-      if (session.closedAt && new Date(movement.createdAt) > new Date(session.closedAt)) continue;
       // specs/0208-redesign-movimento-caixa (ajuste 08/11/2026, pedido explícito do usuário) —
       // lançamento manual agora pode informar a forma de pagamento (combobox no diálogo "Lançar
       // movimento"); sem ela, continua contando como dinheiro (comportamento de sempre).
@@ -442,7 +463,10 @@ export class CashRegisterService implements ICashRegisterService {
     }
 
     const calculatedBalance = await this.cashRegisterRepository.getCalculatedBalance(sessionId);
-    const difference = session.closingBalance !== undefined ? session.closingBalance - calculatedBalance : 0;
+    // QA B08 — só o dinheiro é contado na gaveta. Fechamento antigo (sem `expectedCash`) mantém a conta de antes.
+    const difference = session.closingBalance !== undefined
+      ? Math.round((session.closingBalance - (session.expectedCash ?? calculatedBalance)) * 100) / 100
+      : 0;
 
     // Pedido explícito do usuário (follow-up, achado real 06/11/2026) — venda automática lançada
     // num caixa já fechado (`addAutomaticEntry`, caso 2 do cabeçalho daquele método) fica de fora

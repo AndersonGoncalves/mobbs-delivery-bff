@@ -1,5 +1,5 @@
 import type { Request, Response, Server } from 'restify';
-import { InternalServerError } from 'restify-errors';
+import { ConflictError, InternalServerError } from 'restify-errors';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
@@ -12,7 +12,7 @@ import { buildPlatformUploadKey } from '../domain/build-platform-upload-key';
 import { findProspectCategory } from '../domain/prospect-categories';
 import { IProspectRepository } from '../domain/repositories/prospect.repository.interface';
 import { IPlacesSearchService } from '../domain/services/i-places-search.service';
-import { IProspectOutreachService } from '../domain/services/i-prospect-outreach.service';
+import { IProspectOutreachService, ProspectBatchRefusedError } from '../domain/services/i-prospect-outreach.service';
 import {
   contactAdHocSchema,
   contactProspectsSchema,
@@ -52,6 +52,7 @@ export class ProspectsController extends BaseRouter {
           latitude: query.latitude,
           longitude: query.longitude,
           radiusMeters: query.radiusMeters,
+          query: category.label,
           placesType: category.placesType,
         });
         res.json(200, results);
@@ -79,12 +80,27 @@ export class ProspectsController extends BaseRouter {
       res.json(200, prospects);
     });
 
-    // specs/0124 REQ-6/REQ-7/REQ-8/REQ-9 — envia pros prospects selecionados; devolve o
-    // resultado por prospect (a tela usa isto pra marcar o ✓ sem precisar recarregar a lista).
+    // specs/0247 REQ-4/REQ-5 — começa o lote em segundo plano e responde na hora (um lote de 30
+    // leva minutos; esperar aqui estourava o limite de 60 s do nginx).
     application.post('/platform/prospects/contact', ...adminAuthenticated, async (req: Request, res: Response) => {
       const { prospectIds, message, imageUrl } = parseBody(contactProspectsSchema, req.body);
-      const results = await this.prospectOutreachService.contactProspects(prospectIds, message, imageUrl);
-      res.json(200, { results });
+      try {
+        const batch = await this.prospectOutreachService.startBatch(prospectIds, message, imageUrl);
+        res.json(202, { batch });
+      } catch (error) {
+        if (error instanceof ProspectBatchRefusedError) throw new ConflictError(error.message);
+        throw error;
+      }
+    });
+
+    // specs/0247 REQ-4/REQ-9 — progresso do lote atual (ou resultado do último).
+    application.get('/platform/prospects/contact/status', ...adminAuthenticated, async (_req: Request, res: Response) => {
+      res.json(200, { batch: this.prospectOutreachService.getBatch() });
+    });
+
+    // specs/0247 REQ-8
+    application.post('/platform/prospects/contact/stop', ...adminAuthenticated, async (_req: Request, res: Response) => {
+      res.json(200, { batch: this.prospectOutreachService.stopBatch() });
     });
 
     // specs/0124 REQ-11/REQ-11.1 — número avulso, fora da lista de prospects; nunca cria/atualiza

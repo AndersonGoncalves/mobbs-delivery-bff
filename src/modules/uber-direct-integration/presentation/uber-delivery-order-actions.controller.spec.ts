@@ -3,6 +3,7 @@ import { IOrderRepository } from '../../orders/domain/repositories/order.reposit
 import { IUberDeliveryConfigRepository } from '../domain/repositories/uber-delivery-config.repository.interface';
 import { IUberDeliveryConfig } from '../domain/entities/uber-delivery-config.entity';
 import { UberDeliveryDispatchService } from '../domain/services/uber-delivery-dispatch.service';
+import { UberDirectApiError } from '../infra/uber-direct-client';
 import { UberDeliveryOrderActionsController } from './uber-delivery-order-actions.controller';
 
 type FakeRequest = Partial<Pick<Request, 'params' | 'body'>> & { restaurantId?: string };
@@ -70,6 +71,25 @@ describe('UberDeliveryOrderActionsController (specs/0121-integracao-uber-entrega
   }
 
   describe('POST .../uber-delivery/dispatch (REQ-2/REQ-4)', () => {
+    // specs/0121 T017 — recusa da Uber vira mensagem clara (422), não erro 500.
+    it.each([
+      ['endereço fora da área', new UberDirectApiError('x', 400, 'address_undeliverable', 'The specified location is not in a deliverable area.'), 'Endereço de entrega fora da área de cobertura da Uber Entregas pra esse restaurante. Escolha um motoboy próprio pra esse pedido.'],
+      ['outra recusa', new UberDirectApiError('x', 400, 'invalid_params', 'phone is not valid'), 'Não foi possível despachar via Uber Entregas: phone is not valid'],
+    ])('T017: %s responde 422 com mensagem clara', async (_label, error, message) => {
+      const { routes } = setup({ uberDeliveryDispatchService: { dispatch: jest.fn().mockRejectedValue(error) } });
+      await expect(
+        runOperatorChain(routes['POST /restaurants/me/orders/:id/uber-delivery/dispatch'], { restaurantId: 'r-1', params: { id: 'o-1' } }, { json: jest.fn(), send: jest.fn() }),
+      ).rejects.toMatchObject({ statusCode: 422, message });
+    });
+
+    it.each([401, 429, 503])('T017: falha %s da Uber continua propagando como erro', async (status) => {
+      const error = new UberDirectApiError('falha', status);
+      const { routes } = setup({ uberDeliveryDispatchService: { dispatch: jest.fn().mockRejectedValue(error) } });
+      await expect(
+        runOperatorChain(routes['POST /restaurants/me/orders/:id/uber-delivery/dispatch'], { restaurantId: 'r-1', params: { id: 'o-1' } }, { json: jest.fn(), send: jest.fn() }),
+      ).rejects.toBe(error);
+    });
+
     it('AC-2: despacha um pedido de delivery em preparo, sem motoboy nem Uber já atribuídos', async () => {
       const { uberDeliveryDispatchService, routes } = setup();
       const json = jest.fn();

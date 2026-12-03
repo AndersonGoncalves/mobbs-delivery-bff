@@ -2,7 +2,7 @@ import type { Request, Response, Server } from 'restify';
 
 import { IProspectRepository } from '../domain/repositories/prospect.repository.interface';
 import { IPlacesSearchService } from '../domain/services/i-places-search.service';
-import { IProspectOutreachService } from '../domain/services/i-prospect-outreach.service';
+import { IProspectOutreachService, ProspectBatchRefusedError } from '../domain/services/i-prospect-outreach.service';
 import { ProspectsController } from './prospects.controller';
 
 jest.mock('@aws-sdk/s3-request-presigner', () => ({ getSignedUrl: jest.fn().mockResolvedValue('https://s3.example.com/upload-url') }));
@@ -49,6 +49,8 @@ function buildProspect(overrides: Record<string, unknown> = {}) {
   };
 }
 
+const runningBatch = { id: 'b-1', status: 'running' as const, total: 1, sent: 0, failures: [], startedAt: '2026-12-03T12:00:00.000Z' };
+
 describe('ProspectsController (specs/0123-prospeccao-restaurantes-google-maps)', () => {
   function setup(
     overrides: {
@@ -70,7 +72,9 @@ describe('ProspectsController (specs/0123-prospeccao-restaurantes-google-maps)',
       ...overrides.prospectRepository,
     };
     const prospectOutreachService: Partial<IProspectOutreachService> = {
-      contactProspects: jest.fn().mockResolvedValue([{ prospectId: 'prospect-1', success: true }]),
+      startBatch: jest.fn().mockResolvedValue(runningBatch),
+      getBatch: jest.fn().mockReturnValue(runningBatch),
+      stopBatch: jest.fn().mockReturnValue(runningBatch),
       contactAdHoc: jest.fn().mockResolvedValue(undefined),
       ...overrides.prospectOutreachService,
     };
@@ -99,6 +103,7 @@ describe('ProspectsController (specs/0123-prospeccao-restaurantes-google-maps)',
       latitude: -3.73,
       longitude: -38.52,
       radiusMeters: 5000,
+      query: 'Pizzaria',
       placesType: 'pizza_restaurant',
     });
     expect(json).toHaveBeenCalledWith(200, expect.arrayContaining([expect.objectContaining({ placeId: 'place-1' })]));
@@ -125,7 +130,7 @@ describe('ProspectsController (specs/0123-prospeccao-restaurantes-google-maps)',
     await expect(
       runAdminChain(
         routes['GET /platform/prospects/search'],
-        { query: { latitude: '-3.73', longitude: '-38.52', radiusMeters: '5000', category: 'pastelaria' } },
+        { query: { latitude: '-3.73', longitude: '-38.52', radiusMeters: '5000', category: 'floricultura' } },
         { json: jest.fn() },
       ),
     ).rejects.toMatchObject({ statusCode: 400 });
@@ -185,7 +190,7 @@ describe('ProspectsController (specs/0123-prospeccao-restaurantes-google-maps)',
   });
 
   // AC-4/REQ-6 (specs/0124-campanha-whatsapp-prospects)
-  it('POST /platform/prospects/contact envia pros prospects selecionados e devolve o resultado por prospect', async () => {
+  it('POST /platform/prospects/contact começa o lote e responde 202 na hora', async () => {
     const { routes, prospectOutreachService } = setup();
     const json = jest.fn();
 
@@ -195,8 +200,42 @@ describe('ProspectsController (specs/0123-prospeccao-restaurantes-google-maps)',
       { json },
     );
 
-    expect(prospectOutreachService.contactProspects).toHaveBeenCalledWith(['prospect-1'], 'Olá {nomeContato}!', undefined);
-    expect(json).toHaveBeenCalledWith(200, { results: [{ prospectId: 'prospect-1', success: true }] });
+    expect(prospectOutreachService.startBatch).toHaveBeenCalledWith(['prospect-1'], 'Olá {nomeContato}!', undefined);
+    expect(json).toHaveBeenCalledWith(202, { batch: runningBatch });
+  });
+
+  // specs/0247 AC-5
+  it('POST /platform/prospects/contact com lote em andamento responde 409', async () => {
+    const { routes } = setup({
+      prospectOutreachService: { startBatch: jest.fn().mockRejectedValue(new ProspectBatchRefusedError('Já existe um envio em andamento.')) },
+    });
+
+    await expect(
+      runAdminChain(routes['POST /platform/prospects/contact'], { body: { prospectIds: ['p-1'], message: 'Olá!' } }, { json: jest.fn() }),
+    ).rejects.toMatchObject({ statusCode: 409 });
+  });
+
+  // specs/0247 AC-5
+  it('POST /platform/prospects/contact rejeita mais de 30 contatos (400)', async () => {
+    const { routes } = setup();
+    const prospectIds = Array.from({ length: 31 }, (_, index) => `p-${index}`);
+
+    await expect(
+      runAdminChain(routes['POST /platform/prospects/contact'], { body: { prospectIds, message: 'Olá!' } }, { json: jest.fn() }),
+    ).rejects.toMatchObject({ statusCode: 400 });
+  });
+
+  // specs/0247 AC-4/AC-8
+  it('GET contact/status e POST contact/stop devolvem o lote', async () => {
+    const { routes, prospectOutreachService } = setup();
+    const json = jest.fn();
+
+    await runAdminChain(routes['GET /platform/prospects/contact/status'], {}, { json });
+    await runAdminChain(routes['POST /platform/prospects/contact/stop'], {}, { json });
+
+    expect(prospectOutreachService.stopBatch).toHaveBeenCalledTimes(1);
+    expect(json).toHaveBeenNthCalledWith(1, 200, { batch: runningBatch });
+    expect(json).toHaveBeenNthCalledWith(2, 200, { batch: runningBatch });
   });
 
   it('POST /platform/prospects/contact rejeita corpo sem nenhum prospectId (400)', async () => {

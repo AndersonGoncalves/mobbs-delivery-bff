@@ -32,6 +32,12 @@ export interface IPaymentRepository {
    * na criação do pedido (`provider: 'mercadopago'`). */
   setMercadoPagoPixDetails(orderId: string, data: { externalReference: string; pixPayload: string }): Promise<IPayment>;
 
+  /** specs/0226 T021 — order Pix criada ainda SEM código: guarda o id, para o aviso e o cancelamento a encontrarem. */
+  setMercadoPagoPixReference(orderId: string, externalReference: string): Promise<void>;
+
+  /** specs/0226 T021 — a order sem código foi cancelada no Mercado Pago: o pagamento pendente volta a ser Pix manual. */
+  clearMercadoPagoPixReference(orderId: string, externalReference: string): Promise<void>;
+
   /** specs/0101-integracao-asaas (fase 1) — persiste o id da cobrança e o copia-e-cola devolvidos
    * pelo Asaas na criação do pedido (`OrdersController.create`). */
   setAsaasPixDetails(orderId: string, data: { externalReference: string; pixPayload: string }): Promise<IPayment>;

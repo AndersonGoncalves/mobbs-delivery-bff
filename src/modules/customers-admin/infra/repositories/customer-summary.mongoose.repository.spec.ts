@@ -1,3 +1,4 @@
+import { CustomerModel } from '../../../customers/infra/models/customer.mongoose.model';
 import { OrderModel } from '../../../orders/infra/models/order.mongoose.model';
 import { CustomerSummaryMongooseRepository } from './customer-summary.mongoose.repository';
 
@@ -88,5 +89,43 @@ describe('CustomerSummaryMongooseRepository.listByRestaurantPage (achado de audi
     expect(unionStage.$unionWith.coll).toBe('customer');
     // specs/0229 REQ-6 — criado por este restaurante OU só vinculado a ele.
     expect(unionStage.$unionWith.pipeline[0].$match).toEqual({ $or: [{ createdByRestaurantId: 'r-1' }, { linkedRestaurantIds: 'r-1' }] });
+  });
+});
+
+describe('CustomerSummaryMongooseRepository — cancelado fora dos totais (QA B11)', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  const from = new Date('2026-12-01T00:00:00.000Z');
+  const to = new Date('2026-12-31T00:00:00.000Z');
+  const notCancelled = { $ne: ['$status', 'cancelado'] };
+  const inPeriod = { $and: [notCancelled, { $gte: ['$createdAt', from] }, { $lte: ['$createdAt', to] }] };
+
+  const methods = {
+    listByRestaurant: (f?: Date, t?: Date) => new CustomerSummaryMongooseRepository().listByRestaurant('r-1', undefined, f, t),
+    listByRestaurantPage: (f?: Date, t?: Date) =>
+      new CustomerSummaryMongooseRepository().listByRestaurantPage('r-1', { skip: 0, limit: 25 }, undefined, f, t),
+  };
+
+  describe.each(Object.entries(methods))('%s', (_name, run) => {
+    it.each([
+      ['sem período', undefined, undefined, notCancelled],
+      ['com período', from, to, inPeriod],
+    ])('%s: só soma pedido não cancelado, sem tirar o cliente da lista', async (_label, f, t, condition) => {
+      const aggregateSpy = jest.spyOn(OrderModel, 'aggregate').mockResolvedValue([] as never);
+      jest.spyOn(CustomerModel, 'find').mockReturnValue({ lean: async () => [] } as never);
+
+      await run(f, t);
+
+      const pipeline = aggregateSpy.mock.calls[0][0] as unknown as Array<Record<string, unknown>>;
+      expect(pipeline[0]).toEqual({ $match: { restaurantId: 'r-1' } });
+      expect(pipeline[1]).toEqual({
+        $group: {
+          _id: '$customerId',
+          totalOrders: { $sum: { $cond: [condition, 1, 0] } },
+          totalSpent: { $sum: { $cond: [condition, '$total', 0] } },
+          lastOrderAt: { $max: '$createdAt' },
+        },
+      });
+    });
   });
 });

@@ -301,7 +301,7 @@ export class CashRegisterController extends BaseRouter {
         recordAudit(req, {
           area: 'caixa',
           action: 'cash_register.closed',
-          description: `Fechou o caixa (contado ${formatAuditValue(countedValue, 'money')}, calculado ${formatAuditValue(result.calculatedBalance, 'money')}, diferença ${formatAuditValue(result.difference, 'money')})`,
+          description: `Fechou o caixa (contado ${formatAuditValue(countedValue, 'money')}, dinheiro esperado ${formatAuditValue(result.expectedCash, 'money')}, diferença ${formatAuditValue(result.difference, 'money')})`,
           target: { type: 'cash_register_session', id: session.id, label: `Caixa de ${session.businessDate ?? cashRegisterDate(new Date(session.openedAt))}` },
         });
         const tableSales = await this.orderRepository.getTableSalesBetween(req.restaurantId!, new Date(session.openedAt), cashRegisterPeriodEnd(session));

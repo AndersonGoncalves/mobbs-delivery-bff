@@ -222,11 +222,43 @@ describe('MercadoPagoClient (specs/0170-integracao-mercado-pago)', () => {
     expect(result).toEqual({ id: 'ORD01ABC', status: 'action_required', qrCode: '00020101...copia-e-cola' });
   });
 
-  it('specs/0226 REQ-B1: createPixOrder sem qr_code na resposta lança erro (o pedido cai na chave manual)', async () => {
-    mockFetchOnce(201, { id: 'ORD01ABC', status: 'failed', transactions: { payments: [{ payment_method: { id: 'pix' } }] } });
+  it('specs/0226 T021: createPixOrder sem qr_code devolve o id da order (o chamador espera o código ou cancela)', async () => {
+    mockFetchOnce(201, { id: 'ORD01ABC', status: 'processing', transactions: { payments: [{ payment_method: { id: 'pix' } }] } });
     await expect(
       client.createPixOrder('t', { orderId: 'o-1', amount: 10, payerEmail: 'a@b.com', expirationTime: 'PT30M', idempotencyKey: 'k' }),
-    ).rejects.toThrow(/código Pix/);
+    ).resolves.toEqual({ id: 'ORD01ABC', status: 'processing', qrCode: undefined });
+  });
+
+  describe('specs/0226 T021: waitForPixCode', () => {
+    const order = (status: string, qr?: string) => ({ id: 'ORD01ABC', status, transactions: { payments: [{ payment_method: { id: 'pix', qr_code: qr } }] } });
+
+    function mockSequence(...responses: [number, unknown][]) {
+      const fetchMock = jest.fn();
+      for (const [status, body] of responses) {
+        fetchMock.mockResolvedValueOnce({ ok: status < 300, status, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+      }
+      global.fetch = fetchMock as unknown as typeof fetch;
+    }
+
+    it('devolve o código assim que ele aparece', async () => {
+      mockSequence([200, order('processing')], [200, order('action_required', '000201-codigo')]);
+      await expect(client.waitForPixCode('t', 'ORD01ABC', 4, 0)).resolves.toBe('000201-codigo');
+      expect(global.fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('para na hora num status em que o código não vem mais', async () => {
+      mockFetchOnce(200, order('failed'));
+      await expect(client.waitForPixCode('t', 'ORD01ABC', 4, 0)).resolves.toBeUndefined();
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('falha numa consulta não interrompe; esgotadas as tentativas devolve undefined', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      mockSequence([500, { message: 'fora' }], [200, order('processing')]);
+      await expect(client.waitForPixCode('t', 'ORD01ABC', 2, 0)).resolves.toBeUndefined();
+      expect(global.fetch).toHaveBeenCalledTimes(2);
+      warn.mockRestore();
+    });
   });
 
   it('specs/0226 REQ-B3: getOrder faz GET /v1/orders/:id e devolve status e external_reference', async () => {
@@ -250,5 +282,47 @@ describe('MercadoPagoClient (specs/0170-integracao-mercado-pago)', () => {
       'https://api.mercadopago.com/v1/orders/ORD01ABC/cancel',
       expect.objectContaining({ method: 'POST', headers: expect.objectContaining({ 'X-Idempotency-Key': 'cancel-ORD01ABC' }) }),
     );
+  });
+
+  // specs/0226 T024 — bug B09 do QA, pedido #45 (500 no estorno).
+  describe('T024: estorno com falha passageira', () => {
+    const retryClient = new MercadoPagoClient('id', 'secret', 'https://api.mercadopago.com', 0);
+    const reply = (status: number, body: unknown = {}) => ({
+      ok: status < 300,
+      status,
+      json: () => Promise.resolve(body),
+      text: () => Promise.resolve(JSON.stringify(body)),
+    });
+    const mockReplies = (...replies: unknown[]) => {
+      const mock = jest.fn();
+      replies.forEach((item) => (item instanceof Error ? mock.mockRejectedValueOnce(item) : mock.mockResolvedValueOnce(item)));
+      global.fetch = mock as unknown as typeof fetch;
+      return mock;
+    };
+    beforeEach(() => jest.spyOn(console, 'warn').mockImplementation(() => undefined));
+
+    it('500 e depois sucesso: tenta de novo com a mesma chave de idempotência', async () => {
+      const mock = mockReplies(reply(500), reply(201));
+      await retryClient.refundOrder('t', 'ORD1');
+      expect(mock).toHaveBeenCalledTimes(2);
+      mock.mock.calls.forEach(([, init]) => expect(init.headers['X-Idempotency-Key']).toBe('refund-ORD1'));
+    });
+
+    it('401 não é repetido', async () => {
+      const mock = mockReplies(reply(401));
+      await expect(retryClient.refundPayment('t', '1')).rejects.toThrow('401');
+      expect(mock).toHaveBeenCalledTimes(1);
+    });
+
+    it('3 falhas 500 e o pagamento não estornado: falha', async () => {
+      const mock = mockReplies(reply(500), reply(500), reply(500), reply(200, { id: 1, status: 'approved' }));
+      await expect(retryClient.refundPayment('t', '1')).rejects.toThrow('500');
+      expect(mock).toHaveBeenCalledTimes(4);
+    });
+
+    it('sem resposta, mas o estorno aconteceu: conta como sucesso', async () => {
+      mockReplies(new Error('timeout'), reply(400), reply(200, { id: 1, status: 'refunded' }));
+      await expect(retryClient.refundPayment('t', '1')).resolves.toBeUndefined();
+    });
   });
 });
