@@ -461,6 +461,55 @@ describe('OperatorDraftsController (specs/0174-pdv-extensao-chrome-lateral)', ()
       });
     });
 
+    describe('T034-T036: adicionais no finalize', () => {
+      const group = {
+        id: 'g', productId: 'p-1', name: 'Tamanho', type: 'adicionar', required: true, minSelections: 1, maxSelections: 1,
+        options: [{ id: 'o', groupId: 'g', name: 'Grande', priceDelta: 5, rawMaterialId: 'rm-1' }],
+      };
+      const product = { id: 'p-1', restaurantId: 'r-1', price: 20, additionalGroups: [group] };
+      const finalize = async (item: Record<string, unknown>, productOverrides: Record<string, unknown> = {}) => {
+        const built = buildController({ productRepository: { findById: jest.fn().mockResolvedValue({ ...product, ...productOverrides }) } });
+        const put = { json: jest.fn() };
+        await runOperatorChain(
+          built.routes['PUT /restaurants/me/operator-drafts/:slot'],
+          financeiroReq('1', { revision: 0, modality: 'counter', items: [buildItem(item)], paymentMethod: 'cash' }),
+          put,
+        );
+        const res = { json: jest.fn() };
+        const run = runOperatorChain(
+          built.routes['POST /restaurants/me/operator-drafts/:slot/finalize'],
+          financeiroReq('1', { revision: 1, clientRequestId: 'a' }),
+          res,
+        );
+        return { run, res, orderRepository: built.orderRepository };
+      };
+
+      it('adicional obrigatório sem escolha é recusado com o nome do grupo', async () => {
+        const { run, orderRepository } = await finalize({});
+        await expect(run).rejects.toThrow('Escolha 1 opção em "Tamanho"');
+        expect(orderRepository.create).not.toHaveBeenCalled();
+      });
+
+      it('com a escolha: cria com o adicional, o preço somado e o vínculo de estoque', async () => {
+        const { run, orderRepository } = await finalize({
+          unitPrice: 25, notes: 'sem cebola', selections: [{ groupName: 'Tamanho', optionName: 'Grande', priceDelta: 5 }],
+        });
+        await run;
+        const created = (orderRepository.create as jest.Mock).mock.calls[0][0];
+        expect(created.total).toBe(25);
+        expect(created.items[0]).toEqual(expect.objectContaining({
+          notes: 'sem cebola',
+          selections: [expect.objectContaining({ optionName: 'Grande', rawMaterialId: 'rm-1' })],
+        }));
+      });
+
+      it('produto em promoção é aceito pelo preço promocional', async () => {
+        const { run, orderRepository } = await finalize({ unitPrice: 15 }, { additionalGroups: [], promotionalPrice: 15 });
+        await run;
+        expect((orderRepository.create as jest.Mock).mock.calls[0][0].total).toBe(15);
+      });
+    });
+
     it('AC-8: revisão desatualizada não finaliza — devolve 409 preservando o rascunho atual', async () => {
       const { routes } = buildController();
       const res = { json: jest.fn() };

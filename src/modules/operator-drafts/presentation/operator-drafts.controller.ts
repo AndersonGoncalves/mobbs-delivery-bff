@@ -19,6 +19,8 @@ import { IProductRepository } from '../../catalog/domain/repositories/product.re
 import { computeOrderPricing } from '../../orders/domain/compute-order-pricing';
 import { resolveInitialOrderStatus } from '../../orders/domain/resolve-initial-order-status';
 import { findOrderItemPriceMismatches } from '../../orders/domain/validate-order-item-price';
+import { findInvalidSelectionGroup, selectionRuleMessage } from '../../orders/domain/find-invalid-selection-group';
+import { resolveOrderItemLinkedProducts } from '../../orders/domain/resolve-order-item-linked-products';
 import { IProduct } from '../../catalog/domain/entities/product.entity';
 import { IOrder, IOrderItem, OrderType, PaymentMethod } from '../../orders/domain/entities/order.entity';
 import { IOrderRepository } from '../../orders/domain/repositories/order.repository.interface';
@@ -276,9 +278,7 @@ export class OperatorDraftsController extends BaseRouter {
     // atômico. `productRepository` é opcional só pra não quebrar testes que não o passam
     // (mesmo padrão já usado acima pro `StockReservationService`); em produção (`main.ts`) é
     // sempre injetado, então esta checagem sempre roda de verdade.
-    if (this.productRepository) {
-      await this.rejectPriceMismatches(restaurantId, current.items);
-    }
+    const orderItems = this.productRepository ? await this.resolveItems(restaurantId, current.items) : current.items;
 
     // Pedido explícito do usuário (achado real) — mesmo raciocínio do GET .../customers acima:
     // sem `customerBlockingEnabled`, nem consulta a lista de bloqueados.
@@ -343,11 +343,11 @@ export class OperatorDraftsController extends BaseRouter {
       // o mesmo padrão de cliente avulso do totem, specs/0155 REQ-16a) e carimba `operatorId`.
       const resolvedCustomer = customer ?? (await this.resolveOrCreateCustomer(current.modality, current.customerName, current.customerPhone));
 
-      let items = current.items;
+      let items = orderItems;
       if (restaurant.stockControlEnabled && this.stockReservationService) {
         items = await this.stockReservationService.reserveOrderItems(
           restaurantId,
-          current.items,
+          orderItems,
           true,
           orderId,
           `operator-draft:${operatorId}:${slot}:${payload.clientRequestId}`,
@@ -438,10 +438,9 @@ export class OperatorDraftsController extends BaseRouter {
    * comentário gêmeo lá) — busca cada `Product` só uma vez e rejeita (400) se `unitPrice` de
    * algum item não bater com o preço recalculado do catálogo atual. Filtra por `restaurantId`
    * pelo mesmo motivo: `productRepository.findById` busca por id GLOBAL, sem isso um
-   * `productId` de outro restaurante passaria como "real". Diferente das outras duas rotas, o
-   * PDV não precisa do retorno (não resolve `linkedProductId`/`rawMaterialId` aqui — reserva de
-   * estoque do PDV é tratada separadamente por `stockReservationService.reserveOrderItems`). */
-  private async rejectPriceMismatches(restaurantId: string, items: IOrderItem[]): Promise<void> {
+   * `productId` de outro restaurante passaria como "real". T035/T036 (specs/0174) — também
+   * confere mínimo/máximo dos adicionais e devolve os itens com os vínculos de estoque resolvidos. */
+  private async resolveItems(restaurantId: string, items: IOrderItem[]): Promise<IOrderItem[]> {
     const productIds = [...new Set(items.map((item) => item.productId))];
     const products = await Promise.all(productIds.map((id) => this.productRepository!.findById(id)));
     const productsById = new Map<string, IProduct>(
@@ -453,6 +452,16 @@ export class OperatorDraftsController extends BaseRouter {
       const description = mismatches.map((mismatch) => `${mismatch.productName} (enviado R$ ${mismatch.sentUnitPrice})`).join(', ');
       throw new BadRequestError(`Preço divergente do catálogo atual: ${description}`);
     }
+
+    return items.map((item) => {
+      const groups = productsById.get(item.productId)!.additionalGroups ?? [];
+      const selections = item.selections ?? [];
+      const invalid = findInvalidSelectionGroup(groups, selections);
+      if (invalid) {
+        throw new BadRequestError(`${item.productName}: ${selectionRuleMessage(invalid)}`);
+      }
+      return selections.length > 0 ? { ...item, selections: resolveOrderItemLinkedProducts(selections, groups) } : item;
+    });
   }
 
   private resolveAllowedPaymentMethods(restaurant: IRestaurant, customerAllowed?: PaymentMethod[] | null): PaymentMethod[] {
