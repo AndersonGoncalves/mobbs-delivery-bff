@@ -31,9 +31,12 @@ export const listProspectsQuerySchema = z.object({
   category: z.enum(PROSPECT_CATEGORY_VALUES as [string, ...string[]]).optional(),
 });
 
+/** specs/0247 REQ-5 — teto de contatos por lote. */
+const MAX_BATCH_SIZE = 30;
+
 // specs/0124-campanha-whatsapp-prospects REQ-6.
 export const contactProspectsSchema = z.object({
-  prospectIds: z.array(z.string().min(1)).min(1, 'Selecione ao menos um prospect'),
+  prospectIds: z.array(z.string().min(1)).min(1, 'Selecione ao menos um prospect').max(MAX_BATCH_SIZE, `Envie no máximo ${MAX_BATCH_SIZE} contatos por vez`),
   message: z.string().trim().min(1).max(4096),
   imageUrl: z.string().url().optional(),
 });
