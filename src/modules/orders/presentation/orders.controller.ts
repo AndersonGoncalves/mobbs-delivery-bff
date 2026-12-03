@@ -1225,8 +1225,15 @@ export class OrdersController extends BaseRouter {
 
   /** specs/0226 T023 — o estorno automático falhou e o operador ainda não devolveu. */
   private async isRefundPending(orderId: string): Promise<boolean> {
-    const payment = await this.paymentRepository.findByOrderId(orderId);
-    return payment?.status === 'aprovado' && Boolean(payment.refundFailedAt);
+    try {
+      const payment = await this.paymentRepository.findByOrderId(orderId);
+      return payment?.status === 'aprovado' && Boolean(payment.refundFailedAt);
+    } catch (error) {
+      // O pedido já está cancelado: não pode interromper os passos seguintes. Sem saber, lança a saída
+      // (como antes do T023); "Já devolvi" não duplica.
+      console.error(`[financeiro] erro consultando estorno pendente do pedido ${orderId}:`, error);
+      return false;
+    }
   }
 
   /**

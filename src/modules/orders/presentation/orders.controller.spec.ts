@@ -4549,6 +4549,26 @@ describe('OrdersController', () => {
       errorSpy.mockRestore();
     });
 
+    it('T028: falha ao consultar o estorno pendente não interrompe o cancelamento', async () => {
+      const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { cashRegisterService, routes } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ paymentMethod: 'pix', status: 'confirmado' })) },
+        paymentRepository: {
+          // Só a consulta do estorno pendente falha; as tentativas de estorno antes dela leem normalmente.
+          findByOrderId: jest.fn().mockImplementation(() =>
+            new Error().stack?.includes('isRefundPending') ? Promise.reject(new Error('banco fora')) : Promise.resolve(null),
+          ),
+        },
+      });
+      const json = jest.fn();
+
+      await runOperatorChain(routes['PATCH /restaurants/me/orders/:id/cancel'], { restaurantId: 'r-1', params: { id: 'o-1' }, body: { reason: 'teste' } }, { json });
+
+      expect(json).toHaveBeenCalledWith(200, expect.anything());
+      expect(cashRegisterService.addAutomaticReversalEntry).toHaveBeenCalledTimes(1);
+      errorSpy.mockRestore();
+    });
+
     it.each([
       ['passou por confirmado: lança a saída', 'confirmado' as const, 1],
       ['nunca foi confirmado: não houve entrada, não lança', 'aguardandoConfirmacao' as const, 0],
