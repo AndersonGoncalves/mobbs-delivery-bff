@@ -289,6 +289,19 @@ describe('TotemController (specs/0155-app-totem-autoatendimento)', () => {
       expect(orderRepository.create).not.toHaveBeenCalled();
     });
 
+    it('QA B14: rejeita (400) troco menor que o total, sem criar o pedido', async () => {
+      const { routes, orderRepository } = buildController();
+
+      await expect(
+        runTotemChain(
+          routes['POST /restaurants/me/totem/orders'],
+          { restaurantId: 'r-1', body: buildValidBody({ paymentMethod: 'cash', cashChangeFor: 10 }) },
+          { json: jest.fn() },
+        ),
+      ).rejects.toMatchObject({ statusCode: 400, message: expect.stringContaining('troco') });
+      expect(orderRepository.create).not.toHaveBeenCalled();
+    });
+
     it('QA B13: rejeita (409) produto desligado na retaguarda, sem criar o pedido', async () => {
       const { routes, orderRepository } = buildController({
         productRepository: {

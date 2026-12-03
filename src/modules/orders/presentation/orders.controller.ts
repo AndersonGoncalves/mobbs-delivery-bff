@@ -46,6 +46,7 @@ import { computeOrderPricing } from '../domain/compute-order-pricing';
 import { resolveInitialOrderStatus } from '../domain/resolve-initial-order-status';
 import { isPaidBeforeDelivery } from '../domain/is-paid-before-delivery';
 import { resolveOrderItemLinkedProducts } from '../domain/resolve-order-item-linked-products';
+import { assertCashChangeCoversTotal } from '../domain/assert-cash-change';
 import { assertOrderItemsAvailable } from '../domain/unavailable-order-items';
 import { findOrderItemPriceMismatches } from '../domain/validate-order-item-price';
 import { IOrderRepository } from '../domain/repositories/order.repository.interface';
@@ -264,16 +265,30 @@ export class OrdersController extends BaseRouter {
       // resolvido abaixo, por isso o cálculo aqui é em duas etapas (mesmo comportamento de antes).
       const subtotal = computeOrderPricing({ items: payload.items, deliveryFee: 0, discount: 0, cashbackUsed: 0 }).subtotal;
 
+      // Resolve os vínculos atuais. O corpo enviado pelo cliente nunca fornece ids de estoque; só nomes
+      // de grupo/opção são casados com o catálogo. Antes do cupom: um item recusado (preço, produto
+      // indisponível) não pode gastar um uso do cupom.
+      const resolvedItems = await this.resolveItemsLinkedProducts(payload.items, payload.restaurantId);
+
       // specs/0022-cupons-desconto REQ-2/REQ-4 — primeiro consumidor real de `Order.discount`
       // (antes hardcoded em `0`). **Nunca confia no desconto calculado pelo app**: revalida tudo
       // de novo aqui, mesmo que o cliente já tenha "aplicado" o cupom antes via
       // `POST /restaurants/:id/coupons/validate` (feedback de UX, não fonte de verdade).
-      const { discount, couponCode } = await this.applyCoupon(payload.couponCode, payload.restaurantId, req.user!.uid, subtotal);
+      const { discount, couponCode, couponId } = await this.validateOrderCoupon(payload.couponCode, payload.restaurantId, req.user!.uid, subtotal);
       const orderTotalBeforeCashback = subtotal + deliveryFee - discount;
 
-      // Resolve os vínculos atuais e reserva saldo antes de aceitar o pedido. O corpo enviado pelo
-      // cliente nunca fornece ids de estoque; só nomes de grupo/opção são casados com o catálogo.
-      const resolvedItems = await this.resolveItemsLinkedProducts(payload.items, payload.restaurantId);
+      // specs/0080 REQ-4 (QA B14) — antes de gastar cupom e cashback: só LÊ o saldo pra saber o total.
+      if (payload.paymentMethod === 'cash' && payload.cashChangeFor !== undefined) {
+        const availableCashback =
+          payload.cashbackAmount && this.customerBalanceService
+            ? (await this.customerBalanceService.getOrCreate(req.user!.uid, payload.restaurantId)).balance
+            : 0;
+        const expectedCashback = Math.max(0, Math.min(payload.cashbackAmount ?? 0, availableCashback, orderTotalBeforeCashback));
+        assertCashChangeCoversTotal(payload.paymentMethod, payload.cashChangeFor, orderTotalBeforeCashback - expectedCashback);
+      }
+
+      if (couponId) await this.consumeCouponUsage(couponId);
+
       const orderId = randomUUID();
 
       // specs/0131-cashback-app REQ-4/REQ-5/REQ-7 — nunca confia no valor pedido pelo app: capa
@@ -927,12 +942,12 @@ export class OrdersController extends BaseRouter {
    * risco aceito, raro (sem I/O de rede no meio) e reconciliável manualmente, mesmo racional do
    * ADR de `specs/0015-estoque-compras`.
    */
-  private async applyCoupon(
+  private async validateOrderCoupon(
     couponCode: string | undefined,
     restaurantId: string,
     customerId: string,
     orderSubtotal: number,
-  ): Promise<{ discount: number; couponCode?: string }> {
+  ): Promise<{ discount: number; couponCode?: string; couponId?: string }> {
     if (!couponCode) return { discount: 0 };
 
     const normalizedCode = couponCode.trim().toUpperCase();
@@ -950,14 +965,16 @@ export class OrdersController extends BaseRouter {
       throw new BadRequestError(result.reason);
     }
 
-    // REQ-4 — enforcement atômico do limite total (a checagem acima, contra o dado já lido, não
-    // basta sob concorrência).
-    const incremented = await this.couponRepository.incrementUsageIfWithinLimit(coupon!.id);
+    return { discount: result.discountAmount, couponCode: coupon!.code, couponId: coupon!.id };
+  }
+
+  /** REQ-4 — enforcement atômico do limite total (a validação acima, contra o dado já lido, não basta
+   * sob concorrência). */
+  private async consumeCouponUsage(couponId: string): Promise<void> {
+    const incremented = await this.couponRepository.incrementUsageIfWithinLimit(couponId);
     if (!incremented) {
       throw new ConflictError('Cupom atingiu o limite de uso');
     }
-
-    return { discount: result.discountAmount, couponCode: coupon!.code };
   }
 
   /**

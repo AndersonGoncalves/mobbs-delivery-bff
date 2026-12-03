@@ -1078,6 +1078,19 @@ describe('OrdersController', () => {
       expect(orderRepository.create).toHaveBeenCalledWith(expect.objectContaining({ cashChangeFor: 50 }));
     });
 
+    it('QA B14: rejeita (400) troco menor que o total, sem criar o pedido', async () => {
+      const { orderRepository, routes } = setup();
+
+      await expect(
+        runAuthenticatedChain(
+          routes['POST /orders'],
+          { body: buildValidBody({ orderType: 'pickup', paymentMethod: 'cash', cashChangeFor: 10 }), user: { uid: 'customer-1' } },
+          { json: jest.fn() },
+        ),
+      ).rejects.toMatchObject({ statusCode: 400, message: expect.stringContaining('O valor para troco deve ser igual ou maior') });
+      expect(orderRepository.create).not.toHaveBeenCalled();
+    });
+
     it('AC-3: POST /orders sem cashChangeFor não envia o campo (não é obrigatório)', async () => {
       const { orderRepository, routes } = setup();
 

@@ -18,6 +18,7 @@ import { buildOrderPixCode } from '../../orders/domain/build-order-pix-code';
 import { computeOrderPricing } from '../../orders/domain/compute-order-pricing';
 import { resolveInitialOrderStatus } from '../../orders/domain/resolve-initial-order-status';
 import { resolveOrderItemLinkedProducts } from '../../orders/domain/resolve-order-item-linked-products';
+import { assertCashChangeCoversTotal } from '../../orders/domain/assert-cash-change';
 import { assertOrderItemsAvailable } from '../../orders/domain/unavailable-order-items';
 import { findOrderItemPriceMismatches } from '../../orders/domain/validate-order-item-price';
 import { isRestaurantOpenNow } from '../../restaurants/domain/is-restaurant-open-now';
@@ -185,6 +186,7 @@ export class TotemController extends BaseRouter {
 
       const resolvedItems = await this.resolveItemsLinkedProducts(payload.items, restaurant.id);
       const { subtotal, total } = computeOrderPricing({ items: resolvedItems, deliveryFee: 0, discount: 0, cashbackUsed: 0 });
+      assertCashChangeCoversTotal(payload.paymentMethod, payload.cashChangeFor, total);
       const initialStatus = resolveInitialOrderStatus(payload.paymentMethod, restaurant);
 
       // REQ-16a (decisão confirmada) — Customer avulso por pedido, sem conta/login.
