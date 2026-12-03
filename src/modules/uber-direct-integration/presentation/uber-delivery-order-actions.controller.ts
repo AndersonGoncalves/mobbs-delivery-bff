@@ -1,5 +1,5 @@
 import type { Request, Response, Server } from 'restify';
-import { BadRequestError, ConflictError, NotFoundError } from 'restify-errors';
+import { BadRequestError, ConflictError, NotFoundError, UnprocessableEntityError } from 'restify-errors';
 
 import { BaseRouter } from '../../../shared/router/base.router';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
@@ -7,18 +7,30 @@ import { requireOperatorRole } from '../../../shared/http/require-operator-role.
 import { IOrderRepository } from '../../orders/domain/repositories/order.repository.interface';
 import { IUberDeliveryConfigRepository } from '../domain/repositories/uber-delivery-config.repository.interface';
 import { UberDeliveryDispatchService } from '../domain/services/uber-delivery-dispatch.service';
+import { UberDirectApiError } from '../infra/uber-direct-client';
 
 type AsyncHandler = (req: Request, res: Response) => Promise<void>;
+
+/**
+ * specs/0121 T017 — recusa da Uber (4xx, ex. endereço fora da área) vira 422 com mensagem clara pro
+ * operador (antes propagava como erro 500 com o JSON da Uber). Credencial recusada (401), limite de
+ * chamadas (429) e 5xx continuam propagando como falha. Em todos os casos o pedido continua intacto
+ * e disponível pra motoboy próprio (nada foi alterado antes do erro).
+ */
+function toOperatorError(error: unknown): unknown {
+  if (!(error instanceof UberDirectApiError)) return error;
+  if (error.code === 'address_undeliverable') {
+    return new UnprocessableEntityError('Endereço de entrega fora da área de cobertura da Uber Entregas pra esse restaurante. Escolha um motoboy próprio pra esse pedido.');
+  }
+  const refused = error.status >= 400 && error.status < 500 && error.status !== 401 && error.status !== 429;
+  return refused ? new UnprocessableEntityError(`Não foi possível despachar via Uber Entregas: ${error.detail ?? `código ${error.status}`}`) : error;
+}
 
 /**
  * specs/0121-integracao-uber-entregas REQ-2/REQ-4/REQ-5 — despacho manual de uma entrega via Uber
  * Direct, restrito a dono/gerente (mesmo critério de acesso de `/orders/:id/delivery-motoboy`).
  * Validação de precondição fica aqui (mesmo raciocínio documentado em
  * `FiscalOrderActionsController`): o serviço só executa, quem decide "pode" é este controller.
- * Erro de cotação recusada (REQ-5) NÃO é capturado aqui — propaga como está (status 500, corpo
- * `{ message }`), mesmo padrão já usado por `FiscalOrderActionsController.cancelDocument` pra
- * erro de negócio de um provedor externo; o pedido continua intacto e disponível pra motoboy
- * próprio (nada foi alterado antes do erro).
  */
 export class UberDeliveryOrderActionsController extends BaseRouter {
   constructor(
@@ -53,8 +65,11 @@ export class UberDeliveryOrderActionsController extends BaseRouter {
       const config = await this.uberDeliveryConfigRepository.findByRestaurantId(req.restaurantId!);
       if (!config) throw new BadRequestError('Configuração Uber Entregas não encontrada — configure em Integrações > Uber Entregas antes de despachar');
 
-      const updated = await this.uberDeliveryDispatchService.dispatch(order, config);
-      res.json(200, updated);
+      try {
+        res.json(200, await this.uberDeliveryDispatchService.dispatch(order, config));
+      } catch (error) {
+        throw toOperatorError(error);
+      }
     });
   }
 }

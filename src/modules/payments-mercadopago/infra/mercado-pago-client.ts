@@ -61,8 +61,23 @@ export interface MercadoPagoPixOrderResult {
   /** Id da order no Mercado Pago (`ORD…`) — o que consulta/cancela/estorna usam. */
   id: string;
   status: string;
-  /** Copia e cola (BR Code) — o app desenha o QR a partir dele. */
-  qrCode: string;
+  /** Copia e cola (BR Code) — o app desenha o QR a partir dele. Ausente quando o Mercado Pago cria a order e ainda
+   * está gerando o código (`status: processing`) — ver `waitForPixCode` (specs/0226 T021). */
+  qrCode?: string;
+}
+
+/** Corpo de uma order Pix do Mercado Pago — só o que interessa aqui. */
+interface MercadoPagoOrderResponse {
+  id: string;
+  status: string;
+  transactions?: { payments?: Array<{ payment_method?: { qr_code?: string } }> };
+}
+
+/** specs/0226 T021 — nestes status o código Pix não vai mais aparecer: não adianta consultar de novo. */
+const ORDER_STATUSES_WITHOUT_PIX_CODE: ReadonlySet<string> = new Set(['processed', 'failed', 'canceled', 'cancelled', 'expired', 'refunded']);
+
+function pixCodeOf(order: MercadoPagoOrderResponse): string | undefined {
+  return order.transactions?.payments?.[0]?.payment_method?.qr_code || undefined;
 }
 
 export interface MercadoPagoOrderStatusResult {
@@ -220,11 +235,7 @@ export class MercadoPagoClient {
    * faz o Mercado Pago aprovar sozinho. */
   async createPixOrder(accessToken: string, input: MercadoPagoPixOrderInput): Promise<MercadoPagoPixOrderResult> {
     const amount = input.amount.toFixed(2);
-    const result = await this.request<{
-      id: string;
-      status: string;
-      transactions?: { payments?: Array<{ payment_method?: { qr_code?: string } }> };
-    }>(
+    const result = await this.request<MercadoPagoOrderResponse>(
       'POST',
       '/v1/orders',
       accessToken,
@@ -240,11 +251,26 @@ export class MercadoPagoClient {
       },
       input.idempotencyKey,
     );
-    const qrCode = result.transactions?.payments?.[0]?.payment_method?.qr_code;
-    if (!qrCode) {
-      throw new Error(`Mercado Pago API (POST /v1/orders) não devolveu o código Pix (order ${result.id}, status ${result.status})`);
+    return { id: result.id, status: result.status, qrCode: pixCodeOf(result) };
+  }
+
+  /** specs/0226 T021 — a order foi criada sem o código Pix (`processing`): consulta de novo por alguns segundos. Devolve
+   * `undefined` se o código não aparecer. Falha numa consulta não interrompe (tenta a próxima). O cliente está esperando
+   * a resposta do pedido, por isso o tempo total é limitado (`deadlineMs`). */
+  async waitForPixCode(accessToken: string, orderId: string, attempts = 4, delayMs = 1000, deadlineMs = 6000): Promise<string | undefined> {
+    const startedAt = Date.now();
+    for (let attempt = 0; attempt < attempts && Date.now() - startedAt < deadlineMs; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      try {
+        const order = await this.request<MercadoPagoOrderResponse>('GET', `/v1/orders/${orderId}`, accessToken);
+        const qrCode = pixCodeOf(order);
+        if (qrCode) return qrCode;
+        if (ORDER_STATUSES_WITHOUT_PIX_CODE.has(order.status)) return undefined;
+      } catch (error) {
+        console.warn(`[mercadopago] falha consultando a order ${orderId} à espera do código Pix:`, error instanceof Error ? error.message : error);
+      }
     }
-    return { id: result.id, status: result.status, qrCode };
+    return undefined;
   }
 
   /** specs/0226 REQ-B3 — `GET /v1/orders/:id`, chamado no webhook do tópico `order`. */

@@ -46,6 +46,32 @@ export interface UberDelivery {
   currency?: string;
 }
 
+/** specs/0121 T017 — resposta de erro da Uber com o HTTP e o código, para quem chama distinguir recusa (4xx) de falha. */
+export class UberDirectApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: string,
+    readonly detail?: string,
+  ) {
+    super(message);
+    this.name = 'UberDirectApiError';
+  }
+}
+
+function parseUberError(text: string): { code?: string; detail?: string } {
+  try {
+    const body = JSON.parse(text) as { code?: unknown; message?: unknown; metadata?: { details?: unknown } } | null;
+    const detail = typeof body?.metadata?.details === 'string' ? body.metadata.details : body?.message;
+    return {
+      code: typeof body?.code === 'string' ? body.code : undefined,
+      detail: typeof detail === 'string' ? detail : undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
 function toAddressJson(address: UberDeliveryAddress): string {
   return JSON.stringify({
     street_address: [address.streetAddress],
@@ -81,7 +107,8 @@ export class UberDirectClient {
 
     const text = await response.text();
     if (!response.ok) {
-      throw new Error(`Uber Direct API (${method} ${path}) respondeu ${response.status}: ${text}`);
+      const { code, detail } = parseUberError(text);
+      throw new UberDirectApiError(`Uber Direct API (${method} ${path}) respondeu ${response.status}: ${text}`, response.status, code, detail);
     }
     return (text ? JSON.parse(text) : undefined) as T;
   }

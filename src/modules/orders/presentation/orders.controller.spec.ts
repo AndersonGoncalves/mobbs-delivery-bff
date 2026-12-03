@@ -391,6 +391,8 @@ describe('OrdersController', () => {
       setMercadoPagoCheckoutDetails: jest.fn().mockImplementation(async (orderId, data) => ({ ...buildPayment({ orderId }), ...data })),
       // specs/0226 REQ-B1.
       setMercadoPagoPixDetails: jest.fn().mockImplementation(async (orderId, data) => ({ ...buildPayment({ orderId }), ...data })),
+      setMercadoPagoPixReference: jest.fn().mockResolvedValue(undefined),
+      clearMercadoPagoPixReference: jest.fn().mockResolvedValue(undefined),
       // specs/0101-integracao-asaas (fase 2).
       setAsaasCheckoutDetails: jest.fn().mockImplementation(async (orderId, data) => ({ ...buildPayment({ orderId }), ...data })),
       markAsRefunded: jest.fn().mockImplementation(async (orderId) => ({ ...buildPayment({ orderId }), status: 'estornado' })),
@@ -4200,6 +4202,56 @@ describe('OrdersController', () => {
 
       expect(json).toHaveBeenCalledWith(201, expect.objectContaining({ id: 'o-1' }));
       expect(paymentRepository.setMercadoPagoPixDetails).toHaveBeenCalled();
+    });
+
+    // specs/0226 T021 — achado do QA (03/12/2026, pedido #41): order criada como `processing`, sem o código Pix.
+    describe('T021: order criada sem código Pix', () => {
+      let errorSpy: jest.SpyInstance;
+      beforeEach(() => {
+        errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+        MockedMercadoPagoClient.prototype.createPixOrder = jest.fn().mockResolvedValue({ id: 'ORD01ABC', status: 'processing' });
+      });
+      afterEach(() => errorSpy.mockRestore());
+
+      async function createOrder() {
+        const context = setup({
+          restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ mercadoPagoAccessToken: 'token-restaurante' })) },
+          customerRepository: { findById: jest.fn().mockResolvedValue(ANA) },
+          platformConfigRepository: platformConfig(true),
+        });
+        const json = jest.fn();
+        await runAuthenticatedChain(context.routes['POST /orders'], { body: buildValidBody({ paymentMethod: 'pix' }), user: { uid: 'customer-1' } }, { json });
+        expect(json).toHaveBeenCalledWith(201, expect.objectContaining({ id: 'o-1' }));
+        return context;
+      }
+
+      it('guarda o id antes de esperar e salva o código quando ele aparece, sem cancelar', async () => {
+        MockedMercadoPagoClient.prototype.waitForPixCode = jest.fn().mockResolvedValue('000201-codigo');
+        MockedMercadoPagoClient.prototype.cancelOrder = jest.fn();
+        const { paymentRepository } = await createOrder();
+        expect(paymentRepository.setMercadoPagoPixReference).toHaveBeenCalledWith('o-1', 'ORD01ABC');
+        expect((paymentRepository.setMercadoPagoPixReference as jest.Mock).mock.invocationCallOrder[0])
+          .toBeLessThan((MockedMercadoPagoClient.prototype.waitForPixCode as jest.Mock).mock.invocationCallOrder[0]);
+        expect(paymentRepository.setMercadoPagoPixDetails).toHaveBeenCalledWith('o-1', { externalReference: 'ORD01ABC', pixPayload: '000201-codigo' });
+        expect(MockedMercadoPagoClient.prototype.cancelOrder).not.toHaveBeenCalled();
+      });
+
+      it('sem código: cancela a order no Mercado Pago e o pagamento volta a ser Pix manual', async () => {
+        MockedMercadoPagoClient.prototype.waitForPixCode = jest.fn().mockResolvedValue(undefined);
+        MockedMercadoPagoClient.prototype.cancelOrder = jest.fn().mockResolvedValue(undefined);
+        const { paymentRepository } = await createOrder();
+        expect(MockedMercadoPagoClient.prototype.cancelOrder).toHaveBeenCalledWith('token-restaurante', 'ORD01ABC');
+        expect(paymentRepository.clearMercadoPagoPixReference).toHaveBeenCalledWith('o-1', 'ORD01ABC');
+        expect(paymentRepository.setMercadoPagoPixDetails).not.toHaveBeenCalled();
+      });
+
+      it('se o cancelamento falhar, mantém a order vinculada (o aviso de pagamento precisa encontrá-la)', async () => {
+        MockedMercadoPagoClient.prototype.waitForPixCode = jest.fn().mockResolvedValue(undefined);
+        MockedMercadoPagoClient.prototype.cancelOrder = jest.fn().mockRejectedValue(new Error('409'));
+        const { paymentRepository } = await createOrder();
+        expect(paymentRepository.setMercadoPagoPixReference).toHaveBeenCalledWith('o-1', 'ORD01ABC');
+        expect(paymentRepository.clearMercadoPagoPixReference).not.toHaveBeenCalled();
+      });
     });
 
     it('switch do Mercado Pago desligado na plataforma: usa a chave manual, sem chamar o Mercado Pago', async () => {

@@ -1315,10 +1315,38 @@ export class OrdersController extends BaseRouter {
         idempotencyKey: `pix-${order.id}`,
       });
 
-      await this.paymentRepository.setMercadoPagoPixDetails(order.id, { externalReference: pixOrder.id, pixPayload: pixOrder.qrCode });
+      if (pixOrder.qrCode) {
+        await this.paymentRepository.setMercadoPagoPixDetails(order.id, { externalReference: pixOrder.id, pixPayload: pixOrder.qrCode });
+        return;
+      }
+      await this.resolvePixOrderWithoutCode(client, restaurant.mercadoPagoAccessToken!, order, pixOrder);
     } catch (error) {
       console.error(`[mercadopago] erro inesperado gerando o Pix do pedido ${order.id} — caindo na chave Pix manual:`, error);
     }
+  }
+
+  /**
+   * specs/0226 T021 (achado do QA, 03/12/2026, pedido #41) — o Mercado Pago criou a order mas respondeu `processing`, sem
+   * o código Pix. Antes o id se perdia: o código nunca era buscado, cancelar o pedido não cancelava a order e o aviso
+   * dela era ignorado. Agora: guarda o id ANTES de esperar; busca o código por alguns segundos; se não vier, cancela a
+   * order e o pedido cai na chave manual (D4). Se o cancelamento falhar, o id fica guardado — a order pode ter sido paga
+   * e o aviso precisa encontrá-la.
+   */
+  private async resolvePixOrderWithoutCode(client: MercadoPagoClient, accessToken: string, order: IOrder, pixOrder: { id: string; status: string }): Promise<void> {
+    await this.paymentRepository.setMercadoPagoPixReference(order.id, pixOrder.id);
+    const qrCode = await client.waitForPixCode(accessToken, pixOrder.id);
+    if (qrCode) {
+      await this.paymentRepository.setMercadoPagoPixDetails(order.id, { externalReference: pixOrder.id, pixPayload: qrCode });
+      return;
+    }
+    console.error(`[mercadopago] order ${pixOrder.id} do pedido ${order.id} criada sem código Pix (status ${pixOrder.status}) — cancelando e caindo na chave Pix manual`);
+    try {
+      await client.cancelOrder(accessToken, pixOrder.id);
+    } catch (error) {
+      console.error(`[mercadopago] não foi possível cancelar a order ${pixOrder.id} do pedido ${order.id} — mantida vinculada ao pedido:`, error);
+      return;
+    }
+    await this.paymentRepository.clearMercadoPagoPixReference(order.id, pixOrder.id);
   }
 
   /** specs/0226 REQ-B4/REQ-B5 — pedido com Pix do Mercado Pago cancelado: pago → estorno
