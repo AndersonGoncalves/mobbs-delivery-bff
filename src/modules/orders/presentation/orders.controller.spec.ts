@@ -3546,6 +3546,45 @@ describe('OrdersController', () => {
       expect(payload.checkoutUrl).toBeUndefined();
     });
 
+    it.each(['pendente', 'recusado'])('specs/0249 S75: GET /orders/:id de pedido CANCELADO não expõe checkoutUrl (cartão %s)', async (status) => {
+      const { routes } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ paymentMethod: 'creditCardOnline', status: 'cancelado' })) },
+        paymentRepository: { findByOrderId: jest.fn().mockResolvedValue(buildPayment({ method: 'creditCardOnline', status, checkoutUrl: 'https://www.mercadopago.com.br/checkout/v1/redirect?pref_id=pref-1' })) },
+      });
+      const json = jest.fn();
+
+      await runAuthenticatedChain(routes['GET /orders/:id'], { params: { id: 'o-1' }, user: { uid: 'customer-1' } }, { json });
+
+      const [, payload] = json.mock.calls[0] as [number, Record<string, unknown>];
+      expect(payload.checkoutUrl).toBeUndefined();
+    });
+
+    it('specs/0249 S75: cancelar pela retaguarda pedido com cartão do Mercado Pago ainda não pago → pagamento cancelado', async () => {
+      const { paymentRepository, routes } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ paymentMethod: 'creditCardOnline' })) },
+        paymentRepository: { findByOrderId: jest.fn().mockResolvedValue(buildPayment({ method: 'creditCardOnline', provider: 'mercadopago', status: 'pendente' })) },
+      });
+
+      await runOperatorChain(
+        routes['PATCH /restaurants/me/orders/:id/cancel'],
+        { restaurantId: 'r-1', params: { id: 'o-1' }, body: { reason: 'Sem entregador' } },
+        { json: jest.fn() },
+      );
+
+      expect(paymentRepository.markAsCancelledIfPending).toHaveBeenCalledWith('o-1');
+    });
+
+    it('specs/0249 S75: cartão do Asaas pendente num pedido cancelado não é mexido', async () => {
+      const { paymentRepository, routes } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ paymentMethod: 'creditCardOnline' })) },
+        paymentRepository: { findByOrderId: jest.fn().mockResolvedValue(buildPayment({ method: 'creditCardOnline', provider: 'asaas', status: 'pendente' })) },
+      });
+
+      await runAuthenticatedChain(routes['PATCH /orders/:id/cancel'], { params: { id: 'o-1' }, user: { uid: 'customer-1' } }, { json: jest.fn() });
+
+      expect(paymentRepository.markAsCancelledIfPending).not.toHaveBeenCalled();
+    });
+
     it('AC-6/REQ-7: PATCH /orders/:id/cancel: cartão online já aprovado dispara estorno e marca o Payment como estornado', async () => {
       const { paymentRepository, routes } = setup({
         orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ paymentMethod: 'creditCardOnline' })) },

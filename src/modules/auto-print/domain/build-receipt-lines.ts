@@ -1,5 +1,5 @@
 import { ICustomer } from '../../customers/domain/entities/customer.entity';
-import { IOrder, IOrderItemSelection, PaymentMethod } from '../../orders/domain/entities/order.entity';
+import { IOrder, IOrderItemSelection, PaymentMethod, PaymentStatus } from '../../orders/domain/entities/order.entity';
 import { IRestaurant } from '../../restaurants/domain/entities/restaurant.entity';
 import { formatBrasiliaDateTime } from '../../../shared/utils/brasilia-date-time';
 import { stripAccents } from '../../../shared/utils/strip-accents';
@@ -89,7 +89,34 @@ function selectionLines(selections: IOrderItemSelection[], depth = 0): ReceiptLi
  * `delivery`/`pickup` entravam, mesa dependia só de `window.print()` no navegador. O ramo de
  * totais/pagamento de mesa espelha o branch `order.orderType === 'table'` de `OrderPrintArea.tsx`.
  */
-export function buildReceiptLines(order: IOrder, restaurant: IRestaurant, customer: ICustomer | null): ReceiptLine[] {
+/** specs/0249 S69 (REQ-69) — situação do pagamento online do pedido (registro `Payment`, separado do pedido). */
+export type ReceiptPaymentStatus = PaymentStatus | undefined;
+
+/** Pix automático e cartão online são cobrados pelo app; os demais (dinheiro, maquininha, Pix na chave manual sem
+ * confirmação automática) são cobrados na entrega/retirada. */
+function isPaidOnline(order: IOrder, paymentStatus: ReceiptPaymentStatus): boolean {
+  return paymentStatus === 'aprovado' && (order.paymentMethod === 'pix' || order.paymentMethod === 'creditCardOnline');
+}
+
+/**
+ * specs/0249 S69 (REQ-69) — quem entrega ou entrega no balcão precisa saber se cobra: "PAGO ONLINE - nao cobrar"
+ * quando o pagamento online foi aprovado; senão "A COBRAR: R$ X" (com o troco, se o cliente pediu).
+ */
+export function paymentInstructionLines(order: IOrder, paymentStatus: ReceiptPaymentStatus): ReceiptLine[] {
+  if (isPaidOnline(order, paymentStatus)) return [{ text: 'PAGO ONLINE - nao cobrar', bold: true }];
+  const lines: ReceiptLine[] = [{ text: `A COBRAR: ${money(order.total)}`, bold: true }];
+  if (order.paymentMethod === 'cash' && order.cashChangeFor && order.cashChangeFor > order.total) {
+    lines.push({ text: `Troco para ${money(order.cashChangeFor)}: ${money(order.cashChangeFor - order.total)}` });
+  }
+  return lines;
+}
+
+export function buildReceiptLines(
+  order: IOrder,
+  restaurant: IRestaurant,
+  customer: ICustomer | null,
+  paymentStatus?: ReceiptPaymentStatus,
+): ReceiptLine[] {
   const itemCount = order.items.reduce((sum, item) => sum + item.quantity, 0);
   const lines: ReceiptLine[] = [];
 
@@ -151,6 +178,7 @@ export function buildReceiptLines(order: IOrder, restaurant: IRestaurant, custom
     }
   } else {
     lines.push({ text: `Pagamento: ${PAYMENT_LABELS[order.paymentMethod]}` });
+    lines.push(...paymentInstructionLines(order, paymentStatus));
   }
   lines.push({ text: '' });
   lines.push({ text: '-- BsDelivery --' });

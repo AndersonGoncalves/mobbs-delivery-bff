@@ -181,6 +181,41 @@ describe('OrderMongooseRepository.findPendingFiscalPrint', () => {
   });
 });
 
+// specs/0249 S68 — aviso de cancelamento só de pedido que já saiu na impressora.
+describe('OrderMongooseRepository.findPendingCancelNoticePrint', () => {
+  const NOW = new Date('2026-12-04T12:00:00.000Z');
+
+  beforeEach(() => {
+    jest.useFakeTimers({ now: NOW });
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.clearAllMocks();
+  });
+
+  it('filtra cancelado + já impresso + aviso não impresso, com cancelamento dentro da janela', async () => {
+    const { sort } = mockFindResult([]);
+    await new OrderMongooseRepository().findPendingCancelNoticePrint('r-1', 5);
+
+    expect(OrderModel.find).toHaveBeenCalledWith({
+      restaurantId: 'r-1',
+      status: 'cancelado',
+      autoPrintStatus: 'printed',
+      cancelNoticePrintStatus: { $ne: 'printed' },
+      statusHistory: { $elemMatch: { status: 'cancelado', changedAt: { $gte: new Date(NOW.getTime() - 5 * 60_000) } } },
+    });
+    expect(sort).toHaveBeenCalledWith({ createdAt: 1 });
+  });
+
+  it('mapeia o pedido com a marca do aviso', async () => {
+    mockFindResult([buildDoc({ status: 'cancelado', autoPrintStatus: 'printed' })]);
+    const [order] = await new OrderMongooseRepository().findPendingCancelNoticePrint('r-1', 5);
+    expect(order.status).toBe('cancelado');
+    expect(order.cancelNoticePrintStatus).toBeUndefined();
+  });
+});
+
 // specs/0198-rastreamento-motoboy-tempo-real REQ-3.
 describe('OrderMongooseRepository.findDistinctMotoboyIdsByStatus', () => {
   afterEach(() => jest.restoreAllMocks());

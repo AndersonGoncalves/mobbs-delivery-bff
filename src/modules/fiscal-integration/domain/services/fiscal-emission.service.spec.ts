@@ -376,6 +376,33 @@ describe('FiscalEmissionService (specs/0091-integracao-fiscal-focusnfe)', () => 
       expect(deliveryFeeItem.unidade_comercial).toBe('UN');
     });
 
+    it('0249 S76: código do item é o "ID do item no PDV" quando cadastrado', async () => {
+      MockedClient.prototype.emitNfce = jest.fn().mockResolvedValue({ ref: 'o-1', status: 'autorizado' });
+      const productId = '11b120ea-76b8-4c2d-9e3f-0123456789ab';
+      const { service } = setup({
+        productRepository: { listByRestaurant: jest.fn().mockResolvedValue([buildProduct({ id: productId, posId: ' PZ-01 ' })]) },
+      });
+
+      await service.emitForOrder(buildOrder({ items: [{ id: 'i-1', productId, productName: 'Pizza', quantity: 1, unitPrice: 30 }] }));
+
+      const [, input] = MockedClient.prototype.emitNfce.mock.calls[0];
+      expect(input.items[0].codigo_produto).toBe('PZ-01');
+      expect(input.items.find((item: { descricao: string }) => item.descricao === 'Taxa de entrega').codigo_produto).toBe('TAXA-ENTREGA');
+    });
+
+    it('0249 S76: sem "ID do item no PDV", o código são os 8 primeiros caracteres do id (nunca o UUID inteiro)', async () => {
+      MockedClient.prototype.emitNfce = jest.fn().mockResolvedValue({ ref: 'o-1', status: 'autorizado' });
+      const productId = '11b120ea-76b8-4c2d-9e3f-0123456789ab';
+      const { service } = setup({
+        productRepository: { listByRestaurant: jest.fn().mockResolvedValue([buildProduct({ id: productId, posId: '   ' })]) },
+      });
+
+      await service.emitForOrder(buildOrder({ items: [{ id: 'i-1', productId, productName: 'Pizza', quantity: 1, unitPrice: 30 }] }));
+
+      const [, input] = MockedClient.prototype.emitNfce.mock.calls[0];
+      expect(input.items[0].codigo_produto).toBe('11b120ea');
+    });
+
     it('AC-3/REQ-4: rejeição da FocusNFe grava status "rejeitado" com o motivo, sem lançar', async () => {
       MockedClient.prototype.emitNfce = jest.fn().mockResolvedValue({ ref: 'o-1', status: 'erro_autorizacao', mensagem_sefaz: 'Rejeição 704' });
       const { service, orderRepository } = setup();

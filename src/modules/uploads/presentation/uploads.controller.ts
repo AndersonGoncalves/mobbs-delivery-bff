@@ -1,13 +1,10 @@
 import type { Request, Response, Server } from 'restify';
-import { PutObjectCommand } from '@aws-sdk/client-s3';
-import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 import { BaseRouter } from '../../../shared/router/base.router';
 import { parseBody } from '../../../shared/http/validate';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
-import { environment } from '../../../shared/config/environment';
-import { s3Client } from '../../../shared/storage/s3-client';
 import { buildUploadKey } from '../domain/build-upload-key';
+import { presignUpload } from '../infra/presign-upload';
 import { presignUploadSchema } from './uploads.schemas';
 
 type AsyncHandler = (req: Request, res: Response) => Promise<void>;
@@ -37,14 +34,7 @@ export class UploadsController extends BaseRouter {
         const { kind, filename } = parseBody(presignUploadSchema, req.body);
         const key = buildUploadKey(kind, req.restaurantId!, filename);
 
-        const uploadUrl = await getSignedUrl(
-          s3Client,
-          new PutObjectCommand({ Bucket: environment.s3.bucket, Key: key }),
-          { expiresIn: 300 },
-        );
-        const publicUrl = `https://${environment.s3.bucket}.s3.${environment.s3.region}.amazonaws.com/${key}`;
-
-        res.json(200, { uploadUrl, publicUrl });
+        res.json(200, await presignUpload(kind, key));
       },
     );
   }

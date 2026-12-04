@@ -123,4 +123,26 @@ describe('UploadsController', () => {
       runAuthenticatedChain(routes['POST /restaurants/me/uploads/presign'], { body: { kind: 'logo', filename: '' } }, { json: jest.fn() }),
     ).rejects.toMatchObject({ statusCode: 400 });
   });
+
+  it('specs/0249 S04: foto de produto também devolve a URL assinada da miniatura (thumbs/ com o mesmo nome)', async () => {
+    jest.mocked(getSignedUrl).mockReset().mockImplementation(async (_client, command) => `signed:${(command as { input: { Key: string } }).input.Key}`);
+    const { routes } = setup();
+    const json = jest.fn();
+
+    await runAuthenticatedChain(routes['POST /restaurants/me/uploads/presign'], { body: { kind: 'product', filename: 'foto.jpg' } }, { json });
+
+    const body = json.mock.calls[0][1] as { uploadUrl: string; publicUrl: string; thumbnailUploadUrl: string };
+    expect(body.uploadUrl).toMatch(/^signed:restaurants\/r-1\/products\/[^/]+\.jpg$/);
+    const key = body.uploadUrl.slice('signed:'.length);
+    expect(body.thumbnailUploadUrl).toBe(`signed:${key.replace('/products/', '/products/thumbs/')}`);
+  });
+
+  it('specs/0249 S04: logo não ganha miniatura', async () => {
+    const { routes } = setup();
+    const json = jest.fn();
+
+    await runAuthenticatedChain(routes['POST /restaurants/me/uploads/presign'], { body: { kind: 'logo', filename: 'foto.png' } }, { json });
+
+    expect(json.mock.calls[0][1]).not.toHaveProperty('thumbnailUploadUrl');
+  });
 });

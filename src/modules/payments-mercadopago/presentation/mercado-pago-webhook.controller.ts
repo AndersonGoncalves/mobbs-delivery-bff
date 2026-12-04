@@ -69,31 +69,41 @@ export class MercadoPagoWebhookController extends BaseRouter {
   }
 
   /** specs/0226 REQ-B14 — aprova (trava atômica: só o primeiro aviso segue) e estorna na hora. Estorno que
-   * falha fica "estorno pendente" para o operador devolver pelo painel ("Já devolvi", specs/0226 T020). */
-  private async refundPixPaidAfterCancel(
+   * falha fica "estorno pendente" para o operador devolver pelo painel ("Já devolvi", specs/0226 T020).
+   * specs/0249 S75 — também o cartão online: o estorno usa o id do PAGAMENTO do aviso (o do Pix usa o da order). */
+  private async refundPaidAfterCancel(
     res: Response,
     order: IOrder,
     payment: IPayment,
     accessToken: string,
     client: MercadoPagoClient,
-    mercadoPagoOrderId: string | undefined,
+    isPix: boolean,
+    resourceIdFromNotice: string | undefined,
   ): Promise<void> {
+    if (payment.status === 'recusado') await this.paymentRepository.markAsCancelledIfPending(order.id);
     const claimed = await this.paymentRepository.markAsApprovedIfPendingOrCancelled(order.id);
     if (!claimed) {
       const current = await this.paymentRepository.findByOrderId(order.id);
       res.json(200, { ...order, payment: current ? this.toPaymentSummary(current) : undefined });
       return;
     }
-    console.warn(`[mercadopago] Pix pago depois do cancelamento do pedido #${order.orderNumber} — estornando`);
-    const pixOrderId = payment.externalReference ?? mercadoPagoOrderId;
+    const label = isPix ? 'Pix' : 'cartão online';
+    console.warn(`[mercadopago] ${label} pago depois do cancelamento do pedido #${order.orderNumber} — estornando`);
     try {
-      if (!pixOrderId) throw new Error('pagamento sem o id da order Pix do Mercado Pago');
-      await client.refundOrder(accessToken, pixOrderId);
+      if (isPix) {
+        const pixOrderId = payment.externalReference ?? resourceIdFromNotice;
+        if (!pixOrderId) throw new Error('pagamento sem o id da order Pix do Mercado Pago');
+        await client.refundOrder(accessToken, pixOrderId);
+      } else {
+        if (!resourceIdFromNotice) throw new Error('aviso sem o id do pagamento do cartão no Mercado Pago');
+        await this.paymentRepository.updateExternalReference(order.id, resourceIdFromNotice);
+        await client.refundPayment(accessToken, resourceIdFromNotice);
+      }
       const refunded = await this.paymentRepository.markAsRefunded(order.id);
       res.json(200, { ...order, payment: this.toPaymentSummary(refunded) });
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
-      console.error(`[mercadopago] erro estornando o Pix pago depois do cancelamento do pedido #${order.orderNumber} — estorno pendente:`, error);
+      console.error(`[mercadopago] erro estornando o ${label} pago depois do cancelamento do pedido #${order.orderNumber} — estorno pendente:`, error);
       const failed = await this.paymentRepository.markRefundFailed(order.id, `Mercado Pago: ${detail}`);
       res.json(200, { ...order, payment: this.toPaymentSummary(failed) });
     }
@@ -249,8 +259,10 @@ export class MercadoPagoWebhookController extends BaseRouter {
       }
       // specs/0226 REQ-B14 — Pix pago depois do cancelamento (a cobrança não foi cancelada a tempo,
       // ou o cancelamento falhou): o pedido não é confirmado; o dinheiro volta ao cliente.
-      if (isPix && order.status === 'cancelado' && (payment.status === 'pendente' || payment.status === 'cancelado')) {
-        await this.refundPixPaidAfterCancel(res, order, payment, restaurant.mercadoPagoAccessToken!, client, body.type === 'order' ? resourceId : undefined);
+      // specs/0249 S75 — o mesmo para o cartão: um pedido cancelado não oferece mais o checkout, mas um pagamento
+      // que já estava em andamento pode ser aprovado depois; aí ele é estornado, nunca confirma o pedido.
+      if (order.status === 'cancelado' && (payment.status === 'pendente' || payment.status === 'cancelado' || payment.status === 'recusado')) {
+        await this.refundPaidAfterCancel(res, order, payment, restaurant.mercadoPagoAccessToken!, client, isPix, isPix ? (body.type === 'order' ? resourceId : undefined) : mercadoPagoPaymentId);
         return;
       }
       // specs/0226 REQ-A19 — `recusado` pode virar aprovado (nova tentativa no mesmo checkout).

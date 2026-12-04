@@ -29,7 +29,8 @@ export interface IPaymentRepository {
   markAsRefusedIfPending(orderId: string): Promise<IPayment | null>;
 
   /** specs/0226 REQ-B13 — pedido cancelado com o pagamento ainda não pago: passa pra `cancelado` SÓ se
-   * ainda estiver `pendente` (atômico; um Pix aprovado nesse meio-tempo segue para o estorno). */
+   * ainda estiver `pendente` (atômico; um Pix aprovado nesse meio-tempo segue para o estorno).
+   * specs/0249 S75 — também `recusado` (cartão online que o cliente ainda podia tentar de novo). */
   markAsCancelledIfPending(orderId: string): Promise<IPayment | null>;
 
   /** specs/0226 REQ-B14 — Pix pago depois do cancelamento: passa pra `aprovado` SÓ se estiver

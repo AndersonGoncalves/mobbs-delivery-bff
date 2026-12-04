@@ -200,3 +200,41 @@ describe('buildReceiptLines (specs/0139-impressao-automatica-bridge)', () => {
     });
   });
 });
+
+describe('buildReceiptLines — specs/0249 S69 (pago online ou a cobrar)', () => {
+  const texts = (order: Partial<IOrder>, status?: Parameters<typeof buildReceiptLines>[3]) =>
+    buildReceiptLines(buildOrder(order), buildRestaurant(), buildCustomer(), status).map((line) => line.text);
+
+  it('Pix automático aprovado: "PAGO ONLINE - nao cobrar", sem "A COBRAR"', () => {
+    const lines = texts({ paymentMethod: 'pix', orderType: 'delivery' }, 'aprovado');
+    expect(lines).toContain('Pagamento: Pix');
+    expect(lines).toContain('PAGO ONLINE - nao cobrar');
+    expect(lines.some((text) => text.startsWith('A COBRAR'))).toBe(false);
+  });
+
+  it('cartão online aprovado também sai como pago online', () => {
+    expect(texts({ paymentMethod: 'creditCardOnline' }, 'aprovado')).toContain('PAGO ONLINE - nao cobrar');
+  });
+
+  it.each([undefined, 'pendente', 'estornado', 'cancelado'] as const)('Pix com pagamento %s: "A COBRAR" com o total', (status) => {
+    const lines = texts({ paymentMethod: 'pix', total: 84 }, status);
+    expect(lines).toContain('A COBRAR: R$84,00');
+    expect(lines).not.toContain('PAGO ONLINE - nao cobrar');
+  });
+
+  it('dinheiro com troco: "A COBRAR" e a linha do troco', () => {
+    const lines = texts({ paymentMethod: 'cash', total: 84, cashChangeFor: 100 });
+    expect(lines).toContain('A COBRAR: R$84,00');
+    expect(lines).toContain('Troco para R$100,00: R$16,00');
+  });
+
+  it('maquininha nunca sai como pago online, mesmo com registro aprovado', () => {
+    expect(texts({ paymentMethod: 'creditCard', total: 84 }, 'aprovado')).toContain('A COBRAR: R$84,00');
+  });
+
+  it('mesa/balcão continua com "Pago (forma)" e sem "A COBRAR"', () => {
+    const lines = texts({ orderType: 'table', tablePayments: [{ id: 'tp-1', method: 'cash', amount: 84 }] } as Partial<IOrder>);
+    expect(lines.some((text) => text.startsWith('A COBRAR'))).toBe(false);
+  });
+});
+

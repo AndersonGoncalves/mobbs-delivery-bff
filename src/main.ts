@@ -591,6 +591,7 @@ server
       customerRepository,
       buildPrintApiKeyMiddleware(restaurantRepository),
       restaurantOperatorMiddleware,
+      paymentRepository,
     ),
     // specs/0155-app-totem-autoatendimento — pareamento/cardápio/criação de pedido do totem
     // físico, escopado pela própria chave (mesmo molde de `AutoPrintController` acima).

@@ -46,6 +46,14 @@ const GENERIC_UNIT = 'UN';
  * resposta de erro esperada (automático: nunca lança, só loga; manual: o controller decide o
  * HTTP status), não a emissão em si.
  */
+/** specs/0249 REQ-76 (QA S76) — código do item na nota (coluna "Cód." do DANFE): o "ID do item no PDV" do produto,
+ * quando cadastrado; sem ele, os 8 primeiros caracteres do id interno (antes ia o UUID inteiro, 36 caracteres, que
+ * quebrava em duas linhas no cupom). */
+export function fiscalItemCode(posId: string | undefined, productId: string): string {
+  const trimmed = posId?.trim();
+  return trimmed ? trimmed : productId.slice(0, 8);
+}
+
 export class FiscalEmissionService {
   constructor(
     private readonly fiscalConfigRepository: IFiscalConfigRepository,
@@ -71,7 +79,7 @@ export class FiscalEmissionService {
       return {
         numero_item: index + 1,
         codigo_ncm: product?.ncmCode || GENERIC_NCM,
-        codigo_produto: item.productId,
+        codigo_produto: fiscalItemCode(product?.posId, item.productId),
         descricao: item.productName,
         quantidade_comercial: item.quantity,
         quantidade_tributavel: item.quantity,

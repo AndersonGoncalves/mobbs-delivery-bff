@@ -37,3 +37,14 @@ export function buildUploadKey(kind: UploadKind, restaurantId: string, filename:
       return `${base}/instagram-posts/${randomUUID()}.${extension}`;
   }
 }
+
+/** specs/0249 S04 (REQ-4) — tipos de imagem que ganham miniatura (`thumbs/` ao lado da original): só foto de produto. */
+export const THUMBNAIL_KINDS: ReadonlySet<UploadKind> = new Set<UploadKind>(['product']);
+
+/** specs/0249 S04 (REQ-4) — miniatura mora ao lado da original, em `thumbs/` com o mesmo nome
+ * (`restaurants/r-1/products/abc.jpg` → `restaurants/r-1/products/thumbs/abc.jpg`). Mesma regra do web
+ * (`thumbnailUrl`) e do script de miniaturas das fotos já salvas. */
+export function thumbnailKeyFor(key: string): string {
+  const slash = key.lastIndexOf('/');
+  return `${key.slice(0, slash + 1)}thumbs/${key.slice(slash + 1)}`;
+}

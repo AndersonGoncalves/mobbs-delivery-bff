@@ -97,6 +97,8 @@ const orderFiscalSchema = new Schema(
     ref: { type: String },
     documentUrl: { type: String },
     rejectedReason: { type: String },
+    // specs/0249 REQ-77 — ver IOrderFiscal.rejections.
+    rejections: { type: [new Schema({ reason: { type: String, required: true }, at: { type: String, required: true } }, { _id: false })], default: undefined },
     // String (ISO), não Date — mesmo padrão de `tableClosedAt` acima: evita conversão explícita
     // no `toEntity()` (`fiscal` é passado direto, sem mapear campo a campo).
     emittedAt: { type: String },
@@ -258,6 +260,8 @@ const orderSchema = new Schema(
     autoPrintStatus: { type: String, enum: ['printed'] },
     // Pedido explícito do usuário (16/11/2026) — ver IOrder.fiscalPrintStatus.
     fiscalPrintStatus: { type: String, enum: ['printed'] },
+    // specs/0249 S68 — ver IOrder.cancelNoticePrintStatus.
+    cancelNoticePrintStatus: { type: String, enum: ['printed'] },
     // specs/0091-integracao-fiscal-focusnfe — ausente = sem integração fiscal/ainda não emitido.
     fiscal: { type: orderFiscalSchema, default: undefined },
     // specs/0121-integracao-uber-entregas — ausente = sem entrega via Uber Direct.

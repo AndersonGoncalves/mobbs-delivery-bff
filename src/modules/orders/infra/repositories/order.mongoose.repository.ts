@@ -2,6 +2,7 @@ import { randomBytes } from 'crypto';
 
 import { INinetyNineFoodDeliveryAddress, IOrder, IOrderEntregaDelivery, IOrderFiscal, IOrderItem, IOrderIFoodDispute, IOrderUberDelivery, ISalesSummary, OrderStatus, OrderType, PaymentMethod } from '../../domain/entities/order.entity';
 import { IOrderRepository, NewOrderInput } from '../../domain/repositories/order.repository.interface';
+import { withFiscalRejectionHistory } from '../../domain/fiscal-rejection-history';
 import { OrderCounterModel } from '../models/order-counter.mongoose.model';
 import { OrderModel } from '../models/order.mongoose.model';
 import { PaymentModel } from '../models/payment.mongoose.model';
@@ -49,6 +50,7 @@ interface OrderLeanDocument {
   createdAt: Date;
   estimatedDeliveryAt?: Date;
   autoPrintStatus?: 'printed';
+  cancelNoticePrintStatus?: 'printed';
   fiscal?: IOrderFiscal;
   uberDelivery?: IOrderUberDelivery;
   entregaDelivery?: IOrderEntregaDelivery;
@@ -104,6 +106,7 @@ function toEntity(doc: OrderLeanDocument): IOrder {
     createdAt: doc.createdAt.toISOString(),
     estimatedDeliveryAt: doc.estimatedDeliveryAt?.toISOString(),
     autoPrintStatus: doc.autoPrintStatus,
+    cancelNoticePrintStatus: doc.cancelNoticePrintStatus,
     fiscal: doc.fiscal,
     uberDelivery: doc.uberDelivery,
     entregaDelivery: doc.entregaDelivery,
@@ -256,7 +259,10 @@ export class OrderMongooseRepository implements IOrderRepository {
   }
 
   async updateFiscal(id: string, fiscal: IOrderFiscal): Promise<IOrder> {
-    const doc = await OrderModel.findByIdAndUpdate(id, { $set: { fiscal } }, { new: true }).lean<OrderLeanDocument>();
+    // specs/0249 REQ-77 — preserva (e acrescenta) o histórico de rejeições, que a substituição inteira apagaria.
+    const current = await OrderModel.findById(id).select('fiscal').lean<{ fiscal?: IOrderFiscal }>();
+    const nextFiscal = withFiscalRejectionHistory(current?.fiscal, fiscal, new Date());
+    const doc = await OrderModel.findByIdAndUpdate(id, { $set: { fiscal: nextFiscal } }, { new: true }).lean<OrderLeanDocument>();
     return toEntity(doc as OrderLeanDocument);
   }
 
@@ -484,6 +490,28 @@ export class OrderMongooseRepository implements IOrderRepository {
   // Pedido explícito do usuário (16/11/2026) — idempotente, mesmo padrão de `markAutoPrinted`.
   async markFiscalPrinted(id: string, restaurantId: string): Promise<void> {
     await OrderModel.updateOne({ _id: id, restaurantId }, { $set: { fiscalPrintStatus: 'printed' } });
+  }
+
+  // specs/0249 S68 (REQ-68) — pedido que já saiu na impressora e foi cancelado depois, com o cancelamento dentro da
+  // mesma janela de idade das outras filas (bridge que volta depois de horas offline não imprime avisos velhos).
+  // Cancelado antes de imprimir nunca entra: `autoPrintStatus` continua ausente.
+  async findPendingCancelNoticePrint(restaurantId: string, maxAgeMinutes: number): Promise<IOrder[]> {
+    const cutoff = new Date(Date.now() - maxAgeMinutes * 60_000);
+    const docs = await OrderModel.find({
+      restaurantId,
+      status: 'cancelado',
+      autoPrintStatus: 'printed',
+      cancelNoticePrintStatus: { $ne: 'printed' },
+      statusHistory: { $elemMatch: { status: 'cancelado', changedAt: { $gte: cutoff } } },
+    })
+      .sort({ createdAt: 1 })
+      .lean<OrderLeanDocument[]>();
+    return docs.map(toEntity);
+  }
+
+  // specs/0249 S68 — idempotente, mesmo padrão de `markAutoPrinted`.
+  async markCancelNoticePrinted(id: string, restaurantId: string): Promise<void> {
+    await OrderModel.updateOne({ _id: id, restaurantId }, { $set: { cancelNoticePrintStatus: 'printed' } });
   }
 
   // Pedido explícito do usuário (16/11/2026) — ver docstring da interface.

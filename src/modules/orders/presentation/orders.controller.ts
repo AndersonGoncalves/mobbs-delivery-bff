@@ -1334,7 +1334,8 @@ export class OrdersController extends BaseRouter {
     // specs/0170-integracao-mercado-pago (REQ-2) — some da resposta depois de aprovado, mesmo
     // raciocínio do `pixCode` acima (evita reabrir a WebView de um pagamento já concluído).
     // specs/0226 REQ-A20 — também com o cartão RECUSADO: o cliente tenta outro cartão no mesmo checkout.
-    const canRetryCard = payment.status === 'pendente' || payment.status === 'recusado';
+    // specs/0249 S75 — pedido cancelado nunca oferece o checkout ("Pagar agora").
+    const canRetryCard = order.status !== 'cancelado' && (payment.status === 'pendente' || payment.status === 'recusado');
     const checkoutUrl = order.paymentMethod === 'creditCardOnline' && canRetryCard ? payment.checkoutUrl : undefined;
 
     return { ...order, payment: this.toPaymentSummary(payment), pixCode, checkoutUrl };
@@ -1401,13 +1402,22 @@ export class OrdersController extends BaseRouter {
 
   /** specs/0226 REQ-B13 — Pix ainda não pago num pedido cancelado deixa de ficar `pendente` para sempre.
    * Roda depois do cancelamento da cobrança no Mercado Pago (que procura o pagamento pendente). Falha é
-   * logada e nunca desfaz o cancelamento. Um aviso de pago que chegue depois é estornado (REQ-B14). */
+   * logada e nunca desfaz o cancelamento. Um aviso de pago que chegue depois é estornado (REQ-B14).
+   *
+   * specs/0249 S75 — o mesmo para o cartão online do Mercado Pago ainda não pago (ou recusado): o app deixa de
+   * oferecer "Pagar agora" num pedido cancelado, e um pagamento que chegue depois é estornado pelo webhook. O
+   * cartão pelo Asaas fica de fora (o webhook do Asaas não estorna pagamento atrasado). */
   private async cancelPendingPixPayment(order: IOrder): Promise<void> {
-    if (order.paymentMethod !== 'pix') return;
+    if (order.paymentMethod !== 'pix' && order.paymentMethod !== 'creditCardOnline') return;
+    const label = order.paymentMethod === 'pix' ? 'Pix' : 'cartão online';
     try {
+      if (order.paymentMethod === 'creditCardOnline') {
+        const payment = await this.paymentRepository.findByOrderId(order.id);
+        if (!payment || payment.provider === 'asaas') return;
+      }
       await this.paymentRepository.markAsCancelledIfPending(order.id);
     } catch (error) {
-      console.error(`[pagamentos] erro marcando como cancelado o Pix pendente do pedido ${order.id}:`, error);
+      console.error(`[pagamentos] erro marcando como cancelado o ${label} pendente do pedido ${order.id}:`, error);
     }
   }
 
