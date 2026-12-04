@@ -472,6 +472,7 @@ export class OrdersController extends BaseRouter {
       }
       await this.tryRefundOrderPixViaAsaas(order);
       await this.tryRefundOrCancelOrderPixViaMercadoPago(order);
+      await this.cancelPendingPixPayment(order);
       await this.tryRefundOrderCardOnlineViaMercadoPago(order);
       await this.tryRefundOrderCardOnlineViaAsaas(order);
       await this.refundCashbackIfUsed(order);
@@ -788,6 +789,7 @@ export class OrdersController extends BaseRouter {
         }
         await this.tryRefundOrderPixViaAsaas(order);
         await this.tryRefundOrCancelOrderPixViaMercadoPago(order);
+        await this.cancelPendingPixPayment(order);
         await this.tryRefundOrderCardOnlineViaMercadoPago(order);
         await this.tryRefundOrderCardOnlineViaAsaas(order);
         // specs/0213-caixa-pix-na-confirmacao REQ-3/REQ-4 — estorna o movimento automático de
@@ -860,7 +862,8 @@ export class OrdersController extends BaseRouter {
     );
 
     // specs/0020-pix-no-app REQ-4/REQ-5/T005 — confirmação manual do Pix pelo operador (sem
-    // gateway/webhook): só válida quando `Payment.method == 'pix'` e `status == 'pendente'`
+    // gateway/webhook): só válida quando `Payment.method == 'pix'` e `status == 'pendente'`, e
+    // nunca para pedido cancelado (specs/0226 REQ-B12)
     // (senão 409, mesmo padrão de erro já usado em `specs/0014`/`specs/0015` pra transições
     // inválidas — ex. `ReceivePurchaseOrderService`).
     application.patch(
@@ -870,6 +873,9 @@ export class OrdersController extends BaseRouter {
         const order = await this.findOwnedOrderForRestaurant(req.params.id, req.restaurantId!);
         const payment = await this.paymentRepository.findByOrderId(order.id);
 
+        if (order.status === 'cancelado') {
+          throw new ConflictError('Pedido cancelado: o Pix não pode ser confirmado');
+        }
         if (!payment || payment.method !== 'pix' || payment.status !== 'pendente') {
           throw new ConflictError('Pagamento não pode ser confirmado');
         }
@@ -1391,6 +1397,18 @@ export class OrdersController extends BaseRouter {
       return;
     }
     await this.paymentRepository.clearMercadoPagoPixReference(order.id, pixOrder.id);
+  }
+
+  /** specs/0226 REQ-B13 — Pix ainda não pago num pedido cancelado deixa de ficar `pendente` para sempre.
+   * Roda depois do cancelamento da cobrança no Mercado Pago (que procura o pagamento pendente). Falha é
+   * logada e nunca desfaz o cancelamento. Um aviso de pago que chegue depois é estornado (REQ-B14). */
+  private async cancelPendingPixPayment(order: IOrder): Promise<void> {
+    if (order.paymentMethod !== 'pix') return;
+    try {
+      await this.paymentRepository.markAsCancelledIfPending(order.id);
+    } catch (error) {
+      console.error(`[pagamentos] erro marcando como cancelado o Pix pendente do pedido ${order.id}:`, error);
+    }
   }
 
   /** specs/0226 REQ-B4/REQ-B5 — pedido com Pix do Mercado Pago cancelado: pago → estorno

@@ -65,6 +65,22 @@ describe('PaymentMongooseRepository — cartão recusado (specs/0226 REQ-A19)', 
 
     expect(update).toHaveBeenCalledWith({ orderId: 'o-1', status: { $in: ['pendente', 'recusado'] } }, { $set: { status: 'aprovado' } }, { new: true });
   });
+
+  it('specs/0226 REQ-B13: markAsCancelledIfPending só cancela pagamento PENDENTE (Pix já pago segue para o estorno)', async () => {
+    const update = stubUpdate(null);
+
+    expect(await new PaymentMongooseRepository().markAsCancelledIfPending('o-1')).toBeNull();
+    expect(update).toHaveBeenCalledWith({ orderId: 'o-1', status: 'pendente' }, { $set: { status: 'cancelado' } }, { new: true });
+  });
+
+  it('specs/0226 REQ-B14: markAsApprovedIfPendingOrCancelled aceita pendente OU cancelado (Pix pago depois do cancelamento)', async () => {
+    const update = stubUpdate({ _id: 'p-1', orderId: 'o-1', method: 'pix', status: 'aprovado', amount: 10 });
+
+    const result = await new PaymentMongooseRepository().markAsApprovedIfPendingOrCancelled('o-1');
+
+    expect(update).toHaveBeenCalledWith({ orderId: 'o-1', status: { $in: ['pendente', 'cancelado'] } }, { $set: { status: 'aprovado' } }, { new: true });
+    expect(result?.status).toBe('aprovado');
+  });
 });
 
 // specs/0226 T021 — order Pix criada sem código.

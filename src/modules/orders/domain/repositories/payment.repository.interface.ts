@@ -28,6 +28,14 @@ export interface IPaymentRepository {
    * (aviso de recusa atrasado nunca desfaz um pagamento já aprovado); `null` se não mudou. */
   markAsRefusedIfPending(orderId: string): Promise<IPayment | null>;
 
+  /** specs/0226 REQ-B13 — pedido cancelado com o pagamento ainda não pago: passa pra `cancelado` SÓ se
+   * ainda estiver `pendente` (atômico; um Pix aprovado nesse meio-tempo segue para o estorno). */
+  markAsCancelledIfPending(orderId: string): Promise<IPayment | null>;
+
+  /** specs/0226 REQ-B14 — Pix pago depois do cancelamento: passa pra `aprovado` SÓ se estiver
+   * `pendente` ou `cancelado` (atômico, o aviso chega por dois tópicos), para então ser estornado. */
+  markAsApprovedIfPendingOrCancelled(orderId: string): Promise<IPayment | null>;
+
   /** specs/0226 REQ-B1 — persiste o id da order Pix e o copia e cola devolvidos pelo Mercado Pago
    * na criação do pedido (`provider: 'mercadopago'`). */
   setMercadoPagoPixDetails(orderId: string, data: { externalReference: string; pixPayload: string }): Promise<IPayment>;

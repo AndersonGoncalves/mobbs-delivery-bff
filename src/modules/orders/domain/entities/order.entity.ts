@@ -9,7 +9,8 @@ export type PaymentMethod = 'creditCard' | 'creditCardOnline' | 'debitCard' | 'p
 
 export type OrderStatus = 'aguardandoConfirmacao' | 'confirmado' | 'emPreparo' | 'saiuParaEntrega' | 'entregue' | 'cancelado';
 
-export type PaymentStatus = 'pendente' | 'aprovado' | 'recusado' | 'estornado';
+// specs/0226 REQ-B13 — `cancelado`: pedido cancelado com o Pix ainda não pago.
+export type PaymentStatus = 'pendente' | 'aprovado' | 'recusado' | 'estornado' | 'cancelado';
 
 /**
  * docs/architecture/data-model.md §OrderItemSelection — mesma árvore de `CartItemSelection`
