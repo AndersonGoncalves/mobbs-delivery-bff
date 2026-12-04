@@ -17,6 +17,9 @@ export interface ICustomerSummary {
   totalOrders: number;
   /** REQ-1 — soma de `Order.total` **neste** restaurante, sem os cancelados (QA B11). */
   totalSpent: number;
+  /** specs/0016 REQ-5 (QA B16) — quando há mais de um cadastro com o mesmo telefone, todos os ids (a linha soma os
+   * pedidos deles). `customerId` é o do cadastro com o pedido mais recente. Ausente com um cadastro só. */
+  mergedCustomerIds?: string[];
   /** Data do último pedido feito, inclusive se foi cancelado. */
   lastOrderAt?: string;
   /**

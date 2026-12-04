@@ -55,6 +55,11 @@ export class CustomerMongooseRepository implements ICustomerRepository {
     return doc ? toEntity(doc) : null;
   }
 
+  async findAllByPhone(phone: string): Promise<ICustomer[]> {
+    const docs = await CustomerModel.find({ phone }).lean<CustomerLeanDocument[]>();
+    return docs.map(toEntity);
+  }
+
   async removePhoto(id: string): Promise<ICustomer | null> {
     const doc = await CustomerModel.findByIdAndUpdate(id, { $unset: { photoUrl: 1 } }, { new: true }).lean<CustomerLeanDocument>();
     return doc ? toEntity(doc) : null;

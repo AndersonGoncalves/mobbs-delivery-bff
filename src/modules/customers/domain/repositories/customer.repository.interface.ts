@@ -23,6 +23,10 @@ export interface ICustomerRepository {
    * pelo chamador. `null` se nenhum `Customer` tem esse telefone ainda. */
   findByPhone(phone: string): Promise<ICustomer | null>;
 
+  /** specs/0016 REQ-5 (QA B16) — todos os cadastros com este telefone (convidado em outro navegador vira outro
+   * `Customer`). Quem chama sempre escopa o que mostra pelo restaurante (ex.: pedidos deste restaurante). */
+  findAllByPhone(phone: string): Promise<ICustomer[]>;
+
   /** Foto própria removida pelo cliente: tira `photoUrl` do documento (volta a valer a foto da conta). */
   removePhoto(id: string): Promise<ICustomer | null>;
 
