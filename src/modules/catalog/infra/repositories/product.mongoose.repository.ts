@@ -395,6 +395,22 @@ async function resolvePromotions(docs: ProductLeanDocument[], promotionRepositor
   return promotionsByProductId;
 }
 
+/** QA B21 (04/12/2026) — NCM, CEST e GTIN apagados no cadastro chegam como `''`: saem do `$set` e vão para o
+ * `$unset` (antes o campo vazio nem era enviado e o código antigo ficava). Sem o NCM, a emissão volta ao padrão. */
+const CLEARABLE_FISCAL_CODES = ['ncmCode', 'cestCode', 'gtin'] as const;
+
+export function splitClearedFiscalCodes<T extends Partial<Record<(typeof CLEARABLE_FISCAL_CODES)[number], string>>>(input: T): { set: T; unset: Record<string, ''> } {
+  const set = { ...input };
+  const unset: Record<string, ''> = {};
+  for (const key of CLEARABLE_FISCAL_CODES) {
+    if (typeof set[key] === 'string' && set[key]!.trim() === '') {
+      delete set[key];
+      unset[key] = '';
+    }
+  }
+  return { set, unset };
+}
+
 export class ProductMongooseRepository implements IProductRepository {
   constructor(private readonly promotionRepository: IPromotionRepository) {}
 
@@ -453,9 +469,10 @@ export class ProductMongooseRepository implements IProductRepository {
 
   async create(restaurantId: string, input: NewProductInput): Promise<IProduct> {
     const tracksStock = input.tracksStock ?? input.stockQuantity !== undefined;
+    const { set } = splitClearedFiscalCodes(syncPrimaryImage(input));
     const doc = await ProductModel.create({
       restaurantId,
-      ...syncPrimaryImage(input),
+      ...set,
       tracksStock,
       stockQuantity: tracksStock ? input.stockQuantity ?? 0 : input.stockQuantity,
     });
@@ -469,12 +486,17 @@ export class ProductMongooseRepository implements IProductRepository {
     // de verdade, não só deixar o valor antigo intacto.
     const normalized = syncPrimaryImage(input);
     const tracksStock = normalized.tracksStock ?? (normalized.stockQuantity !== undefined ? true : undefined);
-    const { imageUrl, ...rest } = normalized;
+    const { set: withoutClearedCodes, unset: clearedCodes } = splitClearedFiscalCodes(normalized);
+    const { imageUrl, ...rest } = withoutClearedCodes;
     if (tracksStock !== undefined) rest.tracksStock = tracksStock;
     if (tracksStock && normalized.stockQuantity === undefined) rest.stockQuantity = 0;
+    const unset = { ...clearedCodes, ...(imageUrl === undefined && input.images !== undefined ? { imageUrl: '' } : {}) };
     const doc = await ProductModel.findByIdAndUpdate(
       id,
-      imageUrl === undefined && input.images !== undefined ? { $set: rest, $unset: { imageUrl: '' } } : { $set: { ...rest, imageUrl } },
+      {
+        $set: imageUrl === undefined && input.images !== undefined ? rest : { ...rest, imageUrl },
+        ...(Object.keys(unset).length > 0 ? { $unset: unset } : {}),
+      },
       { new: true },
     ).lean<ProductLeanDocument>();
     return toEntity(doc as ProductLeanDocument);
