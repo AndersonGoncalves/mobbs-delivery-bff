@@ -87,6 +87,73 @@ describe('CashRegisterService (specs/0014-financeiro REQ-5, specs/0118-controle-
   }
 
   describe('addAutomaticEntry', () => {
+    // QA B17 (04/12/2026, specs/0118 REQ-14) — caixa de 03/12 aberto, nenhum de 04/12: a venda tentava abrir o de hoje,
+    // era bloqueada pelo pendente e não entrava em caixa nenhum (só reaparecia quando alguém abria a tela).
+    describe('QA B17: sem caixa de hoje e com o de uma data anterior aberto', () => {
+      const stuck = () => buildSession({ id: 'cr-0312', businessDate: '2026-09-08', openedAt: '2026-09-08T11:17:00Z' });
+      const noTodaySession = () => ({
+        findOpenSessionByRestaurant: jest.fn().mockResolvedValue(null),
+        findPendingSessions: jest.fn().mockResolvedValue([stuck()]),
+        open: jest.fn().mockRejectedValue(new Error('caixa de data anterior aberto')),
+      });
+
+      it('venda entra na hora no caixa pendente, sem tentar abrir o de hoje', async () => {
+        const { service, cashRegisterRepository } = setup({ cashRegisterRepository: noTodaySession() });
+
+        await service.addAutomaticEntry({ restaurantId: 'r-1', orderId: 'o-46', orderNumber: 46, amount: 3, paymentMethod: 'cash', paymentId: 'pay-46' });
+
+        expect(cashRegisterRepository.addMovement).toHaveBeenCalledWith('cr-0312', expect.objectContaining({ orderId: 'o-46', amount: 3, createdAt: undefined }));
+        expect(cashRegisterRepository.open).not.toHaveBeenCalled();
+      });
+
+      it('estorno e troco a devolver também entram no caixa pendente', async () => {
+        const { service, cashRegisterRepository } = setup({ cashRegisterRepository: noTodaySession() });
+
+        await service.addAutomaticReversalEntry({ restaurantId: 'r-1', orderId: 'o-52', orderNumber: 52, amount: 6, paymentMethod: 'pix' });
+        await service.addPartialRefundEntry({ restaurantId: 'r-1', orderId: 'o-47', orderNumber: 47, amount: 1, paymentMethod: 'cash', paymentId: 'pay-47' });
+
+        expect(cashRegisterRepository.addMovement).toHaveBeenCalledWith('cr-0312', expect.objectContaining({ type: 'saida', orderId: 'o-52' }));
+        expect(cashRegisterRepository.addMovement).toHaveBeenCalledWith('cr-0312', expect.objectContaining({ type: 'saida', orderId: 'o-47' }));
+        expect(cashRegisterRepository.open).not.toHaveBeenCalled();
+      });
+
+      it('com o caixa de hoje aberto, continua usando o de hoje', async () => {
+        const { service, cashRegisterRepository } = setup();
+
+        await service.addAutomaticEntry({ restaurantId: 'r-1', orderId: 'o-1', orderNumber: 1, amount: 10, paymentMethod: 'pix' });
+
+        expect(cashRegisterRepository.addMovement).toHaveBeenCalledWith('cr-1', expect.anything());
+        expect(cashRegisterRepository.findPendingSessions).not.toHaveBeenCalled();
+      });
+    });
+
+    // QA B17 (specs/0118 REQ-15) — as 7 vendas de 04/12 apareceram todas às 08:44:34 (hora em que a tela foi aberta).
+    it('QA B17: a reconstrução grava o horário do pagamento da mesa, da entrega e da confirmação, não o de agora', async () => {
+      const { cashRegisterRepository, service } = setup({
+        orderRepository: {
+          findReceivedSalesBetween: jest.fn().mockResolvedValue([
+            buildDeliveredOrder({ id: 'o-46', orderNumber: 46, orderType: 'table', tablePayments: [{ id: 'pay-46', method: 'cash', amount: 3, paidAt: '2026-09-09T10:30:00.000Z' }] }),
+            buildDeliveredOrder({
+              id: 'o-48', orderNumber: 48, orderType: 'delivery', paymentMethod: 'cash', total: 6,
+              statusHistory: [{ status: 'confirmado', changedAt: '2026-09-09T11:01:00.000Z' }, { status: 'entregue', changedAt: '2026-09-09T11:07:00.000Z' }],
+            }),
+          ]),
+          findPaidBeforeDeliverySalesBetween: jest.fn().mockResolvedValue([
+            buildDeliveredOrder({
+              id: 'o-52', orderNumber: 52, status: 'confirmado', paymentMethod: 'pix', total: 6,
+              statusHistory: [{ status: 'confirmado', changedAt: '2026-09-09T11:23:00.000Z' }],
+            }),
+          ]),
+        },
+      });
+
+      await service.syncOpenSession('r-1');
+
+      expect(cashRegisterRepository.addMovement).toHaveBeenCalledWith('cr-1', expect.objectContaining({ orderId: 'o-46', createdAt: new Date('2026-09-09T10:30:00.000Z') }));
+      expect(cashRegisterRepository.addMovement).toHaveBeenCalledWith('cr-1', expect.objectContaining({ orderId: 'o-48', createdAt: new Date('2026-09-09T11:07:00.000Z') }));
+      expect(cashRegisterRepository.addMovement).toHaveBeenCalledWith('cr-1', expect.objectContaining({ orderId: 'o-52', createdAt: new Date('2026-09-09T11:23:00.000Z') }));
+    });
+
     // Pedido explícito do usuário (follow-up, achado real 06/11/2026) — inverte o teste "0176"
     // antigo (`nunca lança uma venda de hoje no caixa pendente de ontem`): aquela regra impedia
     // dinheiro de verdade de entrar na conferência quando o operador só fecha o caixa depois da
