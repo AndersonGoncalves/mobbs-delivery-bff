@@ -110,6 +110,21 @@ describe('FiscalEmissionService (specs/0091-integracao-fiscal-focusnfe)', () => 
   }
 
   describe('emitForOrder (REQ-2)', () => {
+    // QA B20 (04/12/2026) — a nota do #65 (12:42 em Brasília) saiu com emissão 15:42 no DANFE.
+    it('QA B20: data_emissao vai no horário de Brasília com -03:00, não em UTC', async () => {
+      jest.useFakeTimers({ now: new Date('2026-12-04T15:42:11.000Z'), doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'clearTimeout'] });
+      try {
+        MockedClient.prototype.emitNfce = jest.fn().mockResolvedValue({ ref: 'o-1', status: 'autorizado' });
+        const { service } = setup();
+
+        await service.emitForOrder(buildOrder());
+
+        expect(MockedClient.prototype.emitNfce).toHaveBeenCalledWith('o-1', expect.objectContaining({ data_emissao: '2026-12-04T12:42:11-03:00' }));
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('AC-2: pedido entregue com config em homologação emite automaticamente (sem precisar do botão de produção)', async () => {
       MockedClient.prototype.emitNfce = jest.fn().mockResolvedValue({ ref: 'o-1', status: 'autorizado', caminho_danfe: '/notas/o-1.html' });
       const { service, orderRepository } = setup();

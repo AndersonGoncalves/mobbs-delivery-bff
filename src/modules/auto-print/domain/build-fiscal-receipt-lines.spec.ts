@@ -423,6 +423,17 @@ describe('buildFiscalReceiptLines (pedido explícito do usuário, 16/11/2026)', 
     expect(lines[tributosIndex + 2]).toEqual(expect.objectContaining({ divider: true }));
   });
 
+  // QA B20 (04/12/2026) — cupom do #67 saiu "Emissão: 15:46:28" (venda às 12:46).
+  it('QA B20: "Emissao:" sai no horário de Brasília, não no fuso do servidor', () => {
+    const lines = buildFiscalReceiptLines(
+      buildOrder({ fiscal: { status: 'emitido', ref: 'o-1', protocol: '1', emittedAt: '2026-12-04T15:46:28.000Z' } }),
+      buildRestaurant(),
+      null,
+    );
+
+    expect(lines.map((line) => line.text)).toContain('Emissao: 04/12/2026 12:46:28 - Via Consumidor');
+  });
+
   it('inclui um traço depois de "Emissao: ... Via Consumidor", no lugar da linha em branco', () => {
     const lines = buildFiscalReceiptLines(buildOrder(), buildRestaurant(), null);
     const emissaoIndex = lines.findIndex((line) => line.text.startsWith('Emissao:'));

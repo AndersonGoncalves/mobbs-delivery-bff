@@ -1,3 +1,4 @@
+import { toBrasiliaIsoString } from '../../../../shared/utils/brasilia-date-time';
 import { IOrder } from '../../../orders/domain/entities/order.entity';
 import { IOrderRepository } from '../../../orders/domain/repositories/order.repository.interface';
 import { IProductRepository } from '../../../catalog/domain/repositories/product.repository.interface';
@@ -123,7 +124,9 @@ export class FiscalEmissionService {
       // rejeição "Emissor não habilitado para emissão da NF-e/NFC-e" (SEFAZ 203: "emissor não
       // habilitado... ou o CNPJ informado está incorreto") mesmo com CSC/credenciamento OK.
       cnpj_emitente: cnpjEmitente.replace(/\D/g, ''),
-      data_emissao: new Date().toISOString(),
+      // QA B20 (04/12/2026) — no horário de Brasília com -03:00: em UTC ("…15:42:11Z") a nota e o DANFE
+      // mostravam a emissão 3 horas à frente da venda (o instante era o mesmo, mas a SEFAZ imprime o horário escrito).
+      data_emissao: toBrasiliaIsoString(new Date()),
       // '1' = operação presencial — convenção usada mesmo pra venda por delivery/app quando o
       // documento é NFCe de consumidor final (suposição documentada, `docs/FOCUSNFE.md`).
       presenca_comprador: '1',
