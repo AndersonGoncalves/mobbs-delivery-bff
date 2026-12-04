@@ -71,6 +71,26 @@ export class PaymentMongooseRepository implements IPaymentRepository {
     return doc ? toEntity(doc) : null;
   }
 
+  // specs/0226 REQ-B13. specs/0249 S75 — também o cartão recusado (o cliente podia tentar de novo; cancelado, não pode).
+  async markAsCancelledIfPending(orderId: string): Promise<IPayment | null> {
+    const doc = await PaymentModel.findOneAndUpdate(
+      { orderId, status: { $in: ['pendente', 'recusado'] } },
+      { $set: { status: 'cancelado' } },
+      { new: true },
+    ).lean<PaymentLeanDocument>();
+    return doc ? toEntity(doc) : null;
+  }
+
+  // specs/0226 REQ-B14.
+  async markAsApprovedIfPendingOrCancelled(orderId: string): Promise<IPayment | null> {
+    const doc = await PaymentModel.findOneAndUpdate(
+      { orderId, status: { $in: ['pendente', 'cancelado'] } },
+      { $set: { status: 'aprovado' } },
+      { new: true },
+    ).lean<PaymentLeanDocument>();
+    return doc ? toEntity(doc) : null;
+  }
+
   // specs/0226 REQ-B1.
   async setMercadoPagoPixDetails(orderId: string, data: { externalReference: string; pixPayload: string }): Promise<IPayment> {
     const doc = await PaymentModel.findOneAndUpdate({ orderId }, { $set: { ...data, provider: 'mercadopago' } }, { new: true }).lean<PaymentLeanDocument>();

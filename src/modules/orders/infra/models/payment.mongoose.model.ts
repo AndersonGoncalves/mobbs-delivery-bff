@@ -7,7 +7,7 @@ const paymentSchema = new Schema(
     orderId: { type: String, required: true },
     method: { type: String, enum: ['creditCard', 'creditCardOnline', 'debitCard', 'pix', 'cash'], required: true },
     cardBrand: { type: String },
-    status: { type: String, enum: ['pendente', 'aprovado', 'recusado', 'estornado'], required: true, default: 'pendente' },
+    status: { type: String, enum: ['pendente', 'aprovado', 'recusado', 'estornado', 'cancelado'], required: true, default: 'pendente' },
     amount: { type: Number, required: true },
     externalReference: { type: String },
     // specs/0101-integracao-asaas (fase 1).

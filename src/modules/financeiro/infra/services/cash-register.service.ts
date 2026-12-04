@@ -1,4 +1,4 @@
-import { PaymentMethod } from '../../../orders/domain/entities/order.entity';
+import { IOrder, PaymentMethod } from '../../../orders/domain/entities/order.entity';
 import { IOrderRepository } from '../../../orders/domain/repositories/order.repository.interface';
 import { isPaidBeforeDelivery } from '../../../orders/domain/is-paid-before-delivery';
 import { getRestaurantLocalTime, minutesSinceMidnight } from '../../../restaurants/domain/is-restaurant-open-now';
@@ -31,6 +31,13 @@ const SALE_REVERSAL_PREFIX = 'Estorno - Venda #';
 
 // Identifica apenas a abertura automática; fechamento exige um operador.
 const AUTOMATIC_ACTOR = 'automatico';
+
+/** QA B17 (specs/0118 REQ-15) — quando o pedido chegou ao status (entregue: a última vez; confirmado: a primeira). */
+function statusChangedAt(order: IOrder, status: IOrder['status'], which: 'first' | 'last'): Date | undefined {
+  const entries = (order.statusHistory ?? []).filter((entry) => entry.status === status);
+  const entry = which === 'first' ? entries[0] : entries[entries.length - 1];
+  return entry ? new Date(entry.changedAt) : undefined;
+}
 
 function zeroBalanceByPaymentMethod(): Record<PaymentMethod, number> {
   return Object.fromEntries(ALL_PAYMENT_METHODS.map((method) => [method, 0])) as Record<PaymentMethod, number>;
@@ -81,7 +88,7 @@ export class CashRegisterService implements ICashRegisterService {
   async addAutomaticEntry(input: AutomaticCashEntryInput): Promise<void> {
     if (!(input.amount > 0)) return;
     await this.ensureAutomaticSchedule(input.restaurantId);
-    const openSession = await this.cashRegisterRepository.findOpenSessionByRestaurant(input.restaurantId);
+    const openSession = await this.findOpenSessionForEntry(input.restaurantId);
     if (openSession) {
       await this.recordAutomaticEntry(openSession.id, input);
       return;
@@ -105,7 +112,7 @@ export class CashRegisterService implements ICashRegisterService {
   async addAutomaticReversalEntry(input: AutomaticCashEntryInput): Promise<void> {
     if (!(input.amount > 0)) return;
     await this.ensureAutomaticSchedule(input.restaurantId);
-    const openSession = await this.cashRegisterRepository.findOpenSessionByRestaurant(input.restaurantId);
+    const openSession = await this.findOpenSessionForEntry(input.restaurantId);
     if (openSession) {
       await this.recordAutomaticReversalEntry(openSession.id, input);
       return;
@@ -149,7 +156,7 @@ export class CashRegisterService implements ICashRegisterService {
   async addPartialRefundEntry(input: AutomaticCashEntryInput): Promise<void> {
     if (!(input.amount > 0)) return;
     await this.ensureAutomaticSchedule(input.restaurantId);
-    const openSession = await this.cashRegisterRepository.findOpenSessionByRestaurant(input.restaurantId);
+    const openSession = await this.findOpenSessionForEntry(input.restaurantId);
     if (openSession) {
       await this.recordPartialRefundEntry(openSession.id, input);
       return;
@@ -187,6 +194,18 @@ export class CashRegisterService implements ICashRegisterService {
     });
   }
 
+  /**
+   * QA B17 (04/12/2026, specs/0118 REQ-14) — o caixa aberto, de hoje OU de uma data anterior ainda sem fechamento (regra
+   * de 06/11: enquanto está aberto, tudo pertence a ele). Antes só o de hoje era procurado: com o de ontem aberto, a
+   * venda tentava abrir o de hoje, era bloqueada pelo pendente e o lançamento sumia (só voltava pela reconstrução).
+   */
+  private async findOpenSessionForEntry(restaurantId: string) {
+    const today = await this.cashRegisterRepository.findOpenSessionByRestaurant(restaurantId);
+    if (today) return today;
+    const pending = await this.cashRegisterRepository.findPendingSessions(restaurantId);
+    return pending[pending.length - 1] ?? null;
+  }
+
   private async openSessionForFirstSale(restaurantId: string): Promise<{ id: string } | null> {
     try {
       return await this.cashRegisterRepository.open(restaurantId, 0, AUTOMATIC_ACTOR, true);
@@ -200,7 +219,7 @@ export class CashRegisterService implements ICashRegisterService {
     }
   }
 
-  private async recordAutomaticEntry(sessionId: string, input: AutomaticCashEntryInput): Promise<void> {
+  private async recordAutomaticEntry(sessionId: string, input: AutomaticCashEntryInput, occurredAt?: Date): Promise<void> {
     const movements = await this.cashRegisterRepository.listMovements(sessionId);
     const alreadyRecorded = input.paymentId
       ? movements.some((movement) => movement.paymentId === input.paymentId || (movement.orderId === input.orderId && !movement.paymentId))
@@ -217,6 +236,7 @@ export class CashRegisterService implements ICashRegisterService {
       orderId: input.orderId,
       paymentMethod: input.paymentMethod,
       paymentId: input.paymentId,
+      createdAt: occurredAt,
     });
   }
 
@@ -234,6 +254,7 @@ export class CashRegisterService implements ICashRegisterService {
         for (const payment of order.tablePayments ?? []) {
           const paidAt = new Date(payment.paidAt);
           if (paidAt < from || paidAt >= to) continue;
+          // QA B17 (specs/0118 REQ-15) — reconstruído com o horário do pagamento, não o da tela aberta.
           await this.recordAutomaticEntry(session.id, {
             restaurantId,
             orderId: order.id,
@@ -241,7 +262,7 @@ export class CashRegisterService implements ICashRegisterService {
             amount: payment.amount,
             paymentMethod: payment.method,
             paymentId: payment.id,
-          });
+          }, paidAt);
         }
         continue;
       }
@@ -254,7 +275,7 @@ export class CashRegisterService implements ICashRegisterService {
         orderNumber: order.orderNumber,
         amount: order.total,
         paymentMethod: order.paymentMethod,
-      });
+      }, statusChangedAt(order, 'entregue', 'last'));
     }
 
     // specs/0213-caixa-pix-na-confirmacao REQ-7 — recria a entrada automática de pedidos Pix que
@@ -271,7 +292,7 @@ export class CashRegisterService implements ICashRegisterService {
         orderNumber: order.orderNumber,
         amount: order.total,
         paymentMethod: order.paymentMethod,
-      });
+      }, statusChangedAt(order, 'confirmado', 'first'));
     }
   }
 

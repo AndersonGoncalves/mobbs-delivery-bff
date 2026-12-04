@@ -8,6 +8,8 @@ export interface NewCashMovementInput {
   orderId?: string;
   paymentMethod?: string;
   paymentId?: string;
+  /** QA B17 (04/12/2026) — só a reconstrução (`syncOpenSession`): o horário em que a venda aconteceu, não o de agora. */
+  createdAt?: Date;
 }
 
 export interface CloseCashRegisterResult {

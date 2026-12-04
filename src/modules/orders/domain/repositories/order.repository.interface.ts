@@ -259,6 +259,13 @@ export interface IOrderRepository {
   /** Pedido explícito do usuário (16/11/2026) — idempotente, mesmo padrão de `markAutoPrinted`. */
   markFiscalPrinted(id: string, restaurantId: string): Promise<void>;
 
+  /** specs/0249 S68 (REQ-68) — pedidos já impressos (`autoPrintStatus === 'printed'`) e cancelados dentro da janela
+   * (`maxAgeMinutes`, desde o cancelamento), com o aviso de cancelamento ainda não impresso. Calculado ao vivo. */
+  findPendingCancelNoticePrint(restaurantId: string, maxAgeMinutes: number): Promise<IOrder[]>;
+
+  /** specs/0249 S68 — idempotente, mesmo padrão de `markAutoPrinted`. */
+  markCancelNoticePrinted(id: string, restaurantId: string): Promise<void>;
+
   /** Pedido explícito do usuário (16/11/2026) — volta `fiscalPrintStatus` pra ausente (pendente de
    * impressão). Chamado pelo `FiscalEmissionService` toda vez que uma nova emissão é autorizada,
    * pro caso raro de uma nota cancelada ser reemitida com sucesso num pedido cujo

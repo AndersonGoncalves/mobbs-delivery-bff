@@ -460,6 +460,151 @@ describe('MercadoPagoWebhookController (specs/0170-integracao-mercado-pago)', ()
         routes['POST /webhooks/mercadopago'].at(-1)!(buildReq('ORD01ABC', { type: 'order', xSignature: upperSignature }), { json: jest.fn(), send: jest.fn() }),
       ).rejects.toMatchObject({ statusCode: 401 });
     });
+
+    // specs/0226 REQ-B14 — Pix pago depois do cancelamento do pedido.
+    describe('REQ-B14 — Pix pago com o pedido já cancelado', () => {
+      const cancelledPixOrder = () => buildOrder({ paymentMethod: 'pix', status: 'cancelado' });
+
+      beforeEach(() => {
+        MockedMercadoPagoClient.prototype.getOrder = jest.fn().mockResolvedValue({ id: 'ORD01ABC', status: 'processed', externalReference: 'o-1' });
+        MockedMercadoPagoClient.prototype.refundOrder = jest.fn().mockResolvedValue(undefined);
+        jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      });
+      afterEach(() => jest.restoreAllMocks());
+
+      function setupCancelled(paymentStatus: string, overrides: Partial<IPaymentRepository> = {}) {
+        const sendPaymentConfirmedMessage = jest.fn().mockResolvedValue(undefined);
+        const result = setup({
+          orderRepository: { findById: jest.fn().mockResolvedValue(cancelledPixOrder()) },
+          paymentRepository: {
+            findByOrderId: jest.fn().mockResolvedValue(pixPayment({ status: paymentStatus })),
+            markAsApprovedIfPendingOrCancelled: jest.fn().mockResolvedValue(pixPayment({ status: 'aprovado' })),
+            markAsRefunded: jest.fn().mockResolvedValue(pixPayment({ status: 'estornado' })),
+            markRefundFailed: jest.fn().mockResolvedValue(pixPayment({ status: 'aprovado', refundFailedAt: new Date().toISOString() })),
+            ...overrides,
+          },
+          whatsAppNotificationService: { sendPaymentConfirmedMessage },
+        });
+        return { ...result, sendPaymentConfirmedMessage };
+      }
+
+      it.each(['cancelado', 'pendente'])('AC-B14: pagamento %s → estorna no Mercado Pago, não confirma o pedido nem avisa o cliente', async (paymentStatus) => {
+        const { paymentRepository, orderRepository, sendPaymentConfirmedMessage, routes } = setupCancelled(paymentStatus);
+        const json = jest.fn();
+
+        await routes['POST /webhooks/mercadopago'].at(-1)!(buildReq('ORD01ABC', { type: 'order' }), { json, send: jest.fn() });
+
+        expect(paymentRepository.markAsApprovedIfPendingOrCancelled).toHaveBeenCalledWith('o-1');
+        expect(MockedMercadoPagoClient.prototype.refundOrder).toHaveBeenCalledWith('restaurant-token-1', 'ORD01ABC');
+        expect(paymentRepository.markAsRefunded).toHaveBeenCalledWith('o-1');
+        expect(paymentRepository.markAsApproved).not.toHaveBeenCalled();
+        expect(paymentRepository.markAsApprovedIfPending).not.toHaveBeenCalled();
+        expect(orderRepository.updateStatus).not.toHaveBeenCalled();
+        expect(sendPaymentConfirmedMessage).not.toHaveBeenCalled();
+        expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ status: 'cancelado', payment: { method: 'pix', status: 'estornado' } }));
+      });
+
+      it('AC-B14: estorno falhou → fica estorno pendente ("Já devolvi"), ainda 200', async () => {
+        jest.spyOn(console, 'error').mockImplementation(() => undefined);
+        MockedMercadoPagoClient.prototype.refundOrder = jest.fn().mockRejectedValue(new Error('saldo insuficiente'));
+        const { paymentRepository, routes } = setupCancelled('cancelado');
+        const json = jest.fn();
+
+        await routes['POST /webhooks/mercadopago'].at(-1)!(buildReq('ORD01ABC', { type: 'order' }), { json, send: jest.fn() });
+
+        expect(paymentRepository.markAsRefunded).not.toHaveBeenCalled();
+        expect(paymentRepository.markRefundFailed).toHaveBeenCalledWith('o-1', 'Mercado Pago: saldo insuficiente');
+        expect(json).toHaveBeenCalledWith(200, expect.anything());
+      });
+
+      it('AC-B14: o segundo aviso (outro tópico) perde a trava e não estorna de novo', async () => {
+        const { paymentRepository, routes } = setupCancelled('cancelado', { markAsApprovedIfPendingOrCancelled: jest.fn().mockResolvedValue(null) });
+        const json = jest.fn();
+
+        await routes['POST /webhooks/mercadopago'].at(-1)!(buildReq('ORD01ABC', { type: 'order' }), { json, send: jest.fn() });
+
+        expect(MockedMercadoPagoClient.prototype.refundOrder).not.toHaveBeenCalled();
+        expect(paymentRepository.markAsRefunded).not.toHaveBeenCalled();
+        expect(json).toHaveBeenCalledWith(200, expect.anything());
+      });
+
+      it('AC-B14: aviso repetido depois do estorno (pagamento estornado) é ignorado', async () => {
+        const { paymentRepository, routes } = setupCancelled('estornado');
+        const send = jest.fn();
+
+        await routes['POST /webhooks/mercadopago'].at(-1)!(buildReq('ORD01ABC', { type: 'order' }), { json: jest.fn(), send });
+
+        expect(send).toHaveBeenCalledWith(200);
+        expect(paymentRepository.markAsApprovedIfPendingOrCancelled).not.toHaveBeenCalled();
+        expect(MockedMercadoPagoClient.prototype.refundOrder).not.toHaveBeenCalled();
+      });
+    });
+
+    // specs/0249 S75 — cartão online aprovado depois do cancelamento (checkout já aberto quando a loja cancelou).
+    describe('S75 — cartão aprovado com o pedido já cancelado', () => {
+      beforeEach(() => {
+        MockedMercadoPagoClient.prototype.refundPayment = jest.fn().mockResolvedValue(undefined);
+        jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      });
+      afterEach(() => jest.restoreAllMocks());
+
+      function setupCancelledCard(paymentStatus: string, overrides: Partial<IPaymentRepository> = {}) {
+        const sendPaymentConfirmedMessage = jest.fn().mockResolvedValue(undefined);
+        const result = setup({
+          orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ status: 'cancelado' })) },
+          paymentRepository: {
+            findByOrderId: jest.fn().mockResolvedValue(buildPayment({ status: paymentStatus })),
+            markAsCancelledIfPending: jest.fn().mockResolvedValue(buildPayment({ status: 'cancelado' })),
+            markAsApprovedIfPendingOrCancelled: jest.fn().mockResolvedValue(buildPayment({ status: 'aprovado' })),
+            markAsRefunded: jest.fn().mockResolvedValue(buildPayment({ status: 'estornado' })),
+            markRefundFailed: jest.fn().mockResolvedValue(buildPayment({ status: 'aprovado', refundFailedAt: new Date().toISOString() })),
+            ...overrides,
+          },
+          whatsAppNotificationService: { sendPaymentConfirmedMessage },
+        });
+        return { ...result, sendPaymentConfirmedMessage };
+      }
+
+      it.each(['cancelado', 'pendente', 'recusado'])('pagamento %s → estorna o pagamento do aviso, não confirma o pedido', async (paymentStatus) => {
+        const { paymentRepository, orderRepository, sendPaymentConfirmedMessage, routes } = setupCancelledCard(paymentStatus);
+        const json = jest.fn();
+
+        await routes['POST /webhooks/mercadopago'].at(-1)!(buildReq('pay-1'), { json, send: jest.fn() });
+
+        expect(paymentRepository.markAsApprovedIfPendingOrCancelled).toHaveBeenCalledWith('o-1');
+        expect(paymentRepository.updateExternalReference).toHaveBeenCalledWith('o-1', 'mp-pay-99');
+        expect(MockedMercadoPagoClient.prototype.refundPayment).toHaveBeenCalledWith('restaurant-token-1', 'mp-pay-99');
+        expect(paymentRepository.markAsRefunded).toHaveBeenCalledWith('o-1');
+        expect(paymentRepository.markAsApproved).not.toHaveBeenCalled();
+        expect(paymentRepository.markAsApprovedIfPending).not.toHaveBeenCalled();
+        expect(orderRepository.updateStatus).not.toHaveBeenCalled();
+        expect(sendPaymentConfirmedMessage).not.toHaveBeenCalled();
+        expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ status: 'cancelado', payment: { method: 'creditCardOnline', status: 'estornado' } }));
+      });
+
+      it('recusado: primeiro passa para cancelado, para a trava aceitar', async () => {
+        const { paymentRepository, routes } = setupCancelledCard('recusado');
+
+        await routes['POST /webhooks/mercadopago'].at(-1)!(buildReq('pay-1'), { json: jest.fn(), send: jest.fn() });
+
+        expect((paymentRepository.markAsCancelledIfPending as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(
+          (paymentRepository.markAsApprovedIfPendingOrCancelled as jest.Mock).mock.invocationCallOrder[0],
+        );
+      });
+
+      it('estorno do cartão falhou → estorno pendente, ainda 200', async () => {
+        jest.spyOn(console, 'error').mockImplementation(() => undefined);
+        MockedMercadoPagoClient.prototype.refundPayment = jest.fn().mockRejectedValue(new Error('401'));
+        const { paymentRepository, routes } = setupCancelledCard('cancelado');
+        const json = jest.fn();
+
+        await routes['POST /webhooks/mercadopago'].at(-1)!(buildReq('pay-1'), { json, send: jest.fn() });
+
+        expect(paymentRepository.markAsRefunded).not.toHaveBeenCalled();
+        expect(paymentRepository.markRefundFailed).toHaveBeenCalledWith('o-1', 'Mercado Pago: 401');
+        expect(json).toHaveBeenCalledWith(200, expect.anything());
+      });
+    });
   });
 
   // specs/0233 — mesma conta Mercado Pago vinculada a mais de uma loja.

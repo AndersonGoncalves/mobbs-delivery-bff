@@ -9,7 +9,8 @@ export type PaymentMethod = 'creditCard' | 'creditCardOnline' | 'debitCard' | 'p
 
 export type OrderStatus = 'aguardandoConfirmacao' | 'confirmado' | 'emPreparo' | 'saiuParaEntrega' | 'entregue' | 'cancelado';
 
-export type PaymentStatus = 'pendente' | 'aprovado' | 'recusado' | 'estornado';
+// specs/0226 REQ-B13 — `cancelado`: pedido cancelado com o Pix ainda não pago.
+export type PaymentStatus = 'pendente' | 'aprovado' | 'recusado' | 'estornado' | 'cancelado';
 
 /**
  * docs/architecture/data-model.md §OrderItemSelection — mesma árvore de `CartItemSelection`
@@ -209,6 +210,10 @@ export interface IOrder {
    * cupom fiscal, `findPendingFiscalPrint`, é calculada ao vivo por `fiscal.status === 'emitido'`,
    * igual ao ticket normal). */
   fiscalPrintStatus?: 'printed';
+  /** specs/0249 S68 (REQ-68) — aviso "PEDIDO #N CANCELADO" já impresso pelo bridge. Só faz sentido em pedido que
+   * já tinha saído na impressora (`autoPrintStatus === 'printed'`) e foi cancelado depois; ausente = aviso ainda
+   * não impresso (a fila é calculada ao vivo, ver `findPendingCancelNoticePrint`). */
+  cancelNoticePrintStatus?: 'printed';
   /**
    * specs/0091-integracao-fiscal-focusnfe REQ-2/REQ-3/REQ-4/REQ-5/REQ-6 — status da emissão do
    * documento fiscal (NFCe/CFe/NFe) via FocusNFe. Ausente = restaurante sem integração fiscal
@@ -303,6 +308,13 @@ export interface IOrderEntregaDelivery {
 
 export type FiscalDocumentStatus = 'pendente' | 'emitido' | 'rejeitado' | 'cancelado';
 
+/** specs/0249 REQ-77 — uma tentativa de emissão rejeitada (motivo da SEFAZ/FocusNFe ou erro técnico). */
+export interface IOrderFiscalRejection {
+  reason: string;
+  /** ISO, mesmo padrão de `emittedAt`. */
+  at: string;
+}
+
 export interface IOrderFiscal {
   status: FiscalDocumentStatus;
   /** Igual a `Order.id` — ver comentário acima. */
@@ -311,6 +323,10 @@ export interface IOrderFiscal {
   documentUrl?: string;
   /** Motivo da rejeição (SEFAZ) ou mensagem de erro técnico, só quando `status === 'rejeitado'`. */
   rejectedReason?: string;
+  /** specs/0249 REQ-77 (QA S77) — histórico das rejeições desta nota, mais antiga primeiro. A reemissão grava o
+   * resultado novo por cima de `status`/`rejectedReason`; sem isto a rejeição anterior sumia do relatório. Mantido
+   * pelo próprio `updateFiscal` (ver `withFiscalRejectionHistory`), nunca pelos chamadores. */
+  rejections?: IOrderFiscalRejection[];
   /** Pedido explícito do usuário (14/11/2026) — gravado quando `status` vira `'emitido'`; a SEFAZ
    * só aceita cancelamento em até 30 minutos a partir deste instante (`FocusNfeApiClient.
    * cancelNfce`) — o front usa pra decidir se mostra "Cancelar nota fiscal" ou não. Nota emitida

@@ -47,6 +47,7 @@ describe('AutoPrintController', () => {
     orderRepository?: Partial<IOrderRepository>;
     restaurantRepository?: Partial<IRestaurantRepository>;
     customerRepository?: Partial<ICustomerRepository>;
+    paymentStatus?: string;
   } = {}) {
     const orderRepository: Partial<IOrderRepository> = {
       findPendingAutoPrint: jest.fn().mockResolvedValue([buildOrder()]),
@@ -54,6 +55,8 @@ describe('AutoPrintController', () => {
       findById: jest.fn().mockResolvedValue(buildOrder()),
       findPendingFiscalPrint: jest.fn().mockResolvedValue([]),
       markFiscalPrinted: jest.fn().mockResolvedValue(undefined),
+      findPendingCancelNoticePrint: jest.fn().mockResolvedValue([]),
+      markCancelNoticePrinted: jest.fn().mockResolvedValue(undefined),
       ...overrides.orderRepository,
     };
     const restaurantRepository: Partial<IRestaurantRepository> = {
@@ -73,6 +76,7 @@ describe('AutoPrintController', () => {
       customerRepository as ICustomerRepository,
       jest.fn(),
       jest.fn(),
+      { findByOrderId: jest.fn().mockResolvedValue(overrides.paymentStatus ? { status: overrides.paymentStatus } : null) } as never,
     ).initializeRoutes(application);
     return { orderRepository, restaurantRepository, customerRepository, routes };
   }
@@ -345,4 +349,67 @@ describe('AutoPrintController', () => {
       expect(orderRepository.findPendingAutoPrint).not.toHaveBeenCalled();
     });
   });
+
+  describe('specs/0249 S68 — fila de avisos de cancelamento', () => {
+    const cancelled = () => buildOrder({
+      id: 'o-51', orderNumber: 51, status: 'cancelado', autoPrintStatus: 'printed',
+      statusHistory: [{ status: 'cancelado', changedAt: '2026-12-04T11:22:30.000Z', reason: 'Cliente desistiu' }],
+    });
+
+    it('lista os avisos pendentes com as linhas prontas, usando a janela da impressão automática', async () => {
+      const { orderRepository, routes } = setup({
+        orderRepository: { findPendingCancelNoticePrint: jest.fn().mockResolvedValue([cancelled()]) },
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ autoPrintMaxAgeMinutes: 7 })) },
+      });
+      const json = jest.fn();
+      await runBridgeChain(routes['GET /restaurants/me/cancel-print-queue/pending'], { restaurantId: 'r-1' }, { json, send: jest.fn() });
+      expect(orderRepository.findPendingCancelNoticePrint).toHaveBeenCalledWith('r-1', 7);
+      const body = json.mock.calls[0][1];
+      expect(body.orders).toHaveLength(1);
+      expect(body.orders[0].orderId).toBe('o-51');
+      expect(body.orders[0].lines.map((line: { text: string }) => line.text)).toContain('PEDIDO #51 CANCELADO');
+    });
+
+    it('com a impressão automática desligada, a fila vem vazia', async () => {
+      const { orderRepository, routes } = setup({
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ autoPrintEnabled: false })) },
+      });
+      const json = jest.fn();
+      await runBridgeChain(routes['GET /restaurants/me/cancel-print-queue/pending'], { restaurantId: 'r-1' }, { json, send: jest.fn() });
+      expect(json).toHaveBeenCalledWith(200, { orders: [] });
+      expect(orderRepository.findPendingCancelNoticePrint).not.toHaveBeenCalled();
+    });
+
+    it('confirmar o aviso impresso marca o pedido (idempotente)', async () => {
+      const { orderRepository, routes } = setup();
+      const send = jest.fn();
+      await runBridgeChain(routes['POST /restaurants/me/cancel-print-queue/:orderId/printed'], { restaurantId: 'r-1', params: { orderId: 'o-51' } }, { json: jest.fn(), send });
+      expect(orderRepository.markCancelNoticePrinted).toHaveBeenCalledWith('o-51', 'r-1');
+      expect(send).toHaveBeenCalledWith(204);
+    });
+  });
+
+  describe('specs/0249 S69 — situação do pagamento no cupom', () => {
+    it('Pix aprovado sai "PAGO ONLINE" na fila automática', async () => {
+      const { routes } = setup({
+        paymentStatus: 'aprovado',
+        orderRepository: { findPendingAutoPrint: jest.fn().mockResolvedValue([buildOrder({ paymentMethod: 'pix', total: 30 })]) },
+      });
+      const json = jest.fn();
+      await runBridgeChain(routes['GET /restaurants/me/print-queue/pending'], { restaurantId: 'r-1' }, { json, send: jest.fn() });
+      const texts = json.mock.calls[0][1].orders[0].lines.map((line: { text: string }) => line.text);
+      expect(texts).toContain('PAGO ONLINE - nao cobrar');
+    });
+
+    it('Pix pendente sai "A COBRAR" na impressão direta', async () => {
+      const { routes } = setup({
+        paymentStatus: 'pendente',
+        orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ paymentMethod: 'pix', total: 30 })) },
+      });
+      const json = jest.fn();
+      await runOperatorChain(routes['GET /restaurants/me/orders/:orderId/receipt-lines'], { restaurantId: 'r-1', params: { orderId: 'o-1' } }, { json, send: jest.fn() });
+      expect(json.mock.calls[0][1].lines.map((line: { text: string }) => line.text)).toContain('A COBRAR: R$30,00');
+    });
+  });
 });
+

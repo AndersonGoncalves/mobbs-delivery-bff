@@ -116,6 +116,7 @@ describe('CustomersSummaryController (specs/0016-clientes-retaguarda)', () => {
       // restaurante pode editar nome/telefone. Cliente do app fica bloqueado (testes da 0229 abaixo).
       findById: jest.fn().mockResolvedValue({ id: 'totem_1', name: 'Maria Silva', email: 'maria@example.com', phone: '5511999990000', document: '12345678901' }),
       findByPhone: jest.fn().mockResolvedValue(null),
+      findAllByPhone: jest.fn().mockResolvedValue([]),
       upsertProfile: jest.fn().mockImplementation(async (id, patch) => ({ id, ...patch })),
       ...overrides.customerRepository,
     };
@@ -241,6 +242,54 @@ describe('CustomersSummaryController (specs/0016-clientes-retaguarda)', () => {
 
     expect(orderRepository.findManyByCustomerAndRestaurant).toHaveBeenCalledWith('cust-1', 'r-1');
     expect(json).toHaveBeenCalledWith(200, [expect.objectContaining({ id: 'ord-1', restaurantId: 'r-1' })]);
+  });
+
+  // specs/0016 REQ-5 (QA B16, 04/12/2026) — a linha soma os cadastros com o mesmo telefone; o detalhe também.
+  it('QA B16: GET .../orders traz os pedidos deste restaurante de todos os cadastros com o mesmo telefone, mais recente primeiro', async () => {
+    const findManyByCustomerAndRestaurant = jest.fn().mockImplementation(async (customerId: string) => (
+      customerId === 'a2'
+        ? [buildOrder({ id: 'ord-50', customerId: 'a2', createdAt: '2026-12-04T11:16:49.000Z' })]
+        : [buildOrder({ id: 'ord-48', customerId: 'a1', createdAt: '2026-12-04T11:06:43.000Z' })]
+    ));
+    const { customerRepository, routes } = setup({
+      orderRepository: { findManyByCustomerAndRestaurant },
+      customerRepository: {
+        findById: jest.fn().mockResolvedValue({ id: 'a2', name: 'QA Fidelidade A', email: '', phone: '5511900004402' }),
+        findAllByPhone: jest.fn().mockResolvedValue([
+          { id: 'a1', name: 'QA Fidelidade A', email: '', phone: '5511900004402' },
+          { id: 'a2', name: 'QA Fidelidade A', email: '', phone: '5511900004402' },
+        ]),
+      },
+    });
+    const json = jest.fn();
+
+    await runOperatorChain(
+      routes['GET /restaurants/me/customers-summary/:customerId/orders'],
+      { restaurantId: 'r-1', params: { customerId: 'a2' } },
+      { json },
+    );
+
+    expect(customerRepository.findAllByPhone).toHaveBeenCalledWith('5511900004402');
+    expect(findManyByCustomerAndRestaurant).toHaveBeenCalledWith('a1', 'r-1');
+    expect(findManyByCustomerAndRestaurant).toHaveBeenCalledWith('a2', 'r-1');
+    expect(findManyByCustomerAndRestaurant).toHaveBeenCalledTimes(2);
+    expect(json).toHaveBeenCalledWith(200, [expect.objectContaining({ id: 'ord-50' }), expect.objectContaining({ id: 'ord-48' })]);
+  });
+
+  it('QA B16: cliente sem telefone continua só com os próprios pedidos', async () => {
+    const { orderRepository, customerRepository, routes } = setup({
+      customerRepository: { findById: jest.fn().mockResolvedValue({ id: 'cust-1', name: 'Sem telefone', email: '' }) },
+    });
+
+    await runOperatorChain(
+      routes['GET /restaurants/me/customers-summary/:customerId/orders'],
+      { restaurantId: 'r-1', params: { customerId: 'cust-1' } },
+      { json: jest.fn() },
+    );
+
+    expect(customerRepository.findAllByPhone).not.toHaveBeenCalled();
+    expect(orderRepository.findManyByCustomerAndRestaurant).toHaveBeenCalledTimes(1);
+    expect(orderRepository.findManyByCustomerAndRestaurant).toHaveBeenCalledWith('cust-1', 'r-1');
   });
 
   // Pedido explícito do usuário (follow-up) — "ver endereços" do cliente, mesmo padrão de "ver

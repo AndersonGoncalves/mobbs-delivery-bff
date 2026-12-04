@@ -1,3 +1,4 @@
+import { toBrasiliaIsoString } from '../../../../shared/utils/brasilia-date-time';
 import { IOrder } from '../../../orders/domain/entities/order.entity';
 import { IOrderRepository } from '../../../orders/domain/repositories/order.repository.interface';
 import { IProductRepository } from '../../../catalog/domain/repositories/product.repository.interface';
@@ -45,6 +46,14 @@ const GENERIC_UNIT = 'UN';
  * resposta de erro esperada (automático: nunca lança, só loga; manual: o controller decide o
  * HTTP status), não a emissão em si.
  */
+/** specs/0249 REQ-76 (QA S76) — código do item na nota (coluna "Cód." do DANFE): o "ID do item no PDV" do produto,
+ * quando cadastrado; sem ele, os 8 primeiros caracteres do id interno (antes ia o UUID inteiro, 36 caracteres, que
+ * quebrava em duas linhas no cupom). */
+export function fiscalItemCode(posId: string | undefined, productId: string): string {
+  const trimmed = posId?.trim();
+  return trimmed ? trimmed : productId.slice(0, 8);
+}
+
 export class FiscalEmissionService {
   constructor(
     private readonly fiscalConfigRepository: IFiscalConfigRepository,
@@ -70,7 +79,7 @@ export class FiscalEmissionService {
       return {
         numero_item: index + 1,
         codigo_ncm: product?.ncmCode || GENERIC_NCM,
-        codigo_produto: item.productId,
+        codigo_produto: fiscalItemCode(product?.posId, item.productId),
         descricao: item.productName,
         quantidade_comercial: item.quantity,
         quantidade_tributavel: item.quantity,
@@ -123,7 +132,9 @@ export class FiscalEmissionService {
       // rejeição "Emissor não habilitado para emissão da NF-e/NFC-e" (SEFAZ 203: "emissor não
       // habilitado... ou o CNPJ informado está incorreto") mesmo com CSC/credenciamento OK.
       cnpj_emitente: cnpjEmitente.replace(/\D/g, ''),
-      data_emissao: new Date().toISOString(),
+      // QA B20 (04/12/2026) — no horário de Brasília com -03:00: em UTC ("…15:42:11Z") a nota e o DANFE
+      // mostravam a emissão 3 horas à frente da venda (o instante era o mesmo, mas a SEFAZ imprime o horário escrito).
+      data_emissao: toBrasiliaIsoString(new Date()),
       // '1' = operação presencial — convenção usada mesmo pra venda por delivery/app quando o
       // documento é NFCe de consumidor final (suposição documentada, `docs/FOCUSNFE.md`).
       presenca_comprador: '1',

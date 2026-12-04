@@ -110,6 +110,21 @@ describe('FiscalEmissionService (specs/0091-integracao-fiscal-focusnfe)', () => 
   }
 
   describe('emitForOrder (REQ-2)', () => {
+    // QA B20 (04/12/2026) — a nota do #65 (12:42 em Brasília) saiu com emissão 15:42 no DANFE.
+    it('QA B20: data_emissao vai no horário de Brasília com -03:00, não em UTC', async () => {
+      jest.useFakeTimers({ now: new Date('2026-12-04T15:42:11.000Z'), doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'clearTimeout'] });
+      try {
+        MockedClient.prototype.emitNfce = jest.fn().mockResolvedValue({ ref: 'o-1', status: 'autorizado' });
+        const { service } = setup();
+
+        await service.emitForOrder(buildOrder());
+
+        expect(MockedClient.prototype.emitNfce).toHaveBeenCalledWith('o-1', expect.objectContaining({ data_emissao: '2026-12-04T12:42:11-03:00' }));
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('AC-2: pedido entregue com config em homologação emite automaticamente (sem precisar do botão de produção)', async () => {
       MockedClient.prototype.emitNfce = jest.fn().mockResolvedValue({ ref: 'o-1', status: 'autorizado', caminho_danfe: '/notas/o-1.html' });
       const { service, orderRepository } = setup();
@@ -359,6 +374,33 @@ describe('FiscalEmissionService (specs/0091-integracao-fiscal-focusnfe)', () => 
       expect(input.items[0].unidade_tributavel).toBe('KG');
       const deliveryFeeItem = input.items.find((item: { codigo_produto: string }) => item.codigo_produto === 'TAXA-ENTREGA');
       expect(deliveryFeeItem.unidade_comercial).toBe('UN');
+    });
+
+    it('0249 S76: código do item é o "ID do item no PDV" quando cadastrado', async () => {
+      MockedClient.prototype.emitNfce = jest.fn().mockResolvedValue({ ref: 'o-1', status: 'autorizado' });
+      const productId = '11b120ea-76b8-4c2d-9e3f-0123456789ab';
+      const { service } = setup({
+        productRepository: { listByRestaurant: jest.fn().mockResolvedValue([buildProduct({ id: productId, posId: ' PZ-01 ' })]) },
+      });
+
+      await service.emitForOrder(buildOrder({ items: [{ id: 'i-1', productId, productName: 'Pizza', quantity: 1, unitPrice: 30 }] }));
+
+      const [, input] = MockedClient.prototype.emitNfce.mock.calls[0];
+      expect(input.items[0].codigo_produto).toBe('PZ-01');
+      expect(input.items.find((item: { descricao: string }) => item.descricao === 'Taxa de entrega').codigo_produto).toBe('TAXA-ENTREGA');
+    });
+
+    it('0249 S76: sem "ID do item no PDV", o código são os 8 primeiros caracteres do id (nunca o UUID inteiro)', async () => {
+      MockedClient.prototype.emitNfce = jest.fn().mockResolvedValue({ ref: 'o-1', status: 'autorizado' });
+      const productId = '11b120ea-76b8-4c2d-9e3f-0123456789ab';
+      const { service } = setup({
+        productRepository: { listByRestaurant: jest.fn().mockResolvedValue([buildProduct({ id: productId, posId: '   ' })]) },
+      });
+
+      await service.emitForOrder(buildOrder({ items: [{ id: 'i-1', productId, productName: 'Pizza', quantity: 1, unitPrice: 30 }] }));
+
+      const [, input] = MockedClient.prototype.emitNfce.mock.calls[0];
+      expect(input.items[0].codigo_produto).toBe('11b120ea');
     });
 
     it('AC-3/REQ-4: rejeição da FocusNFe grava status "rejeitado" com o motivo, sem lançar', async () => {

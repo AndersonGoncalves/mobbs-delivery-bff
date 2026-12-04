@@ -10,6 +10,7 @@ import {
   resolveGroup,
   resolveOptionLinkedProduct,
   resolveOptionLinkedRawMaterial,
+  splitClearedFiscalCodes,
   syncPrimaryImage,
 } from './product.mongoose.repository';
 
@@ -557,5 +558,44 @@ describe('ProductMongooseRepository.findManyByIds (specs/0207-dados-fiscais-cada
     const [product] = await repository.findManyByIds(['p-1']);
 
     expect(product.unit).toBe('KG');
+  });
+});
+
+// specs/0207 T023 (QA B21, 04/12/2026) — NCM apagado no cadastro voltava com o código antigo.
+describe('QA B21: NCM, CEST e GTIN apagados', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it('splitClearedFiscalCodes: vazio (ou só espaços) sai do $set e vai pro $unset; preenchido fica', () => {
+    expect(splitClearedFiscalCodes({ name: 'Brigadeiro', ncmCode: '', cestCode: '  ', gtin: '7891234567895' })).toEqual({
+      set: { name: 'Brigadeiro', gtin: '7891234567895' },
+      unset: { ncmCode: '', cestCode: '' },
+    });
+  });
+
+  it('update com ncmCode vazio remove o campo do produto ($unset), sem mexer no resto', async () => {
+    const findByIdAndUpdate = jest.spyOn(ProductModel, 'findByIdAndUpdate').mockReturnValue({
+      lean: () => Promise.resolve({ _id: 'p-1', restaurantId: 'r-1', name: 'Brigadeiro', price: 5, additionalGroups: [] }),
+    } as never);
+    const repository = new ProductMongooseRepository({} as IPromotionRepository);
+
+    await repository.update('p-1', { name: 'Brigadeiro', ncmCode: '' });
+
+    const [, update] = findByIdAndUpdate.mock.calls[0] as unknown as [string, { $set: Record<string, unknown>; $unset?: Record<string, unknown> }];
+    expect(update.$unset).toEqual({ ncmCode: '' });
+    expect(update.$set).not.toHaveProperty('ncmCode');
+    expect(update.$set).toMatchObject({ name: 'Brigadeiro' });
+  });
+
+  it('update sem campo fiscal vazio não manda $unset', async () => {
+    const findByIdAndUpdate = jest.spyOn(ProductModel, 'findByIdAndUpdate').mockReturnValue({
+      lean: () => Promise.resolve({ _id: 'p-1', restaurantId: 'r-1', name: 'Brigadeiro', price: 5, additionalGroups: [] }),
+    } as never);
+    const repository = new ProductMongooseRepository({} as IPromotionRepository);
+
+    await repository.update('p-1', { ncmCode: '21069090' });
+
+    const [, update] = findByIdAndUpdate.mock.calls[0] as unknown as [string, Record<string, unknown>];
+    expect(update).not.toHaveProperty('$unset');
+    expect(update).toMatchObject({ $set: { ncmCode: '21069090' } });
   });
 });

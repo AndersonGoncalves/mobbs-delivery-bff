@@ -1,4 +1,4 @@
-import { buildUploadKey } from './build-upload-key';
+import { buildUploadKey, THUMBNAIL_KINDS, thumbnailKeyFor } from './build-upload-key';
 
 describe('buildUploadKey', () => {
   it('logo: caminho fixo, sem UUID', () => {
@@ -49,5 +49,17 @@ describe('buildUploadKey', () => {
     const key1 = buildUploadKey('product', 'r-1', 'a.png');
     const key2 = buildUploadKey('product', 'r-1', 'a.png');
     expect(key1).not.toBe(key2);
+  });
+});
+
+describe('thumbnailKeyFor (specs/0249 S04)', () => {
+  it('coloca a miniatura em thumbs/ com o mesmo nome', () => {
+    expect(thumbnailKeyFor('restaurants/r-1/products/abc.jpg')).toBe('restaurants/r-1/products/thumbs/abc.jpg');
+    expect(thumbnailKeyFor('app-imagens/brigadeiro.jpeg')).toBe('app-imagens/thumbs/brigadeiro.jpeg');
+  });
+
+  it('só foto de produto ganha miniatura', () => {
+    expect(THUMBNAIL_KINDS.has('product')).toBe(true);
+    expect(THUMBNAIL_KINDS.has('logo')).toBe(false);
   });
 });

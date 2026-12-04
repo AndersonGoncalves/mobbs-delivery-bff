@@ -1,6 +1,7 @@
 import { IOrder, PaymentMethod } from '../../orders/domain/entities/order.entity';
 import { IRestaurant } from '../../restaurants/domain/entities/restaurant.entity';
 import { ICustomer } from '../../customers/domain/entities/customer.entity';
+import { formatBrasiliaDateTime } from '../../../shared/utils/brasilia-date-time';
 import { stripAccents } from '../../../shared/utils/strip-accents';
 import { ReceiptLine } from './build-receipt-lines';
 
@@ -8,10 +9,9 @@ function money(value: number): string {
   return `R$${value.toFixed(2).replace('.', ',')}`;
 }
 
+/** QA B20 (04/12/2026) — no horário de Brasília (o servidor roda em UTC: saía 3 horas à frente). */
 function formatOrderDateTime(iso: string): string {
-  const date = new Date(iso);
-  const pad = (value: number) => String(value).padStart(2, '0');
-  return `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+  return formatBrasiliaDateTime(iso, { seconds: true });
 }
 
 /** Chave de acesso da NFCe é impressa em 11 grupos de 4 dígitos, convenção padrão do DANFCE

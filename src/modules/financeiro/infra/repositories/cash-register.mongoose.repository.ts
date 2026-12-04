@@ -233,6 +233,8 @@ export class CashRegisterMongooseRepository implements ICashRegisterRepository {
         orderId: input.orderId,
         paymentMethod: input.paymentMethod,
         paymentId: input.paymentId,
+        // QA B17 — reconstrução grava o horário da venda (o `timestamps` do Mongoose só preenche quando ausente).
+        ...(input.createdAt ? { createdAt: input.createdAt } : {}),
       });
       return toMovementEntity(doc.toObject() as MovementLeanDocument);
     } catch (error) {

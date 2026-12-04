@@ -1,3 +1,4 @@
+import { BRASILIA_TIME_ZONE } from '../../../shared/utils/brasilia-date-time';
 import { IOrder } from '../../orders/domain/entities/order.entity';
 import { buildPaymentBlock, buildRepeatOrderLink, buildTrackingLink, formatCurrency, paymentMethodLabel, renderItem } from './whatsapp-message-helpers';
 
@@ -44,7 +45,7 @@ export function buildMessagePlaceholders(input: MessagePlaceholdersInput): Recor
     subtotal: formatCurrency(order.subtotal),
     enderecoEntrega,
     taxaEntrega: formatCurrency(order.deliveryFee),
-    previsaoEntrega: order.estimatedDeliveryAt ? new Date(order.estimatedDeliveryAt).toLocaleString('pt-BR') : '',
+    previsaoEntrega: order.estimatedDeliveryAt ? new Date(order.estimatedDeliveryAt).toLocaleString('pt-BR', { timeZone: BRASILIA_TIME_ZONE }) : '',
     desconto: order.discount > 0 ? `-${formatCurrency(order.discount)}` : '',
     total: formatCurrency(order.total),
     tipoPedido: ORDER_TYPE_LABELS[order.orderType],

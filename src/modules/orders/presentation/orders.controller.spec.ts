@@ -396,6 +396,8 @@ describe('OrdersController', () => {
       // specs/0101-integracao-asaas (fase 2).
       setAsaasCheckoutDetails: jest.fn().mockImplementation(async (orderId, data) => ({ ...buildPayment({ orderId }), ...data })),
       markAsRefunded: jest.fn().mockImplementation(async (orderId) => ({ ...buildPayment({ orderId }), status: 'estornado' })),
+      // specs/0226 REQ-B13.
+      markAsCancelledIfPending: jest.fn().mockResolvedValue(null),
       ...overrides.paymentRepository,
     };
     const couponRepository: Partial<ICouponRepository> = {
@@ -3544,6 +3546,45 @@ describe('OrdersController', () => {
       expect(payload.checkoutUrl).toBeUndefined();
     });
 
+    it.each(['pendente', 'recusado'])('specs/0249 S75: GET /orders/:id de pedido CANCELADO não expõe checkoutUrl (cartão %s)', async (status) => {
+      const { routes } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ paymentMethod: 'creditCardOnline', status: 'cancelado' })) },
+        paymentRepository: { findByOrderId: jest.fn().mockResolvedValue(buildPayment({ method: 'creditCardOnline', status, checkoutUrl: 'https://www.mercadopago.com.br/checkout/v1/redirect?pref_id=pref-1' })) },
+      });
+      const json = jest.fn();
+
+      await runAuthenticatedChain(routes['GET /orders/:id'], { params: { id: 'o-1' }, user: { uid: 'customer-1' } }, { json });
+
+      const [, payload] = json.mock.calls[0] as [number, Record<string, unknown>];
+      expect(payload.checkoutUrl).toBeUndefined();
+    });
+
+    it('specs/0249 S75: cancelar pela retaguarda pedido com cartão do Mercado Pago ainda não pago → pagamento cancelado', async () => {
+      const { paymentRepository, routes } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ paymentMethod: 'creditCardOnline' })) },
+        paymentRepository: { findByOrderId: jest.fn().mockResolvedValue(buildPayment({ method: 'creditCardOnline', provider: 'mercadopago', status: 'pendente' })) },
+      });
+
+      await runOperatorChain(
+        routes['PATCH /restaurants/me/orders/:id/cancel'],
+        { restaurantId: 'r-1', params: { id: 'o-1' }, body: { reason: 'Sem entregador' } },
+        { json: jest.fn() },
+      );
+
+      expect(paymentRepository.markAsCancelledIfPending).toHaveBeenCalledWith('o-1');
+    });
+
+    it('specs/0249 S75: cartão do Asaas pendente num pedido cancelado não é mexido', async () => {
+      const { paymentRepository, routes } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ paymentMethod: 'creditCardOnline' })) },
+        paymentRepository: { findByOrderId: jest.fn().mockResolvedValue(buildPayment({ method: 'creditCardOnline', provider: 'asaas', status: 'pendente' })) },
+      });
+
+      await runAuthenticatedChain(routes['PATCH /orders/:id/cancel'], { params: { id: 'o-1' }, user: { uid: 'customer-1' } }, { json: jest.fn() });
+
+      expect(paymentRepository.markAsCancelledIfPending).not.toHaveBeenCalled();
+    });
+
     it('AC-6/REQ-7: PATCH /orders/:id/cancel: cartão online já aprovado dispara estorno e marca o Payment como estornado', async () => {
       const { paymentRepository, routes } = setup({
         orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ paymentMethod: 'creditCardOnline' })) },
@@ -4374,6 +4415,83 @@ describe('OrdersController', () => {
       expect(json).toHaveBeenCalledWith(200, expect.anything());
       expect(paymentRepository.markAsRefunded).not.toHaveBeenCalled();
       expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('resolver manualmente'), expect.any(Error));
+    });
+
+    // specs/0226 REQ-B12 (achado no QA em hml, 04/12/2026, pedido #61 da pizzaria).
+    it('AC-B12: PATCH .../payment/confirm rejeita (409) Pix pendente de pedido cancelado', async () => {
+      const { paymentRepository, whatsAppNotificationService, routes } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ paymentMethod: 'pix', status: 'cancelado' })) },
+        paymentRepository: { findByOrderId: jest.fn().mockResolvedValue(buildPayment({ method: 'pix', provider: 'mercadopago', status: 'pendente' })) },
+      });
+
+      await expect(
+        runOperatorChain(
+          routes['PATCH /restaurants/me/orders/:id/payment/confirm'],
+          { restaurantId: 'r-1', params: { id: 'o-1' } },
+          { json: jest.fn() },
+        ),
+      ).rejects.toMatchObject({ statusCode: 409 });
+      expect(paymentRepository.markAsApproved).not.toHaveBeenCalled();
+      expect(whatsAppNotificationService.sendPaymentConfirmedMessage).not.toHaveBeenCalled();
+    });
+
+    it('AC-B13: cancelar pela retaguarda pedido com Pix pendente → cobrança cancelada no Mercado Pago e pagamento cancelado', async () => {
+      const { paymentRepository, routes } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ paymentMethod: 'pix' })) },
+        paymentRepository: { findByOrderId: jest.fn().mockResolvedValue(buildPayment({ method: 'pix', provider: 'mercadopago', status: 'pendente', externalReference: 'ORD01ABC' })) },
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ mercadoPagoAccessToken: 'token-restaurante' })) },
+      });
+
+      await runOperatorChain(
+        routes['PATCH /restaurants/me/orders/:id/cancel'],
+        { restaurantId: 'r-1', params: { id: 'o-1' }, body: { reason: 'Cliente desistiu' } },
+        { json: jest.fn() },
+      );
+
+      expect(MockedMercadoPagoClient.prototype.cancelOrder).toHaveBeenCalledWith('token-restaurante', 'ORD01ABC');
+      expect(paymentRepository.markAsCancelledIfPending).toHaveBeenCalledWith('o-1');
+      // a cobrança é cancelada antes (ela procura o pagamento ainda pendente)
+      expect((MockedMercadoPagoClient.prototype.cancelOrder as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(
+        (paymentRepository.markAsCancelledIfPending as jest.Mock).mock.invocationCallOrder[0],
+      );
+    });
+
+    it('AC-B13: cliente cancela pedido com Pix da chave manual pendente → pagamento cancelado', async () => {
+      const { paymentRepository, routes } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ paymentMethod: 'pix' })) },
+        paymentRepository: { findByOrderId: jest.fn().mockResolvedValue(buildPayment({ method: 'pix', status: 'pendente' })) },
+      });
+
+      await runAuthenticatedChain(routes['PATCH /orders/:id/cancel'], { params: { id: 'o-1' }, user: { uid: 'customer-1' } }, { json: jest.fn() });
+
+      expect(paymentRepository.markAsCancelledIfPending).toHaveBeenCalledWith('o-1');
+    });
+
+    it('AC-B13: pedido em dinheiro cancelado → pagamento não é mexido', async () => {
+      const { paymentRepository, routes } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ paymentMethod: 'cash' })) },
+      });
+
+      await runAuthenticatedChain(routes['PATCH /orders/:id/cancel'], { params: { id: 'o-1' }, user: { uid: 'customer-1' } }, { json: jest.fn() });
+
+      expect(paymentRepository.markAsCancelledIfPending).not.toHaveBeenCalled();
+    });
+
+    it('AC-B13: falha ao marcar o pagamento como cancelado é logada e não desfaz o cancelamento', async () => {
+      const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { routes } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ paymentMethod: 'pix' })) },
+        paymentRepository: {
+          findByOrderId: jest.fn().mockResolvedValue(buildPayment({ method: 'pix', status: 'pendente' })),
+          markAsCancelledIfPending: jest.fn().mockRejectedValue(new Error('mongo fora')),
+        },
+      });
+      const json = jest.fn();
+
+      await runAuthenticatedChain(routes['PATCH /orders/:id/cancel'], { params: { id: 'o-1' }, user: { uid: 'customer-1' } }, { json });
+
+      expect(json).toHaveBeenCalledWith(200, expect.anything());
+      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('Pix pendente'), expect.any(Error));
     });
   });
 

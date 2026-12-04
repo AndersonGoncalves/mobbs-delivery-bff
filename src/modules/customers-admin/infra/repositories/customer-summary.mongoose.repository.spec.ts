@@ -129,3 +129,40 @@ describe('CustomerSummaryMongooseRepository — cancelado fora dos totais (QA B1
     });
   });
 });
+
+// specs/0016 REQ-5 (QA B16, 04/12/2026) — mesmo telefone em vários cadastros vira uma linha só. O mock de `aggregate`
+// não executa o pipeline (a agregação foi conferida num Mongo real descartável, ver tasks.md T015); aqui só o contrato.
+describe('QA B16: uma linha por telefone', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it('listByRestaurantPage agrupa por telefone depois de combinar pedidos e cadastro manual, e devolve os ids juntados', async () => {
+    const aggregateSpy = jest.spyOn(OrderModel, 'aggregate').mockResolvedValue([
+      {
+        items: [{ customerId: 'a2', customerIds: ['a2', 'a1'], name: 'QA Fidelidade A', phone: '5511900004402', totalOrders: 3, totalSpent: 126, lastOrderAt: new Date('2026-12-04T11:16:49.000Z') }],
+        totalCount: [{ count: 1 }],
+      },
+    ] as never);
+
+    const result = await new CustomerSummaryMongooseRepository().listByRestaurantPage('r-1', { skip: 0, limit: 25 });
+
+    const pipeline = aggregateSpy.mock.calls[0][0] as unknown as Array<Record<string, { _id?: unknown }>>;
+    const unionIndex = pipeline.findIndex((stage) => '$unionWith' in stage);
+    const phoneGroupIndex = pipeline.findIndex((stage) => '$group' in stage && JSON.stringify(stage.$group._id).includes('tel:'));
+    expect(phoneGroupIndex).toBeGreaterThan(unionIndex);
+    expect(result.items[0]).toMatchObject({ customerId: 'a2', mergedCustomerIds: ['a2', 'a1'], totalOrders: 3, totalSpent: 126 });
+  });
+
+  it('listByRestaurant: cadastro manual com o telefone de quem já pediu entra na mesma linha, não numa nova', async () => {
+    jest.spyOn(OrderModel, 'aggregate').mockResolvedValue([
+      { customerId: 'a2', customerIds: ['a2'], totalOrders: 2, totalSpent: 120, lastOrderAt: new Date('2026-12-04T11:16:49.000Z'), customer: { name: 'QA Fidelidade A', phone: '5511900004402' } },
+    ] as never);
+    jest.spyOn(CustomerModel, 'find').mockReturnValue({
+      lean: () => Promise.resolve([{ _id: 'm1', name: 'Manual', phone: '5511900004402' }, { _id: 'm2', name: 'Outro', phone: '5585900000000' }]),
+    } as never);
+
+    const result = await new CustomerSummaryMongooseRepository().listByRestaurant('r-1');
+
+    expect(result.map((row) => row.customerId)).toEqual(['a2', 'm2']);
+    expect(result[0].mergedCustomerIds).toEqual(['a2', 'm1']);
+  });
+});

@@ -5,9 +5,12 @@ import { BaseRouter } from '../../../shared/router/base.router';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
 import { requireOperatorRole } from '../../../shared/http/require-operator-role.middleware';
 import { ICustomerRepository } from '../../customers/domain/repositories/customer.repository.interface';
+import { IOrder } from '../../orders/domain/entities/order.entity';
 import { IOrderRepository } from '../../orders/domain/repositories/order.repository.interface';
+import { IPaymentRepository } from '../../orders/domain/repositories/payment.repository.interface';
 import { IRestaurantRepository } from '../../restaurants/domain/repositories/restaurant.repository.interface';
-import { buildReceiptLines } from '../domain/build-receipt-lines';
+import { buildReceiptLines, ReceiptPaymentStatus } from '../domain/build-receipt-lines';
+import { buildCancelNoticeLines } from '../domain/build-cancel-notice-lines';
 import { buildFiscalReceiptLines } from '../domain/build-fiscal-receipt-lines';
 import { recordAudit } from '../../audit-log/domain/audit-recorder';
 import { computeAutoPrintHealth, countLatePendingOrders } from '../domain/compute-auto-print-health';
@@ -33,6 +36,9 @@ export class AutoPrintController extends BaseRouter {
     private readonly customerRepository: ICustomerRepository,
     private readonly printApiKeyMiddleware: AsyncHandler,
     private readonly restaurantOperatorMiddleware: AsyncHandler,
+    /** specs/0249 S69 — situação do pagamento online no cupom ("PAGO ONLINE" / "A COBRAR"). Opcional: sem ele, o cupom
+     * diz "A COBRAR" (o seguro é cobrar a mais do que deixar de avisar). */
+    private readonly paymentRepository?: Pick<IPaymentRepository, 'findByOrderId'>,
   ) {
     super();
   }
@@ -71,7 +77,7 @@ export class AutoPrintController extends BaseRouter {
       const pending = await Promise.all(
         orders.map(async (order) => {
           const customer = await this.customerRepository.findById(order.customerId);
-          return { orderId: order.id, lines: buildReceiptLines(order, restaurant!, customer) };
+          return { orderId: order.id, lines: buildReceiptLines(order, restaurant!, customer, await this.paymentStatusOf(order)) };
         }),
       );
 
@@ -150,6 +156,24 @@ export class AutoPrintController extends BaseRouter {
       res.send(204);
     });
 
+    // specs/0249 S68 (REQ-68) — avisos de cancelamento de pedidos que já tinham saído na impressora. Mesmo switch e
+    // mesma janela das outras filas; bridge antiga (sem esta fila) simplesmente não consulta.
+    application.get('/restaurants/me/cancel-print-queue/pending', ...bridgeAuthenticated, async (req: Request, res: Response) => {
+      const restaurant = await this.restaurantRepository.findById(req.restaurantId!);
+      if (!restaurant!.autoPrintEnabled) {
+        res.json(200, { orders: [] });
+        return;
+      }
+      const orders = await this.orderRepository.findPendingCancelNoticePrint(req.restaurantId!, restaurant!.autoPrintMaxAgeMinutes ?? 5);
+      res.json(200, { orders: orders.map((order) => ({ orderId: order.id, lines: buildCancelNoticeLines(order, restaurant!) })) });
+    });
+
+    // specs/0249 S68 — idempotente, mesmo padrão de `/print-queue/:orderId/printed`.
+    application.post('/restaurants/me/cancel-print-queue/:orderId/printed', ...bridgeAuthenticated, async (req: Request, res: Response) => {
+      await this.orderRepository.markCancelNoticePrinted(req.params.orderId, req.restaurantId!);
+      res.send(204);
+    });
+
     // REQ-6/REQ-7 — regenerar invalida a chave anterior (a antiga simplesmente não casa mais com
     // nenhum restaurante em `findByAutoPrintApiKey`).
     application.post('/restaurants/me/auto-print/regenerate-key', ...operatorAuthenticated, async (req: Request, res: Response) => {
@@ -178,8 +202,14 @@ export class AutoPrintController extends BaseRouter {
 
       const restaurant = await this.restaurantRepository.findById(req.restaurantId!);
       const customer = await this.customerRepository.findById(order.customerId);
-      res.json(200, { lines: buildReceiptLines(order, restaurant!, customer) });
+      res.json(200, { lines: buildReceiptLines(order, restaurant!, customer, await this.paymentStatusOf(order)) });
     });
+  }
+
+  /** specs/0249 S69 — só delivery/retirada usam (mesa/balcão já imprime "Pago (forma): R$"). */
+  private async paymentStatusOf(order: IOrder): Promise<ReceiptPaymentStatus> {
+    if (order.orderType === 'table' || !this.paymentRepository) return undefined;
+    return (await this.paymentRepository.findByOrderId(order.id))?.status;
   }
 
   private async touchPoll(restaurantId: string): Promise<void> {

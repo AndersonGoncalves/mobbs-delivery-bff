@@ -219,7 +219,11 @@ export class CustomersSummaryController extends BaseRouter {
       '/restaurants/me/customers-summary/:customerId/orders',
       ...authenticated,
       async (req: Request, res: Response) => {
-        const orders = await this.orderRepository.findManyByCustomerAndRestaurant(req.params.customerId, req.restaurantId!);
+        // specs/0016 REQ-5 (QA B16) — a linha da lista soma os cadastros com o mesmo telefone; o detalhe mostra os
+        // pedidos de todos eles (sempre só os deste restaurante), senão não bateria com os totais.
+        const customerIds = await this.samePhoneCustomerIds(req.params.customerId);
+        const lists = await Promise.all(customerIds.map((id) => this.orderRepository.findManyByCustomerAndRestaurant(id, req.restaurantId!)));
+        const orders = lists.flat().sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
         res.json(200, orders);
       },
     );
@@ -304,6 +308,15 @@ export class CustomersSummaryController extends BaseRouter {
    * também pode ser editado — as rotas de leitura acima não cobrem esse caso (só checam
    * `findManyByCustomerAndRestaurant`), comportamento pré-existente não alterado aqui.
    */
+  /** specs/0016 REQ-5 (QA B16) — o próprio cadastro e os outros com o mesmo telefone. */
+  private async samePhoneCustomerIds(customerId: string): Promise<string[]> {
+    const customer = await this.customerRepository.findById(customerId);
+    const phone = customer?.phone?.trim();
+    if (!phone) return [customerId];
+    const samePhone = await this.customerRepository.findAllByPhone(phone);
+    return [...new Set([customerId, ...samePhone.map((other) => other.id)])];
+  }
+
   private async ensureCustomerBelongsToRestaurant(customerId: string, restaurantId: string): Promise<ICustomer> {
     return (await this.ensureCanManageCustomer(customerId, restaurantId)).customer;
   }
