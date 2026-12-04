@@ -1,6 +1,7 @@
 import { ICustomer } from '../../customers/domain/entities/customer.entity';
 import { IOrder, IOrderItemSelection, PaymentMethod } from '../../orders/domain/entities/order.entity';
 import { IRestaurant } from '../../restaurants/domain/entities/restaurant.entity';
+import { formatBrasiliaDateTime } from '../../../shared/utils/brasilia-date-time';
 import { stripAccents } from '../../../shared/utils/strip-accents';
 
 export interface ReceiptLine {
@@ -51,10 +52,9 @@ function money(value: number): string {
   return `R$${value.toFixed(2).replace('.', ',')}`;
 }
 
+/** QA B15 (04/12/2026) — no horário de Brasília (o servidor roda em UTC: saía 3 horas à frente). */
 function formatOrderDateTime(iso: string): string {
-  const date = new Date(iso);
-  const pad = (value: number) => String(value).padStart(2, '0');
-  return `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  return formatBrasiliaDateTime(iso);
 }
 
 /** Pedido explícito do usuário (17/11/2026) — valor em dinheiro do ajuste manual de mesa/balcão

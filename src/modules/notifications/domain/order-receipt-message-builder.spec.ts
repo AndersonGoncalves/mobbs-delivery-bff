@@ -194,6 +194,8 @@ describe('buildOrderReceiptMessage — template editável (specs/0069)', () => {
     const message = buildOrderReceiptMessage(buildInput({ order: buildOrder({ estimatedDeliveryAt: '2026-09-25T20:30:00.000Z' }) }));
 
     expect(message).toContain('Previsão:');
+    // QA B15 — horário de Brasília mesmo com o servidor em UTC (20:30 UTC = 17:30).
+    expect(message).toContain('25/09/2026, 17:30:00');
   });
 
   // specs/0089-observacao-pedido-whatsapp-historico

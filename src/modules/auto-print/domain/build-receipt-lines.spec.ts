@@ -36,6 +36,13 @@ function buildCustomer(overrides: Partial<ICustomer> = {}): ICustomer {
 }
 
 describe('buildReceiptLines (specs/0139-impressao-automatica-bridge)', () => {
+  // QA B15 (04/12/2026) — servidor em UTC: o balcão das 07:30 saía "10:30" no cupom.
+  it('QA B15: horário do pedido sai no horário de Brasília, não no fuso do servidor', () => {
+    const lines = buildReceiptLines(buildOrder({ createdAt: '2026-12-04T10:30:00.000Z' }), buildRestaurant(), buildCustomer());
+
+    expect(lines.map((line) => line.text)).toContain('Horario: 04/12/2026 07:30');
+  });
+
   it('reproduz o cabeçalho, ID/horário/tipo e totais sem acento, igual a OrderPrintArea.tsx', () => {
     const lines = buildReceiptLines(buildOrder(), buildRestaurant(), buildCustomer());
     const texts = lines.map((line) => line.text);
