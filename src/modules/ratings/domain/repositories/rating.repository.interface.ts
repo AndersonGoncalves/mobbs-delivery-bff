@@ -30,6 +30,9 @@ export interface IRatingRepository {
    * pelo controller, nunca perdido em `Restaurant.rating`/`Restaurant.ratingCount`. */
   getStats(restaurantId: string): Promise<RatingStats>;
 
+  /** specs/0249 S55 — o cliente já avaliou este restaurante (o app esconde o botão "Avaliar"). */
+  existsByCustomer(restaurantId: string, customerId: string): Promise<boolean>;
+
   /**
    * specs/0078-resposta-restaurante-avaliacoes REQ-2/REQ-3 — `findOneAndUpdate({ _id: id,
    * restaurantId })` num só passo (garante o isolamento multi-tenant sem uma query extra pra

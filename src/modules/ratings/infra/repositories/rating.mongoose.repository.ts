@@ -57,6 +57,10 @@ export class RatingMongooseRepository implements IRatingRepository {
     return { average: Math.round(result.average * 10) / 10, count: result.count };
   }
 
+  async existsByCustomer(restaurantId: string, customerId: string): Promise<boolean> {
+    return (await RatingModel.exists({ restaurantId, customerId })) !== null;
+  }
+
   async reply(id: string, restaurantId: string, text: string): Promise<IRating | null> {
     const doc = await RatingModel.findOneAndUpdate(
       { _id: id, restaurantId },

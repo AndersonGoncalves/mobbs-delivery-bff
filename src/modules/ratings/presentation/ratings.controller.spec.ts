@@ -61,6 +61,7 @@ function setup(overrides: {
     upsert: jest.fn().mockResolvedValue({ id: 'rt-1', restaurantId: 'r-1', customerId: 'cu-1', score: 5, createdAt: new Date(), updatedAt: new Date() }),
     getStats: jest.fn().mockResolvedValue({ average: 5, count: 1 }),
     findManyByRestaurant: jest.fn().mockResolvedValue({ items: [], total: 0 }),
+    existsByCustomer: jest.fn().mockResolvedValue(false),
     reply: jest.fn().mockResolvedValue({
       id: 'rt-1',
       restaurantId: 'r-1',
@@ -179,7 +180,7 @@ describe('RatingsController', () => {
         { json },
       );
 
-      expect(json).toHaveBeenCalledWith(200, { canRate: true });
+      expect(json).toHaveBeenCalledWith(200, { canRate: true, hasRated: false });
     });
 
     it('AC-8: devolve canRate=false sem pedido entregue', async () => {
@@ -192,7 +193,22 @@ describe('RatingsController', () => {
         { json },
       );
 
-      expect(json).toHaveBeenCalledWith(200, { canRate: false });
+      expect(json).toHaveBeenCalledWith(200, { canRate: false, hasRated: false });
+    });
+
+    it('specs/0249 S55: devolve hasRated=true quando o cliente já avaliou o restaurante', async () => {
+      const existsByCustomer = jest.fn().mockResolvedValue(true);
+      const { routes } = setup({ ratingRepository: { existsByCustomer } });
+      const json = jest.fn();
+
+      await runAuthenticatedChain(
+        routes['GET /restaurants/:id/ratings/eligibility'],
+        { params: { id: 'r-1' }, user: { uid: 'cu-1' } },
+        { json },
+      );
+
+      expect(existsByCustomer).toHaveBeenCalledWith('r-1', 'cu-1');
+      expect(json).toHaveBeenCalledWith(200, { canRate: true, hasRated: true });
     });
 
     it('lança 404 quando o restaurante não existe', async () => {

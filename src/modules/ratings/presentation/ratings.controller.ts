@@ -74,8 +74,12 @@ export class RatingsController extends BaseRouter {
       this.render(restaurant);
 
       const customerId = req.user!.uid;
-      const canRate = await this.orderRepository.hasDeliveredOrder(customerId, req.params.id);
-      res.json(200, { canRate });
+      // specs/0249 S55 — `hasRated`: o app esconde o "Avaliar" do pedido entregue depois de avaliado.
+      const [canRate, hasRated] = await Promise.all([
+        this.orderRepository.hasDeliveredOrder(customerId, req.params.id),
+        this.ratingRepository.existsByCustomer(req.params.id, customerId),
+      ]);
+      res.json(200, { canRate, hasRated });
     });
 
     // specs/0078-resposta-restaurante-avaliacoes REQ-2/REQ-3/AC-1/AC-2/AC-3.
