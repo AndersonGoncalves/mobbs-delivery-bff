@@ -219,6 +219,10 @@ export interface IOrderRepository {
    */
   hasDeliveredOrder(customerId: string, restaurantId: string): Promise<boolean>;
 
+  /** specs/0249 S54 — número do último pedido `entregue` do cliente no restaurante (o que motivou a
+   * avaliação); `undefined` sem pedido entregue. */
+  findLastDeliveredOrderNumber(customerId: string, restaurantId: string): Promise<number | undefined>;
+
   /**
    * specs/0032-ajustes-diversos-rating-taxa-entrega REQ-1 — ids distintos de produto já
    * comprados (pedido `entregue`) por este cliente, neste restaurante — decide o badge "Peça

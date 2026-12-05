@@ -670,6 +670,14 @@ export class OrderMongooseRepository implements IOrderRepository {
     return count > 0;
   }
 
+  async findLastDeliveredOrderNumber(customerId: string, restaurantId: string): Promise<number | undefined> {
+    const doc = await OrderModel.findOne({ customerId, restaurantId, status: 'entregue' })
+      .sort({ createdAt: -1 })
+      .select({ orderNumber: 1 })
+      .lean<{ orderNumber?: number }>();
+    return doc?.orderNumber;
+  }
+
   async getPurchasedProductIds(customerId: string, restaurantId: string): Promise<string[]> {
     const results = await OrderModel.aggregate<{ _id: string }>([
       { $match: { customerId, restaurantId, status: 'entregue' } },

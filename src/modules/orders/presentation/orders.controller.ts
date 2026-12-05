@@ -47,6 +47,7 @@ import { resolveInitialOrderStatus } from '../domain/resolve-initial-order-statu
 import { isPaidBeforeDelivery } from '../domain/is-paid-before-delivery';
 import { resolveOrderItemLinkedProducts } from '../domain/resolve-order-item-linked-products';
 import { assertCashChangeCoversTotal } from '../domain/assert-cash-change';
+import { assertDeliveryCityServed } from '../domain/assert-delivery-city';
 import { assertOrderItemsAvailable } from '../domain/unavailable-order-items';
 import { findOrderItemPriceMismatches } from '../domain/validate-order-item-price';
 import { IOrderRepository } from '../domain/repositories/order.repository.interface';
@@ -258,6 +259,8 @@ export class OrdersController extends BaseRouter {
       // sem zerar o valor antigo). Por bairro, a taxa é a da zona do bairro escolhido — mesma regra que
       // o app mostra no checkout (`GET /restaurants/:id/delivery-fee`) — e sem zona o pedido não fecha.
       const deliveryFee = resolveDeliveryFee(restaurant, payload);
+      // specs/0249 S46 — com taxa fixa, fora das cidades atendidas o pedido não fecha.
+      assertDeliveryCityServed(restaurant, payload);
 
       // specs/0155-app-totem-autoatendimento (plan.md, ADR) — subtotal calculado via
       // `computeOrderPricing` (extraído pra ser reaproveitado pelo `TotemController`, mesma
@@ -1932,6 +1935,8 @@ export class OrdersController extends BaseRouter {
       subtotal: order.subtotal,
       deliveryFee: order.deliveryFee,
       discount: order.discount,
+      // specs/0249 S41 — sem o cashback usado, subtotal e total não fecham no acompanhamento.
+      cashbackUsed: order.cashbackUsed ?? 0,
       total: order.total,
       createdAt: order.createdAt,
       estimatedDeliveryAt: order.estimatedDeliveryAt,

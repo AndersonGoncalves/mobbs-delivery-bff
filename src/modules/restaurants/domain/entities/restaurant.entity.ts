@@ -213,6 +213,9 @@ export interface IRestaurant {
    * quando `deliveryFeeMode === 'byNeighborhood'`. Casa por texto do bairro (mesmo campo que
    * `ZipCodeResult.neighborhood` já devolve da ViaCEP no app), não por CEP exato/faixa numérica. */
   deliveryFeeZones: IDeliveryFeeZone[];
+  /** specs/0249 S46 — cidades atendidas além da cidade da loja, com taxa fixa ou grátis (o app manda
+   * a cidade do endereço e o BFF recusa fora delas). Vazio = só a cidade da loja. */
+  servedCities?: string[];
   /** specs/0032-ajustes-diversos-rating-taxa-entrega REQ-9 — link do Instagram da loja, mostrado
    * no perfil do restaurante e usado como destino de exemplo de banner `externalUrl` no seed.
    * Mesmo padrão opcional de `defaultProductImageUrl`. Desde specs/0118-controle-caixa-automatico-

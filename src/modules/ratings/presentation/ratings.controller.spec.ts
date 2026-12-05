@@ -1,5 +1,6 @@
 import type { Request, Response, Server } from 'restify';
 
+import { ICustomerRepository } from '../../customers/domain/repositories/customer.repository.interface';
 import { IOrderRepository } from '../../orders/domain/repositories/order.repository.interface';
 import { IRestaurantRepository } from '../../restaurants/domain/repositories/restaurant.repository.interface';
 import { IRatingRepository } from '../domain/repositories/rating.repository.interface';
@@ -56,6 +57,7 @@ function setup(overrides: {
   ratingRepository?: Partial<IRatingRepository>;
   orderRepository?: Partial<IOrderRepository>;
   restaurantRepository?: Partial<IRestaurantRepository>;
+  customerRepository?: Partial<ICustomerRepository>;
 } = {}) {
   const ratingRepository: Partial<IRatingRepository> = {
     upsert: jest.fn().mockResolvedValue({ id: 'rt-1', restaurantId: 'r-1', customerId: 'cu-1', score: 5, createdAt: new Date(), updatedAt: new Date() }),
@@ -75,12 +77,17 @@ function setup(overrides: {
   };
   const orderRepository: Partial<IOrderRepository> = {
     hasDeliveredOrder: jest.fn().mockResolvedValue(true),
+    findLastDeliveredOrderNumber: jest.fn().mockResolvedValue(42),
     ...overrides.orderRepository,
   };
   const restaurantRepository: Partial<IRestaurantRepository> = {
     findById: jest.fn().mockResolvedValue(buildRestaurant()),
     updateRatingStats: jest.fn().mockResolvedValue(buildRestaurant({ rating: 5, ratingCount: 1 })),
     ...overrides.restaurantRepository,
+  };
+  const customerRepository: Partial<ICustomerRepository> = {
+    findManyByIds: jest.fn().mockResolvedValue([{ id: 'cu-1', name: 'Ana Souza' }]),
+    ...overrides.customerRepository,
   };
   const restaurantOperatorMiddleware = jest.fn(async () => {});
   const { application, routes } = buildFakeApplication();
@@ -89,6 +96,7 @@ function setup(overrides: {
     orderRepository as IOrderRepository,
     restaurantRepository as IRestaurantRepository,
     restaurantOperatorMiddleware,
+    customerRepository as ICustomerRepository,
   ).initializeRoutes(application);
   return { ratingRepository, orderRepository, restaurantRepository, routes };
 }
@@ -105,7 +113,8 @@ describe('RatingsController', () => {
         { json },
       );
 
-      expect(ratingRepository.upsert).toHaveBeenCalledWith({ restaurantId: 'r-1', customerId: 'cu-1', score: 5, comment: 'Ótimo!' });
+      // specs/0249 S54 — guarda o último pedido entregue.
+      expect(ratingRepository.upsert).toHaveBeenCalledWith({ restaurantId: 'r-1', customerId: 'cu-1', score: 5, comment: 'Ótimo!', orderNumber: 42 });
       expect(restaurantRepository.updateRatingStats).toHaveBeenCalledWith('r-1', 5, 1);
       expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ score: 5 }));
     });
@@ -151,13 +160,17 @@ describe('RatingsController', () => {
   describe('GET /restaurants/:id/ratings (público)', () => {
     it('lista os ratings paginados, mais recente primeiro', async () => {
       const items = [{ id: 'rt-1', restaurantId: 'r-1', customerId: 'cu-1', score: 5, createdAt: new Date(), updatedAt: new Date() }];
-      const { ratingRepository, routes } = setup({ ratingRepository: { findManyByRestaurant: jest.fn().mockResolvedValue({ items, total: 1 }) } });
+      const { ratingRepository, routes } = setup({
+        ratingRepository: { findManyByRestaurant: jest.fn().mockResolvedValue({ items, total: 1 }) },
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ rating: 4.5, ratingCount: 1 })) },
+      });
       const json = jest.fn();
 
       await runPublicChain(routes['GET /restaurants/:id/ratings'], { params: { id: 'r-1' }, query: {} }, { json });
 
       expect(ratingRepository.findManyByRestaurant).toHaveBeenCalledWith('r-1', 1, 20);
-      expect(json).toHaveBeenCalledWith(200, { items, total: 1 });
+      // specs/0249 S54 — média do restaurante junto da lista (o app atualiza nota e contador).
+      expect(json).toHaveBeenCalledWith(200, { items, total: 1, average: 4.5 });
     });
 
     it('lança 404 quando o restaurante não existe', async () => {
@@ -166,6 +179,23 @@ describe('RatingsController', () => {
       await expect(
         runPublicChain(routes['GET /restaurants/:id/ratings'], { params: { id: 'inexistente' }, query: {} }, { json: jest.fn() }),
       ).rejects.toMatchObject({ statusCode: 404 });
+    });
+  });
+
+  // specs/0249 S54 — lista da retaguarda com o nome do cliente (nunca na rota pública).
+  describe('GET /restaurants/me/ratings', () => {
+    it('devolve as avaliações do restaurante do operador com o nome do cliente e o pedido', async () => {
+      const items = [{ id: 'rt-1', restaurantId: 'r-1', customerId: 'cu-1', score: 4, orderNumber: 42, createdAt: new Date(), updatedAt: new Date() }];
+      const { ratingRepository, routes } = setup({ ratingRepository: { findManyByRestaurant: jest.fn().mockResolvedValue({ items, total: 1 }) } });
+      const json = jest.fn();
+
+      // Pula firebaseAuthMiddleware + restaurantOperatorMiddleware (sem `requireOperatorRole`: qualquer operador).
+      for (const handler of routes['GET /restaurants/me/ratings'].slice(2)) {
+        await handler({ restaurantId: 'r-1', query: {} } as FakeRequest, { json } as FakeResponse);
+      }
+
+      expect(ratingRepository.findManyByRestaurant).toHaveBeenCalledWith('r-1', 1, 20);
+      expect(json).toHaveBeenCalledWith(200, { items: [expect.objectContaining({ id: 'rt-1', orderNumber: 42, customerName: 'Ana Souza' })], total: 1 });
     });
   });
 

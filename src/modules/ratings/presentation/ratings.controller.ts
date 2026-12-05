@@ -5,6 +5,7 @@ import { BaseRouter } from '../../../shared/router/base.router';
 import { parseBody } from '../../../shared/http/validate';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
 import { requireOperatorRole } from '../../../shared/http/require-operator-role.middleware';
+import { ICustomerRepository } from '../../customers/domain/repositories/customer.repository.interface';
 import { IOrderRepository } from '../../orders/domain/repositories/order.repository.interface';
 import { IRestaurantRepository } from '../../restaurants/domain/repositories/restaurant.repository.interface';
 import { IRatingRepository } from '../domain/repositories/rating.repository.interface';
@@ -28,6 +29,7 @@ export class RatingsController extends BaseRouter {
     private readonly orderRepository: IOrderRepository,
     private readonly restaurantRepository: IRestaurantRepository,
     private readonly restaurantOperatorMiddleware: AsyncHandler,
+    private readonly customerRepository: ICustomerRepository,
   ) {
     super();
   }
@@ -45,11 +47,14 @@ export class RatingsController extends BaseRouter {
       }
 
       const payload = parseBody(submitRatingSchema, req.body);
+      // specs/0249 S54 — a retaguarda mostra "Cliente · Pedido #N": guarda o último pedido entregue.
+      const orderNumber = await this.orderRepository.findLastDeliveredOrderNumber(customerId, restaurantId);
       const rating = await this.ratingRepository.upsert({
         restaurantId,
         customerId,
         score: payload.score,
         comment: payload.comment,
+        orderNumber,
       });
 
       const stats = await this.ratingRepository.getStats(restaurantId);
@@ -64,8 +69,28 @@ export class RatingsController extends BaseRouter {
 
       const { page, pageSize } = parseBody(listRatingsQuerySchema, req.query);
       const result = await this.ratingRepository.findManyByRestaurant(req.params.id, page, pageSize);
-      res.json(200, result);
+      // specs/0249 S54 — média junto da lista: o app atualiza nota e contador logo depois de avaliar
+      // (recalculada a cada avaliação em `Restaurant.rating`). Rota pública: nunca o nome do cliente.
+      res.json(200, { ...result, average: restaurant!.rating ?? 0 });
     });
+
+    // specs/0249 S54 — lista da retaguarda, com "Cliente · Pedido #N". Rota própria (não a pública
+    // acima) para o nome do cliente nunca sair para quem não é operador do restaurante.
+    application.get(
+      '/restaurants/me/ratings',
+      firebaseAuthMiddleware,
+      this.restaurantOperatorMiddleware,
+      async (req: Request, res: Response) => {
+        const { page, pageSize } = parseBody(listRatingsQuerySchema, req.query);
+        const result = await this.ratingRepository.findManyByRestaurant(req.restaurantId!, page, pageSize);
+        const customers = await this.customerRepository.findManyByIds([...new Set(result.items.map((rating) => rating.customerId))]);
+        const nameById = new Map(customers.map((customer) => [customer.id, customer.name]));
+        res.json(200, {
+          ...result,
+          items: result.items.map((rating) => ({ ...rating, customerName: nameById.get(rating.customerId) || undefined })),
+        });
+      },
+    );
 
     // specs/0032 AC-8 (parte antes só verificada no POST, via 409) — o app usa isto pra decidir
     // se mostra o botão "Avaliar" de antemão, sem precisar tentar salvar pra descobrir.

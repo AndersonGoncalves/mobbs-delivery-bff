@@ -8,6 +8,7 @@ interface RatingLeanDocument {
   customerId: string;
   score: number;
   comment?: string;
+  orderNumber?: number;
   createdAt: Date;
   updatedAt: Date;
   reply?: IRatingReply;
@@ -20,6 +21,7 @@ function toEntity(doc: RatingLeanDocument): IRating {
     customerId: doc.customerId,
     score: doc.score,
     comment: doc.comment,
+    orderNumber: doc.orderNumber,
     createdAt: doc.createdAt,
     updatedAt: doc.updatedAt,
     reply: doc.reply,
@@ -30,7 +32,7 @@ export class RatingMongooseRepository implements IRatingRepository {
   async upsert(input: UpsertRatingInput): Promise<IRating> {
     const doc = await RatingModel.findOneAndUpdate(
       { restaurantId: input.restaurantId, customerId: input.customerId },
-      { $set: { score: input.score, comment: input.comment } },
+      { $set: { score: input.score, comment: input.comment, orderNumber: input.orderNumber } },
       { upsert: true, new: true },
     ).lean<RatingLeanDocument>();
     return toEntity(doc!);

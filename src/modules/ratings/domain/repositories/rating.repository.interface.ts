@@ -5,6 +5,8 @@ export interface UpsertRatingInput {
   customerId: string;
   score: number;
   comment?: string;
+  /** specs/0249 S54 — pedido a que a avaliação se refere (último entregue). */
+  orderNumber?: number;
 }
 
 export interface RatingPage {

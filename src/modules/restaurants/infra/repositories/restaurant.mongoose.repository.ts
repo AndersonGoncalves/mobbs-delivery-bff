@@ -68,6 +68,7 @@ interface RestaurantLeanDocument {
   allowCustomerCancelOrder?: boolean;
   deliveryFeeMode?: DeliveryFeeMode;
   deliveryFeeZones?: IDeliveryFeeZone[];
+  servedCities?: string[];
   billing?: IRestaurantBilling;
   instagramUrl?: string;
   deliveryTimeMinMinutes?: number;
@@ -197,6 +198,7 @@ function toEntity(doc: RestaurantLeanDocument): IRestaurant {
     allowCustomerCancelOrder: doc.allowCustomerCancelOrder ?? true,
     deliveryFeeMode: doc.deliveryFeeMode ?? 'fixed',
     deliveryFeeZones: doc.deliveryFeeZones ?? [],
+    servedCities: doc.servedCities ?? [],
     billing: doc.billing ?? undefined,
     instagramUrl: doc.instagramUrl,
     deliveryTimeMinMinutes: doc.deliveryTimeMinMinutes ?? 40,

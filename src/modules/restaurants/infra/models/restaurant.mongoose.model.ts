@@ -164,6 +164,8 @@ const restaurantSchema = new Schema(
     // specs/0033-ajustes-carrinho-enderecos-adicionais-pedidos-login REQ-1.
     deliveryFeeMode: { type: String, enum: ['fixed', 'byNeighborhood', 'free'], required: true, default: 'fixed' },
     deliveryFeeZones: { type: [deliveryFeeZoneSchema], default: [] },
+    // specs/0249 S46.
+    servedCities: { type: [String], default: [] },
     // specs/0032-ajustes-diversos-rating-taxa-entrega REQ-9.
     instagramUrl: { type: String },
     // specs/0118-controle-caixa-automatico-redes-sociais REQ-7/REQ-8.
