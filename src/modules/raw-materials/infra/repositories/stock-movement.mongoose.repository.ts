@@ -93,4 +93,10 @@ export class StockMovementMongooseRepository implements IStockMovementRepository
     const docs = await StockMovementModel.find({ restaurantId, operationId: { $in: operationIds } }).lean<StockMovementLeanDocument[]>();
     return docs.map(toEntity);
   }
+
+  // specs/0249 S44 — ver `IStockMovementRepository.updateReasonByOperationIds`.
+  async updateReasonByOperationIds(restaurantId: string, operationIds: string[], fromReason: string, toReason: string): Promise<void> {
+    if (operationIds.length === 0) return;
+    await StockMovementModel.updateMany({ restaurantId, operationId: { $in: operationIds }, reason: fromReason }, { $set: { reason: toReason } });
+  }
 }

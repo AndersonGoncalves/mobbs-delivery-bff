@@ -363,6 +363,12 @@ export class OrdersController extends BaseRouter {
         throw error;
       }
 
+      // specs/0249 S44 — o número do pedido só existe depois do `create`: grava "Venda — Pedido #N"
+      // no histórico de estoque no lugar do texto provisório da reserva.
+      if (restaurant.stockControlEnabled) {
+        await this.requireStockReservationService().labelOrderReservations(restaurant.id, orderId, order.orderNumber, order.items);
+      }
+
       // specs/0226 REQ-B1 (substitui a cobrança Pix no Asaas, specs/0101 fase 1 — REQ-B0) — pedido
       // e pagamento já criados (acima); gera o Pix de verdade no Mercado Pago antes de responder (o
       // cliente precisa do código pra pagar na mesma tela, não dá pra ser fire-and-forget como o

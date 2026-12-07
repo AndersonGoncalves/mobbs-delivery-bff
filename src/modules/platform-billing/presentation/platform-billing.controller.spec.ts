@@ -92,13 +92,25 @@ describe('PlatformBillingController (specs/0175-cobranca-assinatura-asaas)', () 
     ).rejects.toMatchObject({ statusCode: 403 });
   });
 
-  it('REQ-33: Caixa/financeiro consulta /billing/plans normalmente', async () => {
+  it('REQ-33: Gerente consulta /billing/plans normalmente', async () => {
     const { routes } = setup();
     const json = jest.fn();
 
-    await runChain(routes['GET /restaurants/me/billing/plans'], { restaurantId: 'r-1', operatorRole: 'financeiro' as never }, { json });
+    await runChain(routes['GET /restaurants/me/billing/plans'], { restaurantId: 'r-1', operatorRole: 'gerente' as never }, { json });
 
     expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ settings: DEFAULT_BILLING_SETTINGS }));
+  });
+
+  it.each([
+    'GET /restaurants/me/billing/plans',
+    'GET /restaurants/me/billing/summary',
+    'GET /restaurants/me/billing/invoices',
+  ])('specs/0249 S50: Caixa/financeiro não vê a assinatura — %s responde 403', async (route) => {
+    const { routes } = setup();
+
+    await expect(
+      runChain(routes[route], { restaurantId: 'r-1', operatorRole: 'financeiro' as never }, { json: jest.fn() }),
+    ).rejects.toMatchObject({ statusCode: 403 });
   });
 
   it('REQ-33: só o Dono completa o pagador — Gerente é 403', async () => {
@@ -305,13 +317,13 @@ describe('PlatformBillingController (specs/0175-cobranca-assinatura-asaas)', () 
 
   // specs/0175-cobranca-assinatura-asaas REQ-26 — a página de regularização não pode chamar
   // `GET /restaurants/me/operators/me` (middleware COM o guard de billing, bloquearia de novo).
-  it('REQ-26: resumo devolve o operatorRole, pra decidir a UI (Dono vs Gerente/Caixa) sem outra chamada bloqueada', async () => {
+  it('REQ-26: resumo devolve o operatorRole, pra decidir a UI (Dono vs Gerente) sem outra chamada bloqueada', async () => {
     const { routes } = setup();
     const json = jest.fn();
 
-    await runChain(routes['GET /restaurants/me/billing/summary'], { restaurantId: 'r-1', operatorRole: 'financeiro' as never }, { json });
+    await runChain(routes['GET /restaurants/me/billing/summary'], { restaurantId: 'r-1', operatorRole: 'gerente' as never }, { json });
 
-    expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ operatorRole: 'financeiro' }));
+    expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ operatorRole: 'gerente' }));
   });
 
   // specs/0175 REQ-37/REQ-38 — achado na homologação (28/11/2026).

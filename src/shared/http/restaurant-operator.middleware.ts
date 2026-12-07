@@ -6,6 +6,7 @@ import { IRestaurantOperatorRepository } from '../../modules/restaurant-operator
 import { isBillingBlocked } from '../../modules/billing/domain/billing';
 import { IRestaurant } from '../../modules/restaurants/domain/entities/restaurant.entity';
 import { BillingBlockedError } from './billing-blocked.error';
+import { OperatorRemovedError } from './operator-removed.error';
 
 declare module 'restify' {
   interface Request {
@@ -48,6 +49,10 @@ export function buildRestaurantOperatorMiddleware(
     }
     const operator = await repository.findActiveOperatorByEmail(email);
     if (!operator) {
+      // specs/0249 S52 — já teve vínculo (removido/desativado) -> erro próprio, com `code: 'operator_removed'`;
+      // e-mail que nunca foi operador segue com o 403 genérico de sempre.
+      const previous = await repository.findByEmail(email);
+      if (previous) throw new OperatorRemovedError();
       throw new ForbiddenError('E-mail sem acesso a nenhuma retaguarda');
     }
     if (restaurantRepository) {

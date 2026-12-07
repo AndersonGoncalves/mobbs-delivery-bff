@@ -1,7 +1,8 @@
-import { IPromotion } from '../entities/promotion.entity';
+import { IPromotion, PromotionSchedule } from '../entities/promotion.entity';
 
 /** REQ-1/REQ-7 — mesmo shape usado pra criar e editar (`PromotionsController`, POST/PUT). */
-export interface PromotionInput {
+/** specs/0249 S22 — `PromotionSchedule` ausente no corpo = sem agendamento (apaga o anterior). */
+export interface PromotionInput extends PromotionSchedule {
   name: string;
   discountPercentage: number;
   productIds: string[];

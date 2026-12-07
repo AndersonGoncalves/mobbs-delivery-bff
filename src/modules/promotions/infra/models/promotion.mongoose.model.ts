@@ -11,6 +11,11 @@ const promotionSchema = new Schema(
     isActive: { type: Boolean, required: true, default: true },
     startDate: { type: Date, required: true },
     endDate: { type: Date },
+    // specs/0249 S22 — agendamento opcional (dias da semana + faixa HH:MM, fuso de São Paulo).
+    // Sem `default` em `activeDays`: documento antigo continua sem o campo (= todos os dias).
+    activeDays: { type: [String], default: undefined },
+    scheduleStartTime: { type: String },
+    scheduleEndTime: { type: String },
   },
   { _id: false, timestamps: true },
 );

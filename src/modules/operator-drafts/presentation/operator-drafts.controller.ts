@@ -138,7 +138,15 @@ export class OperatorDraftsController extends BaseRouter {
         ...patch,
         lastEditedFrom: origin,
       });
-      res.json(result.ok ? 200 : 409, result.ok ? result.draft : await this.loadDraft(req.restaurantId!, req.operatorId!, slot));
+      if (result.ok) {
+        res.json(200, result.draft);
+        return;
+      }
+      // specs/0249 S26 — além do estado atual, o número do último pedido criado neste espaço
+      // (`lastOrderNumber`, campo extra e opcional: clientes antigos ignoram), pra tela explicar
+      // "Este pedido já foi finalizado como #N" quando o conflito veio de uma finalização.
+      const current = await this.loadDraft(req.restaurantId!, req.operatorId!, slot);
+      res.json(409, { ...current, ...(await this.lastOrderNumber(current)) });
     });
 
     // REQ-12 — limpar exige confirmação já feita no client; aqui só a concorrência otimista
@@ -254,7 +262,8 @@ export class OperatorDraftsController extends BaseRouter {
       return;
     }
     if (current.revision !== payload.revision) {
-      res.json(409, { draft: current });
+      // specs/0249 S26 — ver `lastOrderNumber`.
+      res.json(409, { draft: current, ...(await this.lastOrderNumber(current)) });
       return;
     }
 
@@ -307,7 +316,11 @@ export class OperatorDraftsController extends BaseRouter {
         res.json(200, { order, draft: claim.draft });
         return;
       }
-      res.json(claim.draft.status === 'finalizing' ? 202 : 409, { draft: claim.draft });
+      if (claim.draft.status === 'finalizing') {
+        res.json(202, { draft: claim.draft });
+        return;
+      }
+      res.json(409, { draft: claim.draft, ...(await this.lastOrderNumber(claim.draft)) });
       return;
     }
 
@@ -376,6 +389,11 @@ export class OperatorDraftsController extends BaseRouter {
         initialStatus,
       });
 
+      // specs/0249 S44 — ver `StockReservationService.labelOrderReservations`.
+      if (restaurant.stockControlEnabled && this.stockReservationService) {
+        await this.stockReservationService.labelOrderReservations(restaurantId, orderId, order.orderNumber, order.items);
+      }
+
       // Pedido explícito do usuário (16/11/2026) — balcão fecha sozinho aqui, sem precisar
       // visitar Atendimento de mesas: mesmo fechamento que uma mesa manual teria (emissão fiscal,
       // caixa automático), e o pedido já nasce na aba "Fechados" (`findClosedTableOrders`, que
@@ -396,6 +414,14 @@ export class OperatorDraftsController extends BaseRouter {
       if (!orderExists) await this.operatorDraftRepository.rollbackClaim(restaurantId, operatorId, slot, orderId);
       throw error;
     }
+  }
+
+  /** specs/0249 S26 — `{ lastOrderNumber }` do último pedido criado neste espaço (`draft.orderId`,
+   * guardado desde o T032/B04), ou `{}` sem pedido/sem achar. Nunca falha o 409 por causa disso. */
+  private async lastOrderNumber(draft: IOperatorDraft): Promise<{ lastOrderNumber?: number }> {
+    if (!draft.orderId) return {};
+    const order = await this.orderRepository.findById(draft.orderId).catch(() => null);
+    return order?.orderNumber ? { lastOrderNumber: order.orderNumber } : {};
   }
 
   /** T032/T033 — rascunho pronto pra uso: libera os `'finalized'` antigos e destrava uma finalização

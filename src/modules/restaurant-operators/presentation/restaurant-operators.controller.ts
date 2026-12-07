@@ -238,6 +238,11 @@ export class RestaurantOperatorsController extends BaseRouter {
         if (!target || target.restaurantId !== req.restaurantId) {
           throw new NotFoundError('Operador não encontrado');
         }
+        // specs/0249 U22 — ninguém troca o próprio papel (nem se rebaixar, nem se promover); outro dono ou
+        // gerente faz a troca. A web desabilita o seletor da própria linha; esta é a barreira real.
+        if (target.id === req.operatorId) {
+          throw new ForbiddenError('Você não pode trocar o seu próprio papel. Peça a outro dono ou gerente.');
+        }
         if (
           req.operatorRole === 'gerente' &&
           (target.role === 'dono' || role === 'dono')

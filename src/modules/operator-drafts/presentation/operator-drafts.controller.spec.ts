@@ -419,6 +419,35 @@ describe('OperatorDraftsController (specs/0174-pdv-extensao-chrome-lateral)', ()
         expect(other.status).toBe(409);
         expect(other.body.draft.items).toEqual([]);
         expect(orderRepository.create).toHaveBeenCalledTimes(1);
+        // specs/0249 S26 — o 409 diz qual pedido já saiu deste espaço.
+        expect(other.body.lastOrderNumber).toBe(1);
+      });
+
+      it('specs/0249 S26: PUT com a revisão antiga depois da finalização — 409 com o espaço vazio e o número do pedido', async () => {
+        const { routes } = setup({});
+        await run(routes, FINALIZE, { revision: 1, clientRequestId: 'a' });
+        const res = { json: jest.fn() };
+        await runOperatorChain(
+          routes['PUT /restaurants/me/operator-drafts/:slot'],
+          financeiroReq('1', { revision: 1, modality: 'counter', items: [buildItem({ id: 'i-9' })] }),
+          res,
+        );
+        const [status, body] = (res.json as jest.Mock).mock.calls[0];
+        expect(status).toBe(409);
+        expect(body).toEqual(expect.objectContaining({ items: [], lastOrderNumber: 1 }));
+      });
+
+      it('specs/0249 S26: conflito comum (sem pedido criado) não manda lastOrderNumber', async () => {
+        const { routes } = setup({});
+        const res = { json: jest.fn() };
+        await runOperatorChain(
+          routes['PUT /restaurants/me/operator-drafts/:slot'],
+          financeiroReq('1', { revision: 0, modality: 'counter', items: [buildItem({ id: 'i-9' })] }),
+          res,
+        );
+        const [status, body] = (res.json as jest.Mock).mock.calls[0];
+        expect(status).toBe(409);
+        expect(body.lastOrderNumber).toBeUndefined();
       });
 
       it('rascunho "finalized" antigo é liberado ao abrir', async () => {

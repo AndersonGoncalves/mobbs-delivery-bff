@@ -26,6 +26,10 @@ const PROMOTION_AUDIT_FIELDS: Record<string, AuditFieldSpec> = {
   isActive: 'Ativa',
   startDate: 'Início',
   endDate: 'Fim',
+  // specs/0249 S22
+  activeDays: 'Dias da semana',
+  scheduleStartTime: 'Horário de início',
+  scheduleEndTime: 'Horário de fim',
 };
 
 export class PromotionsController extends BaseRouter {

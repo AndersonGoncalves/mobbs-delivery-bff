@@ -38,6 +38,7 @@ describe('StockReservationService (specs/0108)', () => {
       findByOperationId: jest.fn().mockImplementation(async (_restaurantId: string, operationId: string) => operations.get(operationId) ?? null),
       findManyByOperationIds: jest.fn().mockImplementation(async (_restaurantId: string, operationIds: string[]) =>
         operationIds.map((operationId) => operations.get(operationId)).filter((movement): movement is NonNullable<typeof movement> => !!movement)),
+      updateReasonByOperationIds: jest.fn().mockResolvedValue(undefined),
       create: jest.fn().mockImplementation(async (input: { operationId: string; quantity: number; type: string }) => {
         const movement = { id: `movement-${operations.size + 1}`, ...input };
         operations.set(input.operationId, movement);
@@ -63,6 +64,53 @@ describe('StockReservationService (specs/0108)', () => {
     expect(rawMaterialRepository.decrementStockIfAvailable).toHaveBeenCalledWith('raw-cheese', 2);
     expect(rawMaterialRepository.decrementStockIfAvailable).toHaveBeenCalledWith('raw-bacon', 2);
     expect(reserved.stockReservations).toHaveLength(4);
+  });
+
+  // specs/0249 S44 — histórico de estoque mostra "Venda — Pedido #N" em vez do código interno.
+  it('specs/0249 S44: com o número do pedido (mesa), grava "Venda — Pedido #N" na saída', async () => {
+    const { movementRepository, service } = setup();
+
+    await service.reserveOrderItems('r-1', [buildItem()], true, 'order-1', 'request-1', 15);
+
+    expect(movementRepository.create).toHaveBeenCalledWith(expect.objectContaining({ type: 'saida', reason: 'Venda — Pedido #15' }));
+  });
+
+  it('specs/0249 S44: aumentar quantidade na mesa grava "Venda — Pedido #N"', async () => {
+    const { movementRepository, service } = setup();
+    const [reserved] = await service.reserveOrderItems('r-1', [buildItem()], true, 'order-1', 'request-1', 15);
+    (movementRepository.create as jest.Mock).mockClear();
+
+    await service.resizeItemReservations('r-1', 'order-1', reserved, 1, 'resize-1', 15);
+
+    expect(movementRepository.create).toHaveBeenCalledWith(expect.objectContaining({ type: 'saida', quantity: 1, reason: 'Venda — Pedido #15' }));
+  });
+
+  it('specs/0249 S44: sem número (checkout), grava o texto provisório e labelOrderReservations troca só pelas operações do pedido', async () => {
+    const { movementRepository, service } = setup();
+    const [reserved] = await service.reserveOrderItems('r-1', [buildItem()], true, 'order-1', 'request-1');
+    expect(movementRepository.create).toHaveBeenCalledWith(expect.objectContaining({ reason: 'Reserva — pedido order-1' }));
+
+    await service.labelOrderReservations('r-1', 'order-1', 15, [reserved]);
+
+    expect(movementRepository.updateReasonByOperationIds).toHaveBeenCalledWith(
+      'r-1',
+      [reserved.stockReservations![0].operationId],
+      'Reserva — pedido order-1',
+      'Venda — Pedido #15',
+    );
+  });
+
+  it('specs/0249 S44: labelOrderReservations não faz nada sem reservas e nunca derruba a venda se falhar', async () => {
+    const { movementRepository, service } = setup();
+    await service.labelOrderReservations('r-1', 'order-1', 15, [buildItem()]);
+    expect(movementRepository.updateReasonByOperationIds).not.toHaveBeenCalled();
+
+    (movementRepository.updateReasonByOperationIds as jest.Mock).mockRejectedValueOnce(new Error('mongo fora'));
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const reserved = buildItem({ stockReservations: [{ resourceType: 'product', resourceId: 'p', unitsPerItem: 1, quantity: 1, operationId: 'op-1' }] });
+    await expect(service.labelOrderReservations('r-1', 'order-1', 15, [reserved])).resolves.toBeUndefined();
+    expect(errorSpy).toHaveBeenCalled();
+    errorSpy.mockRestore();
   });
 
   it('does nothing when restaurant stock control is disabled', async () => {

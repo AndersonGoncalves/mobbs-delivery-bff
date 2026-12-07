@@ -231,6 +231,11 @@ export class TotemController extends BaseRouter {
         throw error;
       }
 
+      // specs/0249 S44 — ver `StockReservationService.labelOrderReservations`.
+      if (restaurant.stockControlEnabled) {
+        await this.requireStockReservationService().labelOrderReservations(restaurant.id, orderId, order.orderNumber, order.items);
+      }
+
       // REQ-12 — o totem precisa do código Pix já na resposta de criação (pra mostrar o QR code
       // na própria tela, sem outra chamada); `pixCode` nunca é persistido no `Order`, só
       // recalculado aqui, mesmo padrão de `attachPaymentDetails` em `OrdersController`.

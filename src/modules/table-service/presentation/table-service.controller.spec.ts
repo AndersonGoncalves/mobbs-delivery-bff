@@ -273,6 +273,33 @@ describe('TableServiceController', () => {
     expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ total: 44 }));
   });
 
+  it('specs/0249 S22: com promoção vigente agora (promotionalPrice resolvido pelo catálogo), a mesa cobra o preço promocional', async () => {
+    const order = {
+      id: 'o-table', restaurantId: 'r-1', orderType: 'table', tableId: 't-1', tableName: '1', status: 'confirmado',
+      items: [], subtotal: 0, deliveryFee: 0, discount: 0, total: 0, serviceChargePercent: 0, serviceChargeAmount: 0,
+      coverCharge: 0, tablePayments: [],
+    };
+    const { orderRepository, routes } = setup({
+      orderRepository: {
+        findById: jest.fn().mockResolvedValue(order),
+        updateTableOrder: jest.fn().mockImplementation(async (_id, _restaurantId, patch) => ({ ...order, ...patch })),
+      },
+      productRepository: {
+        findById: jest.fn().mockResolvedValue({ id: 'p-1', restaurantId: 'r-1', name: 'Pizza', price: 20, promotionalPrice: 16, isAvailable: true, additionalGroups: [] }),
+      },
+    });
+
+    await runOperatorChain(
+      routes['POST /restaurants/me/table-orders/:id/items'],
+      { restaurantId: 'r-1', params: { id: 'o-table' }, body: { productId: 'p-1', quantity: 1, selections: [], operationId: 'pos-add-promo' } },
+      { json: jest.fn(), send: jest.fn() },
+    );
+
+    expect(orderRepository.updateTableOrder).toHaveBeenCalledWith('o-table', 'r-1', expect.objectContaining({
+      items: [expect.objectContaining({ productId: 'p-1', unitPrice: 16 })],
+    }));
+  });
+
   // Achado crítico da auditoria pré-produção (31/10/2026) — "sem idempotência real — nem no
   // app, nem no servidor": um retry com a MESMA operationId (rede caiu depois do pedido já ter
   // sido incluído, o app do garçom reenvia) nunca pode duplicar a linha.

@@ -242,7 +242,9 @@ export class TableOrderService {
       productId: product.id,
       productName: product.name,
       quantity: input.quantity,
-      unitPrice: product.price + selections.extra,
+      // specs/0249 S22 — mesa/balcão também cobra o preço promocional vigente agora (dia/horário);
+      // `findById` já resolve `promotionalPrice` (e o desconto das opções vinculadas em `selections`).
+      unitPrice: (product.promotionalPrice ?? product.price) + selections.extra,
       selections: selections.resolved,
       notes: input.notes?.trim() || undefined,
     };
@@ -259,6 +261,8 @@ export class TableOrderService {
       restaurant?.stockControlEnabled ?? false,
       order.id,
       input.operationId,
+      // specs/0249 S44 — pedido de mesa já existe: grava "Venda — Pedido #N" direto.
+      order.orderNumber,
     );
     const items = [...order.items, reservedItem];
     const updated = await this.orderRepository.updateTableOrder(order.id, restaurantId, { items, ...totals });
@@ -291,7 +295,7 @@ export class TableOrderService {
     const excess = this.assertNoUnhandledOverpayment(order, totals.total, confirmed);
     const restaurant = await this.restaurantRepository.findById(restaurantId);
     const reservations = delta < 0 || restaurant?.stockControlEnabled
-      ? await this.stockReservationService.resizeItemReservations(restaurantId, order.id, currentItem, delta, operationId)
+      ? await this.stockReservationService.resizeItemReservations(restaurantId, order.id, currentItem, delta, operationId, order.orderNumber)
       : currentItem.stockReservations ?? [];
     const items = quantity === 0
       ? itemsBeforeReservation

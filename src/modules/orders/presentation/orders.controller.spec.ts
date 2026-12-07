@@ -428,6 +428,7 @@ describe('OrdersController', () => {
       findByOperationId: jest.fn().mockResolvedValue(null),
       findManyByOperationIds: jest.fn().mockResolvedValue([]),
       create: jest.fn().mockResolvedValue({}),
+      updateReasonByOperationIds: jest.fn().mockResolvedValue(undefined),
       ...overrides.stockMovementRepository,
     };
     const customerRepository: Partial<ICustomerRepository> = {
@@ -799,6 +800,33 @@ describe('OrdersController', () => {
       idempotencyKey: 'checkout-reserve-1',
       items: [expect.objectContaining({ stockReservations: [expect.objectContaining({ resourceId: 'p-1', quantity: 2 })] })],
     }));
+  });
+
+  // specs/0249 S44 — depois do create (que gera o número), a saída passa a "Venda — Pedido #N".
+  it('specs/0249 S44: checkout troca o motivo provisório da reserva por "Venda — Pedido #N"', async () => {
+    const { stockMovementRepository, routes } = setup({
+      restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ stockControlEnabled: true })) },
+      productRepository: {
+        findById: jest.fn().mockResolvedValue({ id: 'p-1', restaurantId: 'r-1', price: 25, tracksStock: true, stockQuantity: 8, additionalGroups: [] }),
+        findManyByIds: jest.fn().mockResolvedValue([{ id: 'p-1', restaurantId: 'r-1', price: 25, tracksStock: true, stockQuantity: 8, additionalGroups: [] }]),
+        decrementStockIfAvailable: jest.fn().mockResolvedValue(true),
+      },
+    });
+
+    await runAuthenticatedChain(
+      routes['POST /orders'],
+      { body: buildValidBody({ idempotencyKey: 'checkout-label-1', items: [buildItem({ quantity: 2 })] }), user: { uid: 'customer-1' } },
+      { json: jest.fn() },
+    );
+
+    const createdMovement = (stockMovementRepository.create as jest.Mock).mock.calls[0][0];
+    expect(createdMovement.reason).toBe(`Reserva — pedido ${createdMovement.orderId}`);
+    expect(stockMovementRepository.updateReasonByOperationIds).toHaveBeenCalledWith(
+      'r-1',
+      [createdMovement.operationId],
+      `Reserva — pedido ${createdMovement.orderId}`,
+      'Venda — Pedido #1',
+    );
   });
 
   it('specs/0108 AC-6: cancelar pedido com reserva devolve o saldo registrado', async () => {
