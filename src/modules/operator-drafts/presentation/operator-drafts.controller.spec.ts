@@ -18,6 +18,7 @@ import { FiscalEmissionService } from '../../fiscal-integration/domain/services/
 import { IOperatorDraft, OperatorDraftPatch, emptyDraftPatch } from '../domain/entities/operator-draft.entity';
 import { FinalizeClaim, IOperatorDraftRepository, OperatorDraftWriteResult } from '../domain/repositories/operator-draft.repository.interface';
 import { OperatorDraftsController } from './operator-drafts.controller';
+import { getSuccessLogMark } from '../../../shared/http/request-log';
 
 type FakeRequest = Partial<Pick<Request, 'params' | 'body' | 'query'>> & {
   restaurantId?: string;
@@ -361,6 +362,27 @@ describe('OperatorDraftsController (specs/0174-pdv-extensao-chrome-lateral)', ()
       const firstCallOrderId = (res1.json as jest.Mock).mock.calls[0][1].order.id;
       const secondCallOrderId = (res2.json as jest.Mock).mock.calls[0][1].order.id;
       expect(secondCallOrderId).toBe(firstCallOrderId);
+    });
+
+    // specs/0249 S09 — só a finalização que CRIA o pedido marca a linha de log; a repetição (mesmo clientRequestId) não.
+    it('S09: finalizar marca a linha de log "pedido criado"; a repetição não marca outra', async () => {
+      const { routes } = buildController();
+      await runOperatorChain(
+        routes['PUT /restaurants/me/operator-drafts/:slot'],
+        financeiroReq('1', { revision: 0, modality: 'counter', items: [buildItem()], paymentMethod: 'cash' }),
+        { json: jest.fn() },
+      );
+      const body = { revision: 1, clientRequestId: 'req-s09' };
+      const first = financeiroReq('1', body);
+      const repeated = financeiroReq('1', body);
+      const res1 = { json: jest.fn() };
+
+      await runOperatorChain(routes['POST /restaurants/me/operator-drafts/:slot/finalize'], first, res1);
+      await runOperatorChain(routes['POST /restaurants/me/operator-drafts/:slot/finalize'], repeated, { json: jest.fn() });
+
+      const createdOrder = (res1.json as jest.Mock).mock.calls[0][1].order;
+      expect(getSuccessLogMark(first)).toEqual(expect.objectContaining({ event: 'pedido criado', orderId: createdOrder.id, restaurantId: createdOrder.restaurantId }));
+      expect(getSuccessLogMark(repeated)).toBeUndefined();
     });
 
     it('AC-16: finalização concorrente (duas chamadas, mesma revisão, client-request-id diferentes) cria no máximo um pedido', async () => {

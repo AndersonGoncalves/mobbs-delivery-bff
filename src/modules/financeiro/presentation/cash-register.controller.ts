@@ -140,6 +140,8 @@ export class CashRegisterController extends BaseRouter {
       >();
       let unassignedOrderCount = 0;
       let unassignedServiceCharges = 0;
+      // specs/0249 S29 — quais pedidos estão sem garçom, pro aviso listar "Pedido #N" com "corrigir".
+      const unassignedOrders: { orderId: string; orderNumber: number; tableName?: string; closedAt: string; serviceChargeAmount: number }[] = [];
 
       for (const order of orders) {
         const closedAt = order.tableClosedAt;
@@ -148,6 +150,7 @@ export class CashRegisterController extends BaseRouter {
         if (!order.tableWaiter) {
           unassignedOrderCount += 1;
           unassignedServiceCharges += serviceChargeAmount;
+          unassignedOrders.push({ orderId: order.id, orderNumber: order.orderNumber, tableName: order.tableName, closedAt, serviceChargeAmount });
           continue;
         }
         const waiterId = order.tableWaiter.id;
@@ -172,6 +175,7 @@ export class CashRegisterController extends BaseRouter {
         waiters,
         unassignedOrderCount,
         unassignedServiceCharges,
+        unassignedOrders,
       });
     });
 

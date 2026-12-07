@@ -1176,6 +1176,72 @@ describe('CatalogController', () => {
     expect(json).toHaveBeenCalledWith(200, [expect.objectContaining({ id: 'p-1' })]);
   });
 
+  // specs/0249 S40 — foto original (cardápio padrão) exposta na leitura da retaguarda.
+  describe('specs/0249 S40: originalImageUrl', () => {
+    it('loja antiga (sem defaultImageUrl): deduz a original pelo nome normalizado no cardápio padrão do ramo', async () => {
+      const { routes } = setup({
+        productRepository: {
+          listByRestaurant: jest.fn().mockResolvedValue([
+            buildProduct({ id: 'p-1', name: '  PIZZA   mussarela ' }),
+            buildProduct({ id: 'p-2', name: 'Pizza da casa' }),
+            buildProduct({ id: 'p-3', name: 'Coxinha de Frango' }),
+          ]),
+        },
+        restaurantRepository: { findById: jest.fn().mockResolvedValue({ id: 'r-1', category: 'pizzaria' }) },
+      });
+      const json = jest.fn();
+
+      await runOperatorChain(routes['GET /restaurants/me/products'], { restaurantId: 'r-1', query: {} }, { json });
+
+      const [, body] = json.mock.calls[0];
+      expect(body[0].originalImageUrl).toContain('app-imagens/pizza-mussarela.jpeg');
+      expect(body[1]).not.toHaveProperty('originalImageUrl');
+      expect(body[2].originalImageUrl).toContain('app-imagens/coxinha-frango.jpeg');
+    });
+
+    it('loja nova: usa o defaultImageUrl gravado no cadastro, mesmo com ramo desconhecido', async () => {
+      const { routes } = setup({
+        productRepository: {
+          listByRestaurantPage: jest.fn().mockResolvedValue({
+            items: [buildProduct({ name: 'Qualquer', defaultImageUrl: 'https://img/original.jpeg' })],
+            total: 1,
+          }),
+        },
+        restaurantRepository: { findById: jest.fn().mockResolvedValue({ id: 'r-1' }) },
+      });
+      const json = jest.fn();
+
+      await runOperatorChain(routes['GET /restaurants/me/products'], { restaurantId: 'r-1', query: { page: '1', pageSize: '20' } }, { json, header: jest.fn() });
+
+      expect(json).toHaveBeenCalledWith(200, [expect.objectContaining({ originalImageUrl: 'https://img/original.jpeg' })]);
+    });
+
+    it('sem ramo e sem defaultImageUrl não há original', async () => {
+      const { routes } = setup({ restaurantRepository: { findById: jest.fn().mockResolvedValue({ id: 'r-1' }) } });
+      const json = jest.fn();
+
+      await runOperatorChain(routes['GET /restaurants/me/products'], { restaurantId: 'r-1', query: {} }, { json });
+
+      expect(json.mock.calls[0][1][0]).not.toHaveProperty('originalImageUrl');
+    });
+
+    it('PUT devolve o produto salvo já com originalImageUrl (a web atualiza o formulário com ele)', async () => {
+      const { routes } = setup({
+        productRepository: { update: jest.fn().mockResolvedValue(buildProduct({ name: 'Pizza Calabresa' })) },
+        restaurantRepository: { findById: jest.fn().mockResolvedValue({ id: 'r-1', category: 'restaurante' }) },
+      });
+      const json = jest.fn();
+
+      await runOperatorChain(
+        routes['PUT /restaurants/me/products/:id'],
+        { restaurantId: 'r-1', params: { id: 'p-1' }, body: { name: 'Pizza Calabresa' } },
+        { json },
+      );
+
+      expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ originalImageUrl: expect.stringContaining('pizza-calabresa.jpeg') }));
+    });
+  });
+
   it('AC-3: DELETE /restaurants/me/products/:id sem uso em pedidos exclui de verdade (204)', async () => {
     const { productRepository, routes } = setup();
     const send = jest.fn();

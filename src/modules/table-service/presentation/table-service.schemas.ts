@@ -62,6 +62,11 @@ export const openTableOrderSchema = z.object({
   origin: z.enum(['web', 'comanda']).optional(),
 });
 
+// specs/0249 S29 — garçom (RestaurantOperator com papel `garcom`) de um pedido de mesa, inclusive já fechado.
+export const setTableOrderWaiterSchema = z.object({
+  waiterId: z.string().trim().min(1, 'Escolha o garçom'),
+});
+
 // Achado crítico da auditoria pré-produção (31/10/2026) — "sem idempotência real — nem no app,
 // nem no servidor": operationId era opcional e o controller gerava uma chave ALEATÓRIA quando
 // ausente (`table-service.controller.ts`), o que anula a própria deduplicação — um retry que

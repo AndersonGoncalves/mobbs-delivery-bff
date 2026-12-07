@@ -9,6 +9,7 @@ import { BaseRouter } from '../../../shared/router/base.router';
 import { parseBody } from '../../../shared/http/validate';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
 import { requireOperatorRole } from '../../../shared/http/require-operator-role.middleware';
+import { markSuccessLog } from '../../../shared/http/request-log';
 import { normalizePhoneNumber } from '../../../shared/utils/normalize-phone-number';
 import { IAddressRepository } from '../../customers/domain/repositories/address.repository.interface';
 import { ICustomerRepository } from '../../customers/domain/repositories/customer.repository.interface';
@@ -404,6 +405,7 @@ export class OperatorDraftsController extends BaseRouter {
 
       // T032 — só depois de fechar: se o servidor cair antes daqui, `loadDraft` termina o serviço.
       const releasedDraft = await this.operatorDraftRepository.releaseClaim(restaurantId, operatorId, slot, finalizeClaim);
+      markSuccessLog(req, 'pedido criado', finalOrder); // specs/0249 S09
       res.json(201, { order: finalOrder, draft: releasedDraft });
     } catch (error) {
       // REQ-24 — falha antes da criação mantém o rascunho (nunca finalizado, nunca perdido):

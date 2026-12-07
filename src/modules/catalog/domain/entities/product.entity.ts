@@ -108,6 +108,12 @@ export interface IProduct {
    * cliente/listagem leve leem. `undefined`/vazio — produto sem galeria, comportamento igual a
    * antes desta spec. */
   images?: string[];
+  /** specs/0249 S40 — foto com que o produto nasceu no cardápio padrão (autocadastro). Gravada só pelo seed de
+   * loja nova; nunca aceita no corpo das rotas de escrita. Ausente em produtos de lojas antigas. */
+  defaultImageUrl?: string;
+  /** specs/0249 S40 — resolvida na leitura da retaguarda (nunca gravada): `defaultImageUrl` ou, sem ela, a foto do
+   * produto de mesmo nome no cardápio padrão do ramo. Ausente = não há original para restaurar. */
+  originalImageUrl?: string;
   price: number;
   isAvailable: boolean;
   additionalGroups: IProductAdditionalGroup[];

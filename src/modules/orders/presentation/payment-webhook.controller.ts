@@ -5,6 +5,7 @@ import { BaseRouter } from '../../../shared/router/base.router';
 import { parseBody } from '../../../shared/http/validate';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
 import { requireOperatorRole } from '../../../shared/http/require-operator-role.middleware';
+import { markSuccessLog } from '../../../shared/http/request-log';
 import { IWhatsAppNotificationService } from '../../notifications/domain/services/i-whatsapp-notification.service';
 import { IRestaurantRepository } from '../../restaurants/domain/repositories/restaurant.repository.interface';
 import { IPayment } from '../domain/entities/order.entity';
@@ -93,6 +94,7 @@ export class PaymentWebhookController extends BaseRouter {
         this.cashRegisterService,
       ).confirm(order);
 
+      markSuccessLog(req, 'pagamento aprovado', updatedOrder); // specs/0249 S09
       res.json(200, { ...updatedOrder, payment: this.toPaymentSummary(updatedPayment) });
     });
 

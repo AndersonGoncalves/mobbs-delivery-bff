@@ -8,6 +8,7 @@ import { IRawMaterialRepository } from '../../raw-materials/domain/repositories/
 import { IStockMovementRepository } from '../../raw-materials/domain/repositories/stock-movement.repository.interface';
 import { IRestaurantRepository } from '../../restaurants/domain/repositories/restaurant.repository.interface';
 import { TotemController } from './totem.controller';
+import { getSuccessLogMark } from '../../../shared/http/request-log';
 
 type FakeRequest = Partial<Pick<Request, 'params' | 'body' | 'query'>> & {
   restaurantId?: string;
@@ -241,6 +242,19 @@ describe('TotemController (specs/0155-app-totem-autoatendimento)', () => {
         }),
       );
       expect(json).toHaveBeenCalledWith(201, { pixCode: undefined });
+    });
+
+    // specs/0249 S09 — o pedido do totem marca a linha de log de sucesso (só ids/número/forma; nunca o nome/telefone).
+    it('S09: marca a linha de log "pedido criado" sem os dados do cliente', async () => {
+      const created = { id: 'o-totem', restaurantId: 'r-1', orderNumber: 12, paymentMethod: 'cash', items: [] };
+      const { routes } = buildController({ orderRepository: { create: jest.fn().mockResolvedValue(created) } });
+      const req = { restaurantId: 'r-1', body: buildValidBody({ customerName: 'Maria Silva', customerPhone: '11999998888' }) };
+
+      await runTotemChain(routes['POST /restaurants/me/totem/orders'], req, { json: jest.fn() });
+
+      const mark = getSuccessLogMark(req);
+      expect(mark).toEqual({ event: 'pedido criado', restaurantId: 'r-1', orderId: 'o-totem', orderNumber: 12, paymentMethod: 'cash' });
+      expect(JSON.stringify(mark)).not.toMatch(/Maria|11999998888/);
     });
 
     // Achado crítico da auditoria pré-produção (31/10/2026) — "sem chave de idempotência real

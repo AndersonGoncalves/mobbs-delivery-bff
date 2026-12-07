@@ -82,7 +82,8 @@ describe('seedDefaultCatalog', () => {
   // specs/0047-ajustes-diversos-onboarding-estoque-pagamento REQ-11 — "Lanche" virou "Lanches"
   // (ajuste manual do usuário, fora desta spec, mas replicado aqui pra bater com o código real).
   // "restaurante" soma 4 ramos (várias categorias próprias) — ordem coberta no describe dele, no fim.
-  it.each(BUSINESS_TYPES.filter((type) => type !== 'restaurante'))('AC-11: tipo "%s" tem as categorias na ordem [própria, Lanches, Bebidas, Sobremesas]', (businessType) => {
+  // specs/0249 S19 — Açaí/Sorveteria saiu daqui (sem "Lanches", com "Sorvetes"); coberto no describe dele, no fim.
+  it.each(BUSINESS_TYPES.filter((type) => type !== 'restaurante' && type !== 'acai_sorveteria'))('AC-11: tipo "%s" tem as categorias na ordem [própria, Lanches, Bebidas, Sobremesas]', (businessType) => {
     const categoryNames = DEFAULT_CATALOGS_BY_BUSINESS_TYPE[businessType].categories.map((category) => category.categoryName);
 
     expect(categoryNames).toHaveLength(4);
@@ -100,7 +101,10 @@ describe('seedDefaultCatalog', () => {
       // `lanches_gerais` tem uma categoria "Lanches" própria além da padrão; as duas somam os produtos.
       const productsOf = (categoryName: string) =>
         categories.filter((category) => category.categoryName === categoryName).flatMap((category) => category.products.map((product) => product.name));
-      expect(productsOf('Lanches')).toEqual(expect.arrayContaining(['Coxinha de frango', 'Risole de carne']));
+      // specs/0249 S19 — Açaí/Sorveteria não traz mais "Lanches".
+      if (businessType !== 'acai_sorveteria') {
+        expect(productsOf('Lanches')).toEqual(expect.arrayContaining(['Coxinha de frango', 'Risole de carne']));
+      }
       expect(productsOf('Sobremesas')).toEqual(expect.arrayContaining(['Pudim de leite']));
     }
   });
@@ -322,5 +326,65 @@ describe('seedDefaultCatalog', () => {
     for (const product of pasteis.products) {
       expect(product.description?.trim()).toBeTruthy();
     }
+  });
+
+  // specs/0249 S40 — loja nova grava a foto original de cada produto (para "Restaurar imagem original").
+  it('specs/0249 S40: cada produto nasce com defaultImageUrl igual à foto do cardápio padrão', async () => {
+    const deps = buildDeps();
+
+    await seedDefaultCatalog('r-1', 'pizzaria', deps);
+
+    const calls = (deps.productRepository.create as jest.Mock).mock.calls.map((call) => call[1]);
+    expect(calls.find((input) => input.name === 'Pizza Mussarela')).toEqual(
+      expect.objectContaining({ imageUrl: expect.stringContaining('pizza-mussarela.jpeg'), defaultImageUrl: expect.stringContaining('pizza-mussarela.jpeg') }),
+    );
+    for (const input of calls) expect(input.defaultImageUrl).toBe(input.imageUrl);
+  });
+
+  // specs/0249 S19 + specs/0248 D11 — cardápio padrão de Açaí/Sorveteria (só lojas novas).
+  describe('specs/0249 S19 / 0248 D11: Açaí/Sorveteria', () => {
+    const catalog = DEFAULT_CATALOGS_BY_BUSINESS_TYPE.acai_sorveteria;
+    const template = (name: string) => catalog.additionalGroupTemplates.find((item) => item.name === name)!;
+
+    it('categorias [Açaí, Sorvetes, Bebidas, Sobremesas], sem "Lanches" (coxinha etc.)', () => {
+      expect(catalog.categories.map((category) => category.categoryName)).toEqual(['Açaí', 'Sorvetes', 'Bebidas', 'Sobremesas']);
+      const names = catalog.categories.flatMap((category) => category.products.map((product) => product.name));
+      expect(names).not.toContain('Coxinha de frango');
+    });
+
+    it('"Sorvetes" traz sorvetes com preço', () => {
+      const sorvetes = catalog.categories.find((category) => category.categoryName === 'Sorvetes')!.products;
+      expect(sorvetes.map((product) => product.name)).toEqual(
+        expect.arrayContaining(['Sorvete 1 bola', 'Sorvete 2 bolas', 'Casquinha', 'Milkshake 300 ml']),
+      );
+      for (const product of sorvetes) expect(product.price).toBeGreaterThan(0);
+    });
+
+    it('"Fruta (escolha uma)" obrigatório 1..1 e "Acompanhamentos" opcional 0..8 (não vira seletor de quantidade)', () => {
+      expect(template('Fruta (escolha uma)')).toEqual(expect.objectContaining({ required: true, minSelections: 1, maxSelections: 1 }));
+      expect(template('Fruta (escolha uma)').options.map((option) => option.name)).toEqual(['Banana', 'Morango', 'Kiwi']);
+      const acompanhamentos = template('Acompanhamentos');
+      expect(acompanhamentos).toEqual(expect.objectContaining({ required: false, minSelections: 0, maxSelections: 8 }));
+      expect(acompanhamentos.options).toHaveLength(8);
+      expect(acompanhamentos.options.every((option) => option.priceDelta === 0)).toBe(true);
+      expect(acompanhamentos.minSelections === acompanhamentos.maxSelections && acompanhamentos.maxSelections > 1).toBe(false);
+    });
+
+    it('os 3 copos de açaí (um por tamanho, sem grupo de tamanho) nascem ligados aos dois grupos por templateId', async () => {
+      const deps = buildDeps();
+
+      await seedDefaultCatalog('r-1', 'acai_sorveteria', deps);
+
+      expect(catalog.additionalGroupTemplates.map((item) => item.name)).not.toContain('Tamanho do copo');
+      const updates = (deps.productRepository.update as jest.Mock).mock.calls;
+      for (const cup of ['Açaí 300ml', 'Açaí 500ml', 'Açaí 700ml']) {
+        const call = updates.find(([id]) => id === `p-${cup}`);
+        expect(call?.[1].additionalGroups.map((group: { templateId: string }) => group.templateId)).toEqual([
+          'agt-Fruta (escolha uma)',
+          'agt-Acompanhamentos',
+        ]);
+      }
+      expect(updates).toHaveLength(3);
+    });
   });
 });

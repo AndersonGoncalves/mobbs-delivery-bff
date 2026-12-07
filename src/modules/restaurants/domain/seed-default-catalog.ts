@@ -77,6 +77,8 @@ export async function seedDefaultCatalog(restaurantId: string, businessType: Bus
         additionalGroups: [],
         // specs/0049-catalogo-padrao-bebidas-reais REQ-17.
         imageUrl: product.imageUrl,
+        // specs/0249 S40 — guarda a foto original para o "Restaurar imagem original" da retaguarda.
+        defaultImageUrl: product.imageUrl,
         availableAsAdditional: product.availableAsAdditional,
       });
       productIdsByName.set(product.name, created.id);

@@ -90,6 +90,8 @@ export interface IOrderRepository {
   findActiveTableOrder(restaurantId: string, tableId?: string): Promise<IOrder | null>;
   findClosedTableOrders(restaurantId: string, from: Date, to: Date): Promise<IOrder[]>;
   updateTableOrder(id: string, restaurantId: string, patch: Partial<IOrder>): Promise<IOrder | null>;
+  /** specs/0249 S29 — define/troca o garçom de um pedido de mesa, aberto OU fechado (nunca cancelado); `null` se não casar. */
+  setTableWaiter(id: string, restaurantId: string, waiter: { id: string; name: string }): Promise<IOrder | null>;
   addTablePayment(id: string, restaurantId: string, payment: NonNullable<IOrder['tablePayments']>[number]): Promise<IOrder | null>;
 
   /**

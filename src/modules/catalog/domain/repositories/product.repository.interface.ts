@@ -8,6 +8,8 @@ export type NewProductInput = {
   imageUrl?: string;
   /** specs/0109-galeria-fotos-produto — ver comentário do mesmo campo em `IProduct`. */
   images?: string[];
+  /** specs/0249 S40 — só o seed do cardápio padrão preenche (ver `IProduct.defaultImageUrl`). */
+  defaultImageUrl?: string;
   price: number;
   isAvailable: boolean;
   additionalGroups: IProductAdditionalGroupInput[];

@@ -329,6 +329,17 @@ export class OrderMongooseRepository implements IOrderRepository {
     return doc ? toEntity(doc) : null;
   }
 
+  // specs/0249 S29 — diferente de `updateTableOrder`, casa também pedido de mesa já fechado (`entregue`): o dono corrige
+  // o garçom depois do fechamento e o repasse (calculado na hora a partir de `tableWaiter`) já sai com a atribuição nova.
+  async setTableWaiter(id: string, restaurantId: string, waiter: { id: string; name: string }): Promise<IOrder | null> {
+    const doc = await OrderModel.findOneAndUpdate(
+      { _id: id, restaurantId, orderType: 'table', status: { $ne: 'cancelado' } },
+      { $set: { tableWaiter: waiter } },
+      { new: true },
+    ).lean<OrderLeanDocument>();
+    return doc ? toEntity(doc) : null;
+  }
+
   async addTablePayment(id: string, restaurantId: string, payment: NonNullable<IOrder['tablePayments']>[number]): Promise<IOrder | null> {
     const doc = await OrderModel.findOneAndUpdate(
       { _id: id, restaurantId, orderType: 'table', status: { $nin: ['entregue', 'cancelado'] } },

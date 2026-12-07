@@ -263,6 +263,26 @@ describe('OrderMongooseRepository.transitionStatus (specs/0121 T016)', () => {
   });
 });
 
+// specs/0249 S29 — trocar o garçom vale também pra mesa já fechada (`entregue`), nunca pra cancelada.
+describe('OrderMongooseRepository.setTableWaiter (specs/0249 S29)', () => {
+  afterEach(() => jest.clearAllMocks());
+
+  it('casa pedido de mesa da loja que não esteja cancelado (inclusive fechado) e grava o garçom', async () => {
+    const waiter = { id: 'op-1', name: 'Ana' };
+    const lean = jest.fn().mockResolvedValue(buildDoc({ orderType: 'table', status: 'entregue', tableWaiter: waiter }));
+    (OrderModel.findOneAndUpdate as jest.Mock).mockReturnValue({ lean });
+
+    const result = await new OrderMongooseRepository().setTableWaiter('order-1', 'r-1', waiter);
+
+    expect(OrderModel.findOneAndUpdate).toHaveBeenCalledWith(
+      { _id: 'order-1', restaurantId: 'r-1', orderType: 'table', status: { $ne: 'cancelado' } },
+      { $set: { tableWaiter: waiter } },
+      { new: true },
+    );
+    expect(result?.tableWaiter).toEqual(waiter);
+  });
+});
+
 // specs/0042 T024 — faturamento do mês: entregue, OU já pago antes da entrega (Pix/cartão online do
 // app, mesma regra do caixa) a partir da confirmação; cancelado e mesa ainda não fechada nunca entram.
 const EXPECTED_BILLABLE_FILTER = {

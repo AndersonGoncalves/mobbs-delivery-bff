@@ -37,6 +37,7 @@ import { KeetaClient } from '../../keeta-integration/infra/keeta-client';
 import { FiscalEmissionService } from '../../fiscal-integration/domain/services/fiscal-emission.service';
 import { IFiscalConfigRepository } from '../../fiscal-integration/domain/repositories/fiscal-config.repository.interface';
 import { ConfirmOnlinePaymentService } from '../domain/services/confirm-online-payment.service';
+import { markSuccessLog } from '../../../shared/http/request-log';
 import { StockReservationService } from '../domain/services/stock-reservation.service';
 import { isOrderCancellableByOperator, isValidOrderStatusTransition, nextOrderStatus } from '../domain/order-status-transitions';
 import { isFiscalPrintMissed } from '../domain/is-fiscal-print-missed';
@@ -420,6 +421,7 @@ export class OrdersController extends BaseRouter {
         }
       })();
 
+      markSuccessLog(req, 'pedido criado', order); // specs/0249 S09
       res.json(201, order);
     });
 
@@ -911,6 +913,7 @@ export class OrdersController extends BaseRouter {
           target: orderAuditTarget(order),
         });
 
+        markSuccessLog(req, 'pagamento aprovado', updatedOrder); // specs/0249 S09 — Pix confirmado pelo operador
         res.json(200, { ...updatedOrder, payment: this.toPaymentSummary(updatedPayment) });
       },
     );

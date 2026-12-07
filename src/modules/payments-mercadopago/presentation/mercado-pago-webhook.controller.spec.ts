@@ -6,6 +6,7 @@ import { IRestaurantRepository } from '../../restaurants/domain/repositories/res
 import { IWhatsAppNotificationService } from '../../notifications/domain/services/i-whatsapp-notification.service';
 import { MercadoPagoApiError, MercadoPagoClient } from '../infra/mercado-pago-client';
 import { MercadoPagoWebhookController } from './mercado-pago-webhook.controller';
+import { getSuccessLogMark } from '../../../shared/http/request-log';
 
 // Cliente falso (automock), mas o erro de verdade: o webhook decide pelo `status` dele (REQ-A18).
 jest.mock('../infra/mercado-pago-client', () => ({
@@ -228,6 +229,28 @@ describe('MercadoPagoWebhookController (specs/0170-integracao-mercado-pago)', ()
     expect(paymentRepository.markAsApprovedIfPending).not.toHaveBeenCalled();
   });
 
+  // specs/0249 S09 — pagamento aprovado marca a linha de log de sucesso; o reenvio do mesmo aviso não marca de novo.
+  it('S09: cartão aprovado marca a linha de log "pagamento aprovado" com restaurante, pedido e forma', async () => {
+    const { routes } = setup();
+    const req = buildReq('pay-1');
+
+    await routes['POST /webhooks/mercadopago'].at(-1)!(req, { json: jest.fn(), send: jest.fn() });
+
+    expect(getSuccessLogMark(req)).toEqual({ event: 'pagamento aprovado', restaurantId: 'r-1', orderId: 'o-1', orderNumber: 1, paymentMethod: 'creditCardOnline' });
+  });
+
+  it('S09: reenvio de pagamento já aprovado e pagamento não aprovado não marcam linha', async () => {
+    const { routes } = setup({ paymentRepository: { findByOrderId: jest.fn().mockResolvedValue(buildPayment({ status: 'aprovado' })) } });
+    const resent = buildReq('pay-1');
+    await routes['POST /webhooks/mercadopago'].at(-1)!(resent, { json: jest.fn(), send: jest.fn() });
+    expect(getSuccessLogMark(resent)).toBeUndefined();
+
+    MockedMercadoPagoClient.prototype.getPayment = jest.fn().mockResolvedValue({ id: 'mp-pay-99', status: 'pending', externalReference: 'o-1' });
+    const pending = buildReq('pay-1');
+    await setup().routes['POST /webhooks/mercadopago'].at(-1)!(pending, { json: jest.fn(), send: jest.fn() });
+    expect(getSuccessLogMark(pending)).toBeUndefined();
+  });
+
   it('reenvio pro mesmo pagamento já aprovado é 200 idempotente', async () => {
     const { paymentRepository, routes } = setup({ paymentRepository: { findByOrderId: jest.fn().mockResolvedValue(buildPayment({ status: 'aprovado' })) } });
     const json = jest.fn();
@@ -370,6 +393,23 @@ describe('MercadoPagoWebhookController (specs/0170-integracao-mercado-pago)', ()
       // O Pix mantém o id da ORDER (é o que o estorno do Pix usa) — não troca pelo id do pagamento.
       expect(paymentRepository.updateExternalReference).not.toHaveBeenCalled();
       expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ payment: { method: 'pix', status: 'aprovado' } }));
+    });
+
+    it('S09 (specs/0249): Pix aprovado marca a linha de log "pagamento aprovado"', async () => {
+      MockedMercadoPagoClient.prototype.getOrder = jest.fn().mockResolvedValue({ id: 'ORD01ABC', status: 'processed', externalReference: 'o-1' });
+      const { routes } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(pixOrder()) },
+        paymentRepository: {
+          findByOrderId: jest.fn().mockResolvedValue(pixPayment()),
+          markAsApprovedIfPending: jest.fn().mockResolvedValue(pixPayment({ status: 'aprovado' })),
+          markAsApproved: jest.fn().mockResolvedValue(pixPayment({ status: 'aprovado' })),
+        },
+      });
+      const req = buildReq('ORD01ABC', { type: 'order' });
+
+      await routes['POST /webhooks/mercadopago'].at(-1)!(req, { json: jest.fn(), send: jest.fn() });
+
+      expect(getSuccessLogMark(req)).toEqual(expect.objectContaining({ event: 'pagamento aprovado', orderId: 'o-1', paymentMethod: 'pix' }));
     });
 
     it('tópico order ainda aguardando o Pix (action_required) é 200 no-op', async () => {

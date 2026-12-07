@@ -59,6 +59,7 @@ function toEntity(doc: ProductLeanDocument): IProduct {
     description: doc.description,
     imageUrl: doc.imageUrl,
     images: doc.images?.length ? doc.images : doc.imageUrl ? [doc.imageUrl] : [],
+    defaultImageUrl: doc.defaultImageUrl,
     price: doc.price,
     isAvailable: doc.isAvailable,
     additionalGroups: doc.additionalGroups ?? [],

@@ -213,6 +213,25 @@ export class TableOrderService {
     return order;
   }
 
+  /**
+   * specs/0249 S29 — define/troca o garçom de um pedido de mesa, aberto ou já fechado (o aviso do repasse de garçom
+   * lista os fechados sem garçom pro dono corrigir). Mesma validação de `openOrder`: operador ativo, da loja, com papel
+   * Garçom. Pedido cancelado não entra no repasse, então não aceita. Devolve também o garçom anterior (registro de
+   * atividades).
+   */
+  async setWaiter(restaurantId: string, orderId: string, waiterId: string) {
+    const order = await this.getOrder(restaurantId, orderId);
+    if (order.status === 'cancelado') throw new ConflictError('Pedido cancelado não pode ter o garçom alterado');
+    const waiterOperator = await this.restaurantOperatorRepository.findById(waiterId);
+    if (!waiterOperator || waiterOperator.restaurantId !== restaurantId || waiterOperator.role !== 'garcom' || !waiterOperator.isActive) {
+      throw new NotFoundError('Garçom ativo não encontrado');
+    }
+    const waiter = { id: waiterOperator.id, name: waiterOperator.name || waiterOperator.email };
+    const updated = await this.orderRepository.setTableWaiter(order.id, restaurantId, waiter);
+    if (!updated) throw new ConflictError('Pedido cancelado não pode ter o garçom alterado');
+    return { order: updated, previousWaiter: order.tableWaiter };
+  }
+
   async addItem(restaurantId: string, orderId: string, input: { productId: string; quantity: number; selections: SelectionInput[]; notes?: string; operationId: string }) {
     const order = await this.findOpenOrder(restaurantId, orderId);
 
