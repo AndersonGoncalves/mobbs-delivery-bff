@@ -17,6 +17,7 @@ import { TableServiceController } from './table-service.controller';
 type FakeRequest = Partial<Pick<Request, 'params' | 'body' | 'query'>> & {
   restaurantId?: string;
   operatorRole?: Request['operatorRole'];
+  operatorId?: string;
   user?: { uid: string };
 };
 type FakeResponse = Pick<Response, 'json' | 'send'>;
@@ -1094,6 +1095,80 @@ describe('TableServiceController', () => {
         { json: jest.fn(), send: jest.fn() },
       ),
     ).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  // specs/0249 U30 — garçom logado que abre a mesa fica atribuído automaticamente.
+  describe('specs/0249 U30: mesa atribuída ao garçom que abriu', () => {
+    const garcom = { id: 'op-1', restaurantId: 'r-1', email: 'ana@exemplo.com', name: 'Ana', role: 'garcom', isActive: true, createdAt: new Date() };
+    const outroGarcom = { id: 'op-2', restaurantId: 'r-1', email: 'bruno@exemplo.com', role: 'garcom', isActive: true, createdAt: new Date() };
+
+    it('sem garçom escolhido, atribui a mesa ao garçom da sessão', async () => {
+      const findById = jest.fn().mockResolvedValue(garcom);
+      const { orderRepository, routes } = setup({
+        tableRepository: { findById: jest.fn().mockResolvedValue(buildTable()) },
+        orderRepository: { create: jest.fn().mockResolvedValue({ id: 'o-table', restaurantId: 'r-1' }) },
+        restaurantOperatorRepository: { findById },
+      });
+
+      await runOperatorChain(
+        routes['POST /restaurants/me/table-orders'],
+        { restaurantId: 'r-1', operatorRole: 'garcom', operatorId: 'op-1', body: { tableId: 't-1', waiterId: null } },
+        { json: jest.fn(), send: jest.fn() },
+      );
+
+      expect(findById).toHaveBeenCalledWith('op-1');
+      expect(orderRepository.create).toHaveBeenCalledWith(expect.objectContaining({ tableWaiter: { id: 'op-1', name: 'Ana' } }));
+    });
+
+    it('continua editável: garçom escolhido explicitamente prevalece sobre o da sessão', async () => {
+      const findById = jest.fn().mockResolvedValue(outroGarcom);
+      const { orderRepository, routes } = setup({
+        tableRepository: { findById: jest.fn().mockResolvedValue(buildTable()) },
+        orderRepository: { create: jest.fn().mockResolvedValue({ id: 'o-table', restaurantId: 'r-1' }) },
+        restaurantOperatorRepository: { findById },
+      });
+
+      await runOperatorChain(
+        routes['POST /restaurants/me/table-orders'],
+        { restaurantId: 'r-1', operatorRole: 'garcom', operatorId: 'op-1', body: { tableId: 't-1', waiterId: 'op-2' } },
+        { json: jest.fn(), send: jest.fn() },
+      );
+
+      expect(findById).toHaveBeenCalledWith('op-2');
+      expect(orderRepository.create).toHaveBeenCalledWith(expect.objectContaining({ tableWaiter: { id: 'op-2', name: 'bruno@exemplo.com' } }));
+    });
+
+    it.each(['dono', 'gerente', 'financeiro'] as const)('operador %s que abre a mesa sem garçom não é atribuído', async (role) => {
+      const findById = jest.fn();
+      const { orderRepository, routes } = setup({
+        tableRepository: { findById: jest.fn().mockResolvedValue(buildTable()) },
+        orderRepository: { create: jest.fn().mockResolvedValue({ id: 'o-table', restaurantId: 'r-1' }) },
+        restaurantOperatorRepository: { findById },
+      });
+
+      await runOperatorChain(
+        routes['POST /restaurants/me/table-orders'],
+        { restaurantId: 'r-1', operatorRole: role, operatorId: 'op-9', body: { tableId: 't-1' } },
+        { json: jest.fn(), send: jest.fn() },
+      );
+
+      expect(findById).not.toHaveBeenCalled();
+      expect(orderRepository.create).toHaveBeenCalledWith(expect.objectContaining({ tableWaiter: undefined }));
+    });
+
+    it('GET /table-service/map devolve currentWaiterId só quando o operador da sessão é garçom ativo', async () => {
+      const { routes } = setup({
+        restaurantOperatorRepository: { listByRestaurant: jest.fn().mockResolvedValue([garcom, outroGarcom]) },
+      });
+      const asWaiter = jest.fn();
+      const asOwner = jest.fn();
+
+      await runOperatorChain(routes['GET /restaurants/me/table-service/map'], { restaurantId: 'r-1', operatorRole: 'garcom', operatorId: 'op-1' }, { json: asWaiter, send: jest.fn() });
+      await runOperatorChain(routes['GET /restaurants/me/table-service/map'], { restaurantId: 'r-1', operatorRole: 'dono', operatorId: 'op-9' }, { json: asOwner, send: jest.fn() });
+
+      expect(asWaiter).toHaveBeenCalledWith(200, expect.objectContaining({ currentWaiterId: 'op-1' }));
+      expect(asOwner).toHaveBeenCalledWith(200, expect.objectContaining({ currentWaiterId: undefined }));
+    });
   });
 
   // Pedido explícito do usuário — dias com música ao vivo, usados pra condicionar o checkbox

@@ -74,7 +74,14 @@ export class RestaurantSignupController extends BaseRouter {
       const revendaCode = typeof req.query?.revenda === 'string' ? req.query.revenda.trim().toUpperCase() : '';
       const reseller = revendaCode ? await this.resellerRepository.findByCode(revendaCode) : null;
       // Defaults de restaurante recém-criado — ver `buildNewRestaurantInput` (domain/).
-      const restaurant = await this.restaurantRepository.create(buildNewRestaurantInput({ name, slug, phone: whatsapp, businessType }));
+      // specs/0249 S12 — a loja do autocadastro nasce FECHADA, com os passos "Confirmar endereço" e
+      // "Confirmar horário" pendentes (a Home mostra o que falta; o servidor recusa abrir antes).
+      // Fica aqui, não em `buildNewRestaurantInput`, pra valer só para o autocadastro.
+      const restaurant = await this.restaurantRepository.create({
+        ...buildNewRestaurantInput({ name, slug, phone: whatsapp, businessType }),
+        isActive: false,
+        openingConfirmation: { addressConfirmedAt: null, businessHoursConfirmedAt: null },
+      });
       await this.restaurantOperatorRepository.create(restaurant.id, email, 'dono', ownerName);
       if (referrerCustomerId) {
         await this.referralRepository.create({

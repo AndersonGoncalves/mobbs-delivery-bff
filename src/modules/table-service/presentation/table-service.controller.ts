@@ -82,7 +82,8 @@ export class TableServiceController extends BaseRouter {
     ];
 
     application.get('/restaurants/me/table-service/map', ...authenticated, async (req: Request, res: Response) => {
-      res.json(200, await this.tableOrders.getFloor(req.restaurantId!));
+      // specs/0249 U30 — operador da sessão, pra web pré-selecionar o garçom logado.
+      res.json(200, await this.tableOrders.getFloor(req.restaurantId!, { operatorId: req.operatorId, role: req.operatorRole }));
     });
 
     application.get('/restaurants/me/table-orders/active', ...authenticated, async (req: Request, res: Response) => {
@@ -93,7 +94,8 @@ export class TableServiceController extends BaseRouter {
 
     application.post('/restaurants/me/table-orders', ...authenticated, async (req: Request, res: Response) => {
       const input = parseBody(openTableOrderSchema, req.body);
-      res.json(201, await this.tableOrders.openOrder(req.restaurantId!, input));
+      // specs/0249 U30 — garçom logado que abre a mesa sem escolher garçom fica atribuído a ela.
+      res.json(201, await this.tableOrders.openOrder(req.restaurantId!, input, { operatorId: req.operatorId, role: req.operatorRole }));
     });
 
     application.get('/restaurants/me/table-orders/history', ...authenticated, async (req: Request, res: Response) => {

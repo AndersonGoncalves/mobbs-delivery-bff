@@ -6,6 +6,10 @@ import { IRestaurantRepository } from './repositories/restaurant.repository.inte
 
 export type NewRestaurantInput = Parameters<IRestaurantRepository['create']>[0];
 
+/** Cor primária padrão da plataforma, gravada em todo autocadastro (ver `buildNewRestaurantInput`).
+ * specs/0249 S18 — o checklist de onboarding não conta essa cor como "app personalizado". */
+export const DEFAULT_PRIMARY_COLOR = '#3E44E8';
+
 /** specs/0039-onboarding-primeiro-acesso REQ-1 — horário padrão "aberto todo dia, 08:00-23:00",
  * em vez de nascer vazio (o que faz o app mostrar "loja fechada" até o dono configurar). */
 const ALL_DAYS: IBusinessHours['dayOfWeek'][] = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
@@ -45,7 +49,7 @@ export function buildNewRestaurantInput(params: { name: string; slug: string; ph
     // padrão da plataforma, em vez de primaryColor/onPrimaryColor ausentes (sem default no
     // schema) e useWhiteBackground colorido (default `false` do schema), até o dono
     // configurar de verdade na retaguarda (App do cliente).
-    primaryColor: '#3E44E8',
+    primaryColor: DEFAULT_PRIMARY_COLOR,
     onPrimaryColor: '#FFFFFF',
     useWhiteBackground: true,
   };

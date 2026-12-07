@@ -38,6 +38,7 @@ describe('OnboardingChecklistController', () => {
   function setup(
     restaurantOverrides: Partial<IRestaurantRepository> = {},
     catalogOverrides: { categories?: unknown[]; products?: unknown[] } = {},
+    hasOrders = false,
   ) {
     const restaurantRepository: Partial<IRestaurantRepository> = {
       findById: jest.fn().mockResolvedValue(buildRestaurant()),
@@ -50,6 +51,7 @@ describe('OnboardingChecklistController', () => {
       restaurantRepository as IRestaurantRepository,
       menuCategoryRepository,
       productRepository,
+      { hasAnyOrder: jest.fn().mockResolvedValue(hasOrders) },
       passthroughOperatorMiddleware,
     ).initializeRoutes(application);
     return { routes };
@@ -72,6 +74,7 @@ describe('OnboardingChecklistController', () => {
       ],
       allDone: false,
       visitedItems: [],
+      hasOrders: false,
     });
   });
 
@@ -105,6 +108,7 @@ describe('OnboardingChecklistController', () => {
       ],
       allDone: true,
       visitedItems: [],
+      hasOrders: false,
     });
   });
 
@@ -215,5 +219,47 @@ describe('OnboardingChecklistController', () => {
 
     expect(markOnboardingItemVisited).toHaveBeenNthCalledWith(1, 'r-1', 'pix');
     expect(markOnboardingItemVisited).toHaveBeenNthCalledWith(2, 'r-1', 'whatsapp');
+  });
+
+  // ---- specs/0249 S18 — "Personalizar o app" só conclui ao abrir a tela (ou com personalização de verdade) ----
+  it('specs/0249 S18: cor padrão da plataforma (gravada no autocadastro) não marca "Personalizar o app"', async () => {
+    const { routes } = setup({ findById: jest.fn().mockResolvedValue(buildRestaurant({ primaryColor: '#3e44e8' })) });
+    const json = jest.fn();
+
+    await runAuthenticatedChain(routes['GET /restaurants/me/onboarding-checklist'], {}, { json });
+
+    const payload = json.mock.calls[0][1] as { items: Array<{ key: string; done: boolean }> };
+    expect(payload.items.find((item) => item.key === 'customerApp')).toEqual({ key: 'customerApp', done: false });
+  });
+
+  it('specs/0249 S18: com a tela visitada, "Personalizar o app" fica concluído mesmo com a cor padrão', async () => {
+    const { routes } = setup({
+      findById: jest.fn().mockResolvedValue(buildRestaurant({ primaryColor: '#3E44E8', onboardingVisitedItems: ['customerApp'] })),
+    });
+    const json = jest.fn();
+
+    await runAuthenticatedChain(routes['GET /restaurants/me/onboarding-checklist'], {}, { json });
+
+    const payload = json.mock.calls[0][1] as { items: Array<{ key: string; done: boolean }> };
+    expect(payload.items.find((item) => item.key === 'customerApp')).toEqual({ key: 'customerApp', done: true });
+  });
+
+  it('specs/0249 S18: POST visited aceita customerApp', async () => {
+    const markOnboardingItemVisited = jest.fn().mockResolvedValue(undefined);
+    const { routes } = setup({ markOnboardingItemVisited });
+
+    await runAuthenticatedChain(routes['POST /restaurants/me/onboarding-checklist/visited'], { body: { key: 'customerApp' } } as FakeRequest, { send: jest.fn() } as unknown as FakeResponse);
+
+    expect(markOnboardingItemVisited).toHaveBeenCalledWith('r-1', 'customerApp');
+  });
+
+  // ---- specs/0249 S60 — `hasOrders`: a Home mostra o painel do dia a partir do primeiro pedido ----
+  it('specs/0249 S60: devolve hasOrders true quando o restaurante já tem pedido', async () => {
+    const { routes } = setup({}, {}, true);
+    const json = jest.fn();
+
+    await runAuthenticatedChain(routes['GET /restaurants/me/onboarding-checklist'], {}, { json });
+
+    expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ hasOrders: true }));
   });
 });

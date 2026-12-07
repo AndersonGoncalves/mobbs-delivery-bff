@@ -239,6 +239,7 @@ describe('RestaurantsController', () => {
         updateBusinessHours: jest.fn().mockResolvedValue(buildRestaurant()),
         setActive: jest.fn().mockResolvedValue(buildRestaurant({ isActive: false })),
         updateSlug: jest.fn().mockResolvedValue(buildRestaurant({ slug: 'novo-slug' })),
+        confirmOpeningStep: jest.fn().mockResolvedValue(undefined),
         ...repositoryOverrides,
       };
       const { application, routes } = buildFakeApplication();
@@ -906,6 +907,85 @@ describe('RestaurantsController', () => {
 
       expect(repository.setActive).toHaveBeenCalledWith('1', false);
       expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ isActive: false }));
+    });
+
+    // ---- specs/0249 S12 — loja do autocadastro nasce fechada até confirmar endereço e horário ----
+    const VALID_PROFILE_ADDRESS = {
+      street: 'Rua 1', number: '10', neighborhood: 'Centro', city: 'Fortaleza', state: 'CE', zipCode: '60000000',
+    };
+
+    it('specs/0249 S12: abrir a loja do autocadastro com passo pendente é recusado (409) com mensagem clara', async () => {
+      const { repository, routes } = setup({
+        findById: jest.fn().mockResolvedValue(buildRestaurant({
+          isActive: false,
+          openingConfirmation: { addressConfirmedAt: new Date('2026-12-07'), businessHoursConfirmedAt: null },
+        })),
+      });
+
+      await expect(
+        runAuthenticatedChain(routes['PATCH /restaurants/me/active'], { body: { isActive: true } }, { json: jest.fn() }),
+      ).rejects.toMatchObject({
+        statusCode: 409,
+        message: 'Antes de abrir a loja, confirme o horário de funcionamento (salve a tela Horários).',
+      });
+      expect(repository.setActive).not.toHaveBeenCalled();
+    });
+
+    it('specs/0249 S12: com endereço e horário confirmados, a loja do autocadastro abre', async () => {
+      const { repository, routes } = setup({
+        findById: jest.fn().mockResolvedValue(buildRestaurant({
+          isActive: false,
+          openingConfirmation: { addressConfirmedAt: new Date('2026-12-07'), businessHoursConfirmedAt: new Date('2026-12-07') },
+        })),
+        setActive: jest.fn().mockResolvedValue(buildRestaurant({ isActive: true })),
+      });
+      const json = jest.fn();
+
+      await runAuthenticatedChain(routes['PATCH /restaurants/me/active'], { body: { isActive: true } }, { json });
+
+      expect(repository.setActive).toHaveBeenCalledWith('1', true);
+    });
+
+    it('specs/0249 S12: loja sem openingConfirmation (anterior à regra) abre sem trava', async () => {
+      const { repository, routes } = setup({ setActive: jest.fn().mockResolvedValue(buildRestaurant({ isActive: true })) });
+
+      await runAuthenticatedChain(routes['PATCH /restaurants/me/active'], { body: { isActive: true } }, { json: jest.fn() });
+
+      expect(repository.setActive).toHaveBeenCalledWith('1', true);
+    });
+
+    it('specs/0249 S12: fechar a loja nunca é travado, mesmo com passo pendente', async () => {
+      const { repository, routes } = setup({
+        findById: jest.fn().mockResolvedValue(buildRestaurant({
+          openingConfirmation: { addressConfirmedAt: null, businessHoursConfirmedAt: null },
+        })),
+      });
+
+      await runAuthenticatedChain(routes['PATCH /restaurants/me/active'], { body: { isActive: false } }, { json: jest.fn() });
+
+      expect(repository.setActive).toHaveBeenCalledWith('1', false);
+    });
+
+    it('specs/0249 S12: salvar Horários confirma o passo "Confirmar horário" antes de gravar', async () => {
+      const { repository, routes } = setup();
+      const body = [{ dayOfWeek: 'monday', isClosed: false, openTime: '08:00', closeTime: '18:00' }];
+
+      await runAuthenticatedChain(routes['PUT /restaurants/me/business-hours'], { body }, { json: jest.fn() });
+
+      expect(repository.confirmOpeningStep).toHaveBeenCalledWith('1', 'businessHours');
+      expect((repository.confirmOpeningStep as jest.Mock).mock.invocationCallOrder[0])
+        .toBeLessThan((repository.updateBusinessHours as jest.Mock).mock.invocationCallOrder[0]);
+    });
+
+    it('specs/0249 S12: salvar o Perfil com endereço confirma o passo "Confirmar endereço"; sem endereço, não', async () => {
+      const { repository, routes } = setup();
+
+      await runAuthenticatedChain(routes['PUT /restaurants/me'], { body: { address: VALID_PROFILE_ADDRESS } }, { json: jest.fn() });
+      expect(repository.confirmOpeningStep).toHaveBeenCalledWith('1', 'address');
+
+      (repository.confirmOpeningStep as jest.Mock).mockClear();
+      await runAuthenticatedChain(routes['PUT /restaurants/me'], { body: { name: 'Outro nome' } }, { json: jest.fn() });
+      expect(repository.confirmOpeningStep).not.toHaveBeenCalled();
     });
 
     // specs/0162-topbar-busca-breadcrumb REQ-5/AC-5 — revoga, só pra esta rota, a exceção

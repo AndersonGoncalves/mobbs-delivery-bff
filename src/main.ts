@@ -567,6 +567,7 @@ server
       restaurantRepository,
       new MenuCategoryMongooseRepository(promotionRepository),
       productRepository,
+      orderRepository,
       restaurantOperatorMiddleware,
     ),
     new RestaurantOperatorsController(restaurantOperatorRepository, restaurantOperatorMiddleware, emailService),

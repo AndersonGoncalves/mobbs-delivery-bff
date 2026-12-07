@@ -75,6 +75,12 @@ export interface IRestaurantBilling {
   cycle: 'monthly' | 'annual';
 }
 
+/** specs/0249 S12 — passos que liberam a primeira abertura de uma loja do autocadastro. */
+export interface IRestaurantOpeningConfirmation {
+  addressConfirmedAt: Date | null;
+  businessHoursConfirmedAt: Date | null;
+}
+
 export interface IRestaurant {
   id: string;
   name: string;
@@ -259,6 +265,10 @@ export interface IRestaurant {
   /** specs/0185 — itens opcionais do checklist de onboarding que algum operador já abriu (vale para
    * o restaurante inteiro, em qualquer computador). */
   onboardingVisitedItems?: string[];
+  /** specs/0249 S12 — só nas lojas do autocadastro (que nascem fechadas): data em que o dono
+   * salvou o Perfil (endereço) e os Horários. Enquanto um dos dois for `null`, a loja não pode ser
+   * aberta (`canOpenRestaurant`). Ausente (lojas anteriores) = sem trava nenhuma. */
+  openingConfirmation?: IRestaurantOpeningConfirmation;
   /** specs/0047-ajustes-diversos-onboarding-estoque-pagamento REQ-10 — formas de pagamento que
    * este restaurante aceita hoje (reaproveita o mesmo `PaymentMethod` de `Order.paymentMethod`,
    * não um enum próprio) — nasce com as 5 ativas no autocadastro (`RestaurantSignupController`). */

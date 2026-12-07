@@ -13,6 +13,7 @@ import { ITableMapLayoutRepository } from '../repositories/table-map-layout.repo
 import { IRestaurantOperatorRepository } from '../../../restaurant-operators/domain/repositories/restaurant-operator.repository.interface';
 import { ICashRegisterService } from '../../../financeiro/domain/services/i-cash-register.service';
 import { FiscalEmissionService } from '../../../fiscal-integration/domain/services/fiscal-emission.service';
+import { OperatorRole } from '../../../restaurant-operators/domain/entities/restaurant-operator.entity';
 
 type SelectionInput = { groupName: string; optionName: string; nestedSelections?: SelectionInput[] };
 type Adjustment = NonNullable<IOrder['tableAdjustment']>;
@@ -27,6 +28,12 @@ type Adjustment = NonNullable<IOrder['tableAdjustment']>;
  * controller" usado lá (a checagem real de totais mora toda em `TableOrderService`, não faz
  * sentido duplicá-la no controller só pra bater 100% com o outro estilo).
  */
+/** specs/0249 U30 — operador logado que faz a chamada (sessão), usado na atribuição do garçom. */
+export interface TableOrderActor {
+  operatorId?: string;
+  role?: OperatorRole;
+}
+
 export class OverpaymentRequiresConfirmationError extends Error {
   constructor(
     public readonly alreadyPaid: number,
@@ -105,7 +112,10 @@ export class TableOrderService {
     private readonly fiscalEmissionService?: FiscalEmissionService,
   ) {}
 
-  async getFloor(restaurantId: string) {
+  // specs/0249 U30 — `actor` é o operador logado (vindo de `restaurantOperatorMiddleware`, nunca do
+  // corpo da requisição): quando é um garçom ativo, `currentWaiterId` diz à web qual garçom
+  // pré-selecionar ao abrir a mesa (a atribuição de verdade acontece em `openOrder`).
+  async getFloor(restaurantId: string, actor?: TableOrderActor) {
     const [tables, activeOrders, layout, operators] = await Promise.all([
       this.tableRepository.listByRestaurant(restaurantId),
       this.orderRepository.findActiveByRestaurant(restaurantId),
@@ -128,6 +138,9 @@ export class TableOrderService {
       spendingLimit: layout.spendingLimit,
       counterPositions: layout.counterPositions ?? {},
       liveMusicDays: layout.liveMusicDays,
+      currentWaiterId: actor?.role === 'garcom' && operators.some((operator) => operator.id === actor.operatorId && operator.role === 'garcom' && operator.isActive)
+        ? actor.operatorId
+        : undefined,
     };
   }
 
@@ -145,7 +158,7 @@ export class TableOrderService {
     return order;
   }
 
-  async openOrder(restaurantId: string, input: { tableId?: string | null; waiterId?: string | null; origin?: 'web' | 'comanda' }) {
+  async openOrder(restaurantId: string, input: { tableId?: string | null; waiterId?: string | null; origin?: 'web' | 'comanda' }, actor?: TableOrderActor) {
     const table = input.tableId ? await this.tableRepository.findById(input.tableId, restaurantId) : null;
     if (input.tableId && !table) throw new NotFoundError('Mesa não encontrada');
     if (table && (table.activeOrderId || await this.orderRepository.findActiveTableOrder(restaurantId, table.id))) {
@@ -154,9 +167,13 @@ export class TableOrderService {
 
     // specs/0137-papeis-garcom-motoboy REQ-7 — `waiterId` agora é o id de um `RestaurantOperator`
     // com papel `garcom`, não mais de um `TableWaiter` cadastral.
-    const waiterOperator = input.waiterId ? await this.restaurantOperatorRepository.findById(input.waiterId) : null;
+    // specs/0249 U30 — quem abre a mesa com o papel Garçom fica atribuído a ela automaticamente
+    // quando nenhum garçom foi escolhido; escolher outro garçom continua valendo (editável). O
+    // operador vem da sessão (`actor`), não do cliente.
+    const waiterId = input.waiterId || (actor?.role === 'garcom' ? actor.operatorId : undefined);
+    const waiterOperator = waiterId ? await this.restaurantOperatorRepository.findById(waiterId) : null;
     if (
-      input.waiterId &&
+      waiterId &&
       (!waiterOperator || waiterOperator.restaurantId !== restaurantId || waiterOperator.role !== 'garcom' || !waiterOperator.isActive)
     ) {
       throw new NotFoundError('Garçom ativo não encontrado');

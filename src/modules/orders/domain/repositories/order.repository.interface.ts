@@ -219,6 +219,10 @@ export interface IOrderRepository {
    */
   hasDeliveredOrder(customerId: string, restaurantId: string): Promise<boolean>;
 
+  /** specs/0249 S60 — se o restaurante já recebeu algum pedido (qualquer status/canal): a partir
+   * do primeiro, a Home do dono/gerente mostra o painel do dia abaixo do checklist. */
+  hasAnyOrder(restaurantId: string): Promise<boolean>;
+
   /** specs/0249 S54 — número do último pedido `entregue` do cliente no restaurante (o que motivou a
    * avaliação); `undefined` sem pedido entregue. */
   findLastDeliveredOrderNumber(customerId: string, restaurantId: string): Promise<number | undefined>;
