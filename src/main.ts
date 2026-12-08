@@ -23,6 +23,8 @@ import { SuggestionsController } from './modules/suggestions/presentation/sugges
 import { HelpArticleMongooseRepository } from './modules/help/infra/help-article.mongoose.repository';
 import { HelpArticleController } from './modules/help/presentation/help-article.controller';
 import { buildRestaurantOperatorMiddleware } from './shared/http/restaurant-operator.middleware';
+import { parseSupportEmails } from './shared/http/support-access';
+import { SupportAccessController } from './modules/support-access/presentation/support-access.controller';
 import { RestaurantMongooseRepository } from './modules/restaurants/infra/repositories/restaurant.mongoose.repository';
 import { RestaurantsController } from './modules/restaurants/presentation/restaurants.controller';
 import { RestaurantSignupController } from './modules/restaurants/presentation/restaurant-signup.controller';
@@ -227,7 +229,10 @@ const server = new Server();
 
 const restaurantOperatorRepository = new RestaurantOperatorMongooseRepository();
 const restaurantRepository = new RestaurantMongooseRepository();
-const restaurantOperatorMiddleware = buildRestaurantOperatorMiddleware(restaurantOperatorRepository, restaurantRepository);
+// specs/0254 — e-mails de suporte entram em qualquer restaurante (escolhido pelo cabeçalho X-Restaurant-Id).
+const supportEmails = parseSupportEmails(process.env.SUPPORT_EMAILS);
+const supportAccess = { emails: supportEmails, restaurantRepository };
+const restaurantOperatorMiddleware = buildRestaurantOperatorMiddleware(restaurantOperatorRepository, restaurantRepository, supportAccess);
 // specs/0189-painel-revenda — instâncias únicas, compartilhadas por `RestaurantSignupController`
 // (vínculo automático via `?revenda=`), `ResellerController` e `PlatformResellersController`.
 const resellerRepository = new ResellerMongooseRepository();
@@ -358,7 +363,7 @@ const prospectOutreachService = new ProspectOutreachService(prospectRepository, 
 // `restaurantOperatorMiddlewareWithoutBillingGuard` (sem `restaurantRepository`, ao contrário de
 // `restaurantOperatorMiddleware` acima) nunca lança `BillingBlockedError` — REQ-26 exige que o
 // lojista BLOQUEADO continue acessando a própria página de regularização.
-const restaurantOperatorMiddlewareWithoutBillingGuard = buildRestaurantOperatorMiddleware(restaurantOperatorRepository);
+const restaurantOperatorMiddlewareWithoutBillingGuard = buildRestaurantOperatorMiddleware(restaurantOperatorRepository, undefined, supportAccess);
 const billingPayerRepository = new BillingPayerMongooseRepository();
 const billingSettingsVersionRepository = new BillingSettingsVersionMongooseRepository();
 const obligationRepository = new SubscriptionObligationMongooseRepository();
@@ -534,6 +539,8 @@ configureAuditRecorder(auditEventRepository);
 
 server
   .bootstrap([
+    // specs/0254 REQ-2 — escolha do restaurante pelo suporte.
+    new SupportAccessController(restaurantRepository, supportEmails),
     new SupportController(
       new SupportSettingsMongooseRepository(),
       buildPlatformAdminMiddleware(parsePlatformAdminEmails(process.env.PLATFORM_ADMIN_EMAILS)),

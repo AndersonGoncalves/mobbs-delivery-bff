@@ -30,7 +30,8 @@ export class Server {
 
     this.application.pre((_req, res, next) => {
       res.header('Access-Control-Allow-Origin', '*');
-      res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+      // specs/0254 — `X-Restaurant-Id`: restaurante escolhido pelo suporte.
+      res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Restaurant-Id');
       res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
       // Achado da auditoria pré-produção (31/10/2026) — "listas carregam tudo de uma vez;
       // paginação só no front": `X-Total-Count` (total de registros, nunca o total da página)

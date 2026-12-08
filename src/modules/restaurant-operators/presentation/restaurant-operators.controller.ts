@@ -3,6 +3,7 @@ import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from 'r
 
 import { BaseRouter } from '../../../shared/router/base.router';
 import { parseBody } from '../../../shared/http/validate';
+import { buildSupportOperator, SUPPORT_OPERATOR_ID } from '../../../shared/http/support-access';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
 import { requireOperatorRole, requireOwnerRole } from '../../../shared/http/require-operator-role.middleware';
 import { diffFields, recordAudit } from '../../audit-log/domain/audit-recorder';
@@ -62,6 +63,11 @@ export class RestaurantOperatorsController extends BaseRouter {
     // pela web pra decidir o que mostrar na navegação, REQ-5 UX — a barreira real continua sendo
     // o 403 de cada rota de módulo).
     application.get('/restaurants/me/operators/me', ...authenticated, async (req: Request, res: Response) => {
+      // specs/0254 REQ-3 — o suporte é um operador virtual (não existe no banco).
+      if (req.operatorId === SUPPORT_OPERATOR_ID) {
+        res.json(200, buildSupportOperator(req.restaurantId!, req.operatorEmail!));
+        return;
+      }
       const operator = await this.operatorRepository.findById(req.operatorId!);
       res.json(200, this.render(operator));
     });

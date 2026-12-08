@@ -48,6 +48,10 @@ export const handleError = (
     case 'OperatorRemovedError':
       defineToJSON(err, { message: err.message, code: 'operator_removed' });
       break;
+    // specs/0254 REQ-7 — suporte sem restaurante escolhido: a retaguarda abre a escolha.
+    case 'SupportRestaurantRequiredError':
+      defineToJSON(err, { message: err.message, code: 'support_restaurant_required' });
+      break;
     default:
       defineToJSON(err, { message: err.message });
   }
