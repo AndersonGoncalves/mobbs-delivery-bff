@@ -59,12 +59,7 @@ export class ReconciliationService {
     if (!obligation.asaasChargeId) return;
 
     const payment = await this.deps.asaasClient.getPayment(obligation.asaasChargeId);
-    await this.deps.subscriptionEventRepository.append({
-      obligationId: obligation.id,
-      type: 'reconciled',
-      payload: { status: payment.status },
-      actor: 'system',
-    });
+    await this.recordIfChanged(obligation.id, payment);
 
     if (PAID_STATUSES.has(payment.status)) {
       // specs/0175 T058 — estorno PARCIAL: o Asaas mantém "RECEIVED" e devolve parte. Só pede decisão de novo se
@@ -102,5 +97,24 @@ export class ReconciliationService {
     // `PENDING`/demais estados (ex. `REFUND_IN_PROGRESS`, chargeback) — o evento acima já ficou
     // registrado como pendência; REQ-23 é explícito que disputa/estorno parcial não são
     // auto-resolvidos, só tratamento administrativo (REQ-32).
+  }
+
+  /**
+   * specs/0255 REQ-1 — a consulta ao Asaas roda a cada 5 min para cada fatura em aberto (pega webhook perdido), mas o
+   * evento "reconciled" só é gravado quando o status (ou o valor devolvido) muda em relação ao último registrado. Antes
+   * gravava sempre: 288 eventos iguais por dia por fatura em aberto.
+   */
+  private async recordIfChanged(obligationId: string, payment: { status: string; refundedValue?: number }): Promise<void> {
+    const refundedValue = payment.refundedValue ?? 0;
+    const events = await this.deps.subscriptionEventRepository.listByObligation(obligationId);
+    const last = events.find((event) => event.type === 'reconciled');
+    const lastPayload = (last?.payload ?? {}) as { status?: string; refundedValue?: number };
+    if (last && lastPayload.status === payment.status && (lastPayload.refundedValue ?? 0) === refundedValue) return;
+    await this.deps.subscriptionEventRepository.append({
+      obligationId,
+      type: 'reconciled',
+      payload: refundedValue > 0 ? { status: payment.status, refundedValue } : { status: payment.status },
+      actor: 'system',
+    });
   }
 }
