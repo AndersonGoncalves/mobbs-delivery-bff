@@ -3,19 +3,21 @@ import { IRestaurant } from '../../restaurants/domain/entities/restaurant.entity
 
 type Handler = (req: unknown, res: unknown) => Promise<void>;
 
-function setup() {
+function setup(extra: IRestaurant[] = []) {
   const routes: Record<string, Handler[]> = {};
   const application = { get: (path: string, ...handlers: Handler[]) => { routes[`GET ${path}`] = handlers; } };
   const restaurants = [
     { id: 'r-2', name: 'Sabor Único', slug: 'sabor-unico', isActive: true },
     { id: 'r-1', name: 'Marmitaria Caseira', slug: 'marmitaria-caseira', isActive: true, logoUrl: 'logo.png' },
+    ...extra,
   ] as IRestaurant[];
   new SupportAccessController({ listAll: async () => restaurants }, ['suporte@bsdelivery.com.br']).initializeRoutes(application as never);
   // Pula o Firebase (spec própria) e roda o resto.
   const run = async (route: string, req: unknown) => {
     const json = jest.fn();
-    for (const handler of routes[route].slice(1)) await handler(req, { json });
-    return json;
+    const header = jest.fn();
+    for (const handler of routes[route].slice(1)) await handler(req, { json, header });
+    return Object.assign(json, { header });
   };
   return { run };
 }
@@ -38,5 +40,14 @@ describe('specs/0254 — SupportAccessController', () => {
     expect(me).toHaveBeenCalledWith(200, { isSupport: false });
     const support = await run('GET /support-access/me', { user: { email: 'suporte@bsdelivery.com.br' } });
     expect(support).toHaveBeenCalledWith(200, { isSupport: true });
+  });
+
+  it('AC-8: devolve no máximo 50 e o total real em X-Total-Count', async () => {
+    const many = Array.from({ length: 60 }, (_, i) => ({ id: `x-${i}`, name: `Loja ${String(i).padStart(2, '0')}`, slug: `loja-${i}`, isActive: true }));
+    const { run } = setup(many as IRestaurant[]);
+    const result = await run('GET /support-access/restaurants', { user: { email: 'suporte@bsdelivery.com.br' }, query: {} });
+
+    expect(result.mock.calls[0][1]).toHaveLength(50);
+    expect(result.header).toHaveBeenCalledWith('X-Total-Count', '62');
   });
 });
