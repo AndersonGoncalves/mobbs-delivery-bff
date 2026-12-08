@@ -152,6 +152,11 @@ export class TableOrderService {
     return this.orderRepository.findClosedTableOrders(restaurantId, from, to);
   }
 
+  /** specs/0252 REQ-13 — aba "Cancelados" de Atendimento de mesas. */
+  async getCancelledHistory(restaurantId: string, from: Date, to: Date) {
+    return this.orderRepository.findCancelledTableOrders(restaurantId, from, to);
+  }
+
   async getOrder(restaurantId: string, orderId: string) {
     const order = await this.orderRepository.findById(orderId);
     if (!order || order.restaurantId !== restaurantId || order.orderType !== 'table') throw new NotFoundError('Pedido de mesa não encontrado');

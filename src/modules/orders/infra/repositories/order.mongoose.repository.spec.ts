@@ -323,3 +323,27 @@ describe('OrderMongooseRepository — faturamento do mês (specs/0042 T024)', ()
     expect(result.get('r-1')).toBe(231440);
   });
 });
+
+// specs/0252 REQ-13 — aba "Cancelados" de Atendimento de mesas: pela data do cancelamento (statusHistory).
+describe('OrderMongooseRepository.findCancelledTableOrders', () => {
+  afterEach(() => jest.clearAllMocks());
+
+  it('filtra mesa/balcão cancelados no período pela data do cancelamento, sem os incorporados a outra mesa', async () => {
+    const { sort } = mockFindResult([buildDoc({ orderType: 'table', status: 'cancelado' })]);
+    const repository = new OrderMongooseRepository();
+    const from = new Date('2026-12-08T03:00:00.000Z');
+    const to = new Date('2026-12-09T02:59:59.999Z');
+
+    const orders = await repository.findCancelledTableOrders('r-1', from, to);
+
+    expect(OrderModel.find).toHaveBeenCalledWith({
+      restaurantId: 'r-1',
+      orderType: 'table',
+      status: 'cancelado',
+      tableMergedIntoOrderId: { $exists: false },
+      statusHistory: { $elemMatch: { status: 'cancelado', changedAt: { $gte: from, $lt: to } } },
+    });
+    expect(sort).toHaveBeenCalledWith({ createdAt: -1 });
+    expect(orders).toHaveLength(1);
+  });
+});

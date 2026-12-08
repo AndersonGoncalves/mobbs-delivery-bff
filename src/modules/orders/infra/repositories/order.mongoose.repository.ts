@@ -320,6 +320,19 @@ export class OrderMongooseRepository implements IOrderRepository {
     return docs.map(toEntity);
   }
 
+  async findCancelledTableOrders(restaurantId: string, from: Date, to: Date): Promise<IOrder[]> {
+    const docs = await OrderModel.find({
+      restaurantId,
+      orderType: 'table',
+      status: 'cancelado',
+      tableMergedIntoOrderId: { $exists: false },
+      statusHistory: { $elemMatch: { status: 'cancelado', changedAt: { $gte: from, $lt: to } } },
+    })
+      .sort({ createdAt: -1 })
+      .lean<OrderLeanDocument[]>();
+    return docs.map(toEntity);
+  }
+
   async updateTableOrder(id: string, restaurantId: string, patch: Partial<IOrder>): Promise<IOrder | null> {
     const doc = await OrderModel.findOneAndUpdate(
       { _id: id, restaurantId, orderType: 'table', status: { $nin: ['entregue', 'cancelado'] } },

@@ -837,6 +837,28 @@ describe('TableServiceController', () => {
     ]);
   });
 
+  // specs/0252 REQ-13 — aba "Cancelados" de Atendimento de mesas.
+  it('GET /restaurants/me/table-orders/history?status=cancelado lista os atendimentos cancelados', async () => {
+    const cancelled = [{ id: 'o-c', restaurantId: 'r-1', orderType: 'table', status: 'cancelado' }];
+    const findCancelledTableOrders = jest.fn().mockResolvedValue(cancelled);
+    const findClosedTableOrders = jest.fn().mockResolvedValue([]);
+    const { routes } = setup({
+      orderRepository: { findCancelledTableOrders, findClosedTableOrders },
+      restaurantRepository: { findById: jest.fn().mockResolvedValue({ id: 'r-1', autoPrintMaxAgeMinutes: 5 }) },
+    });
+    const json = jest.fn();
+
+    await runOperatorChain(
+      routes['GET /restaurants/me/table-orders/history'],
+      { restaurantId: 'r-1', query: { from: '2026-11-01T00:00:00.000Z', to: '2026-11-18T00:00:00.000Z', status: 'cancelado' } },
+      { json, send: jest.fn() },
+    );
+
+    expect(findCancelledTableOrders).toHaveBeenCalledWith('r-1', new Date('2026-11-01T00:00:00.000Z'), new Date('2026-11-18T00:00:00.000Z'));
+    expect(findClosedTableOrders).not.toHaveBeenCalled();
+    expect(json).toHaveBeenCalledWith(200, [expect.objectContaining({ id: 'o-c' })]);
+  });
+
   it('GET /restaurants/me/table-orders/:id inclui autoPrintMissed/fiscalPrintMissed do pedido', async () => {
     const tooOld = new Date(Date.now() - 10 * 60_000).toISOString();
     const order = { id: 'o-table', restaurantId: 'r-1', orderType: 'table', status: 'entregue', tableClosedAt: tooOld };

@@ -128,6 +128,7 @@ export const closeTableOrderSchema = z.object({
   clientRequestId: z.string().min(1),
 });
 const tableHistoryDateSchema = z.string().refine((value) => !Number.isNaN(Date.parse(value)), 'Data inválida');
-export const tableOrderHistoryQuerySchema = z.object({ from: tableHistoryDateSchema, to: tableHistoryDateSchema })
+// specs/0252 REQ-13 — `status=cancelado` lista os atendimentos cancelados; sem ele, os fechados (como antes).
+export const tableOrderHistoryQuerySchema = z.object({ from: tableHistoryDateSchema, to: tableHistoryDateSchema, status: z.enum(['entregue', 'cancelado']).optional() })
   .refine(({ from, to }) => new Date(from).getTime() < new Date(to).getTime(), 'Período inválido');
 export const tableOrderIdSchema = z.object({ orderId: z.string().min(1) });

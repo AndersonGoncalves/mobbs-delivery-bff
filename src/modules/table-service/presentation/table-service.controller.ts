@@ -104,9 +104,11 @@ export class TableServiceController extends BaseRouter {
     });
 
     application.get('/restaurants/me/table-orders/history', ...authenticated, async (req: Request, res: Response) => {
-      const { from, to } = parseBody(tableOrderHistoryQuerySchema, req.query);
+      const { from, to, status } = parseBody(tableOrderHistoryQuerySchema, req.query);
       const [orders, restaurant] = await Promise.all([
-        this.tableOrders.getClosedHistory(req.restaurantId!, new Date(from), new Date(to)),
+        status === 'cancelado'
+          ? this.tableOrders.getCancelledHistory(req.restaurantId!, new Date(from), new Date(to))
+          : this.tableOrders.getClosedHistory(req.restaurantId!, new Date(from), new Date(to)),
         this.restaurantRepository.findById(req.restaurantId!),
       ]);
       // Pedido explícito do usuário (16/11/2026) — ver `isFiscalPrintMissed`.
