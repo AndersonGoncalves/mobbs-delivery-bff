@@ -108,6 +108,12 @@ export interface IProduct {
    * cliente/listagem leve leem. `undefined`/vazio — produto sem galeria, comportamento igual a
    * antes desta spec. */
   images?: string[];
+  /** specs/0249 S40 — foto com que o produto nasceu no cardápio padrão (autocadastro). Gravada só pelo seed de
+   * loja nova; nunca aceita no corpo das rotas de escrita. Ausente em produtos de lojas antigas. */
+  defaultImageUrl?: string;
+  /** specs/0249 S40 — resolvida na leitura da retaguarda (nunca gravada): `defaultImageUrl` ou, sem ela, a foto do
+   * produto de mesmo nome no cardápio padrão do ramo. Ausente = não há original para restaurar. */
+  originalImageUrl?: string;
   price: number;
   isAvailable: boolean;
   additionalGroups: IProductAdditionalGroup[];
@@ -117,6 +123,9 @@ export interface IProduct {
    * card do app cliente. Opcional porque nem toda leitura de `IProduct` precisa dele (a leitura
    * completa já tem `additionalGroups` de verdade, de onde dá pra derivar isso direto). */
   hasAdditionalGroups?: boolean;
+  /** specs/0253 REQ-1/REQ-4 — algum adicional custa mais que zero (`hasPricedAdditionals`); só nas
+   * listagens leves, decide o "A partir de" do app. */
+  hasPricedAdditionals?: boolean;
   /** specs/0028-destaques-vendidos-banners REQ-3 — marca manual de "aparece na seção
    * Destaques do cardápio do cliente". Independente de `isAvailable`. */
   isFeatured: boolean;

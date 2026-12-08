@@ -89,7 +89,11 @@ export interface IOrderRepository {
 
   findActiveTableOrder(restaurantId: string, tableId?: string): Promise<IOrder | null>;
   findClosedTableOrders(restaurantId: string, from: Date, to: Date): Promise<IOrder[]>;
+  /** specs/0252 REQ-13 — mesa/balcão cancelados ("Cancelar atendimento") no período, pela data do cancelamento. */
+  findCancelledTableOrders(restaurantId: string, from: Date, to: Date): Promise<IOrder[]>;
   updateTableOrder(id: string, restaurantId: string, patch: Partial<IOrder>): Promise<IOrder | null>;
+  /** specs/0249 S29 — define/troca o garçom de um pedido de mesa, aberto OU fechado (nunca cancelado); `null` se não casar. */
+  setTableWaiter(id: string, restaurantId: string, waiter: { id: string; name: string }): Promise<IOrder | null>;
   addTablePayment(id: string, restaurantId: string, payment: NonNullable<IOrder['tablePayments']>[number]): Promise<IOrder | null>;
 
   /**
@@ -218,6 +222,14 @@ export interface IOrderRepository {
    * só pra saber se existe algum).
    */
   hasDeliveredOrder(customerId: string, restaurantId: string): Promise<boolean>;
+
+  /** specs/0249 S60 — se o restaurante já recebeu algum pedido (qualquer status/canal): a partir
+   * do primeiro, a Home do dono/gerente mostra o painel do dia abaixo do checklist. */
+  hasAnyOrder(restaurantId: string): Promise<boolean>;
+
+  /** specs/0249 S54 — número do último pedido `entregue` do cliente no restaurante (o que motivou a
+   * avaliação); `undefined` sem pedido entregue. */
+  findLastDeliveredOrderNumber(customerId: string, restaurantId: string): Promise<number | undefined>;
 
   /**
    * specs/0032-ajustes-diversos-rating-taxa-entrega REQ-1 — ids distintos de produto já

@@ -283,6 +283,24 @@ describe('RestaurantSignupController', () => {
     );
   });
 
+  // specs/0249 S12 — a loja do autocadastro nasce fechada, com os dois passos de abertura pendentes.
+  it('specs/0249 S12: restaurante novo nasce fechado, com endereço e horário a confirmar', async () => {
+    const { restaurantRepository, routes } = setup();
+
+    await runAuthenticatedChain(
+      routes['POST /restaurants/signup'],
+      { body: { name: 'Pizzaria do João', ownerName: 'João da Silva', whatsapp: '11999999999', businessType: 'pizzaria' }, user: { email: 'joao@exemplo.com' } },
+      { json: jest.fn() },
+    );
+
+    expect(restaurantRepository.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        isActive: false,
+        openingConfirmation: { addressConfirmedAt: null, businessHoursConfirmedAt: null },
+      }),
+    );
+  });
+
   // specs/0062-confirmar-pedido-whatsapp-restaurante AC-2.
   it('AC-2: restaurante nasce com newOrderRestaurantWhatsAppTemplate já preenchido (não vazio/undefined)', async () => {
     const { restaurantRepository, routes } = setup();

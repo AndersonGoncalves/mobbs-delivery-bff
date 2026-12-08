@@ -23,6 +23,8 @@ import { SuggestionsController } from './modules/suggestions/presentation/sugges
 import { HelpArticleMongooseRepository } from './modules/help/infra/help-article.mongoose.repository';
 import { HelpArticleController } from './modules/help/presentation/help-article.controller';
 import { buildRestaurantOperatorMiddleware } from './shared/http/restaurant-operator.middleware';
+import { parseSupportEmails } from './shared/http/support-access';
+import { SupportAccessController } from './modules/support-access/presentation/support-access.controller';
 import { RestaurantMongooseRepository } from './modules/restaurants/infra/repositories/restaurant.mongoose.repository';
 import { RestaurantsController } from './modules/restaurants/presentation/restaurants.controller';
 import { RestaurantSignupController } from './modules/restaurants/presentation/restaurant-signup.controller';
@@ -131,6 +133,8 @@ import { configureAuditRecorder } from './modules/audit-log/domain/audit-recorde
 import { buildPrintApiKeyMiddleware } from './shared/http/print-api-key.middleware';
 import { TotemController } from './modules/totem/presentation/totem.controller';
 import { OperatorDraftsController } from './modules/operator-drafts/presentation/operator-drafts.controller';
+import { EncomendaMongooseRepository } from './modules/encomendas/infra/repositories/encomenda.mongoose.repository';
+import { EncomendasController } from './modules/encomendas/presentation/encomendas.controller';
 import { OperatorDraftMongooseRepository } from './modules/operator-drafts/infra/repositories/operator-draft.mongoose.repository';
 import { buildTotemApiKeyMiddleware } from './shared/http/totem-api-key.middleware';
 import { buildPaymentWebhookApiKeyMiddleware } from './shared/http/payment-webhook-api-key.middleware';
@@ -225,7 +229,10 @@ const server = new Server();
 
 const restaurantOperatorRepository = new RestaurantOperatorMongooseRepository();
 const restaurantRepository = new RestaurantMongooseRepository();
-const restaurantOperatorMiddleware = buildRestaurantOperatorMiddleware(restaurantOperatorRepository, restaurantRepository);
+// specs/0254 — e-mails de suporte entram em qualquer restaurante (escolhido pelo cabeçalho X-Restaurant-Id).
+const supportEmails = parseSupportEmails(process.env.SUPPORT_EMAILS);
+const supportAccess = { emails: supportEmails, restaurantRepository };
+const restaurantOperatorMiddleware = buildRestaurantOperatorMiddleware(restaurantOperatorRepository, restaurantRepository, supportAccess);
 // specs/0189-painel-revenda — instâncias únicas, compartilhadas por `RestaurantSignupController`
 // (vínculo automático via `?revenda=`), `ResellerController` e `PlatformResellersController`.
 const resellerRepository = new ResellerMongooseRepository();
@@ -324,6 +331,10 @@ const emailService = new NodemailerEmailService();
 // na retaguarda + validação de UX pelo cliente) e `OrdersController` (revalidação server-side +
 // `incrementUsageIfWithinLimit` na criação do pedido, REQ-4), sem duplicar instância.
 const couponRepository = new CouponMongooseRepository();
+// specs/0250-encomendas — a conversão grava no rascunho do PDV e a finalização marca a encomenda:
+// os dois controllers compartilham os mesmos repositórios.
+const operatorDraftRepository = new OperatorDraftMongooseRepository();
+const encomendaRepository = new EncomendaMongooseRepository();
 
 // specs/0092-campanha-whatsapp-clientes — `CampaignDispatchService` roda fora do ciclo
 // request/response (fire-and-forget, chamado por `CampaignsController.POST .../campaigns`), por
@@ -352,7 +363,7 @@ const prospectOutreachService = new ProspectOutreachService(prospectRepository, 
 // `restaurantOperatorMiddlewareWithoutBillingGuard` (sem `restaurantRepository`, ao contrário de
 // `restaurantOperatorMiddleware` acima) nunca lança `BillingBlockedError` — REQ-26 exige que o
 // lojista BLOQUEADO continue acessando a própria página de regularização.
-const restaurantOperatorMiddlewareWithoutBillingGuard = buildRestaurantOperatorMiddleware(restaurantOperatorRepository);
+const restaurantOperatorMiddlewareWithoutBillingGuard = buildRestaurantOperatorMiddleware(restaurantOperatorRepository, undefined, supportAccess);
 const billingPayerRepository = new BillingPayerMongooseRepository();
 const billingSettingsVersionRepository = new BillingSettingsVersionMongooseRepository();
 const obligationRepository = new SubscriptionObligationMongooseRepository();
@@ -528,6 +539,8 @@ configureAuditRecorder(auditEventRepository);
 
 server
   .bootstrap([
+    // specs/0254 REQ-2 — escolha do restaurante pelo suporte.
+    new SupportAccessController(restaurantRepository, supportEmails),
     new SupportController(
       new SupportSettingsMongooseRepository(),
       buildPlatformAdminMiddleware(parsePlatformAdminEmails(process.env.PLATFORM_ADMIN_EMAILS)),
@@ -567,6 +580,7 @@ server
       restaurantRepository,
       new MenuCategoryMongooseRepository(promotionRepository),
       productRepository,
+      orderRepository,
       restaurantOperatorMiddleware,
     ),
     new RestaurantOperatorsController(restaurantOperatorRepository, restaurantOperatorMiddleware, emailService),
@@ -610,7 +624,7 @@ server
     // extensão Chrome e o PDV web, restritos a Dono/Gerente/Caixa (REQ-5), e finalização
     // idempotente/concorrente segura reaproveitando o motor de preço/estoque de `POST /orders`.
     new OperatorDraftsController(
-      new OperatorDraftMongooseRepository(),
+      operatorDraftRepository,
       orderRepository,
       restaurantRepository,
       customerRepository,
@@ -630,7 +644,10 @@ server
       restaurantOperatorRepository,
       cashRegisterService,
       fiscalEmissionService,
+      encomendaRepository,
     ),
+    // specs/0250-encomendas REQ-1/REQ-7 — Dono/Gerente/Caixa; conversão leva ao rascunho do PDV.
+    new EncomendasController(encomendaRepository, operatorDraftRepository, restaurantOperatorMiddleware),
     // specs/0140-confirmacao-automatica-pix REQ-1b — webhook gateway-agnóstico de confirmação de Pix.
     new PaymentWebhookController(
       orderRepository,
@@ -803,7 +820,7 @@ server
     new CouponsController(couponRepository, orderRepository, restaurantOperatorMiddleware),
     new CampaignsController(campaignRepository, campaignOptOutRepository, campaignDispatchService, restaurantOperatorMiddleware),
     new PromotionsController(promotionRepository, restaurantOperatorMiddleware),
-    new RatingsController(new RatingMongooseRepository(), orderRepository, restaurantRepository, restaurantOperatorMiddleware),
+    new RatingsController(new RatingMongooseRepository(), orderRepository, restaurantRepository, restaurantOperatorMiddleware, customerRepository),
     new PresenceController(new PresenceMongooseRepository(), restaurantRepository, restaurantOperatorMiddleware),
     new UploadsController(restaurantOperatorMiddleware),
     new CustomerReferralsController(new ReferralCodeMongooseRepository(), new ReferralMongooseRepository(), restaurantRepository, customerPixKeyRepository),

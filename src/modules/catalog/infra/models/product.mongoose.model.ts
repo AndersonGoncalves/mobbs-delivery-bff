@@ -62,6 +62,8 @@ const productSchema = new Schema(
     imageUrl: { type: String },
     // specs/0109-galeria-fotos-produto REQ-1 — até 5 fotos; images[0] é sempre a principal.
     images: { type: [String], default: [] },
+    // specs/0249 S40 — foto original do cardápio padrão (só produtos criados pelo seed de loja nova).
+    defaultImageUrl: { type: String },
     price: { type: Number, required: true },
     isAvailable: { type: Boolean, required: true, default: true },
     additionalGroups: { type: [productAdditionalGroupSchema], default: [] },

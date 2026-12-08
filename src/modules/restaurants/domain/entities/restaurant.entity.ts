@@ -75,6 +75,12 @@ export interface IRestaurantBilling {
   cycle: 'monthly' | 'annual';
 }
 
+/** specs/0249 S12 — passos que liberam a primeira abertura de uma loja do autocadastro. */
+export interface IRestaurantOpeningConfirmation {
+  addressConfirmedAt: Date | null;
+  businessHoursConfirmedAt: Date | null;
+}
+
 export interface IRestaurant {
   id: string;
   name: string;
@@ -213,6 +219,9 @@ export interface IRestaurant {
    * quando `deliveryFeeMode === 'byNeighborhood'`. Casa por texto do bairro (mesmo campo que
    * `ZipCodeResult.neighborhood` já devolve da ViaCEP no app), não por CEP exato/faixa numérica. */
   deliveryFeeZones: IDeliveryFeeZone[];
+  /** specs/0249 S46 — cidades atendidas além da cidade da loja, com taxa fixa ou grátis (o app manda
+   * a cidade do endereço e o BFF recusa fora delas). Vazio = só a cidade da loja. */
+  servedCities?: string[];
   /** specs/0032-ajustes-diversos-rating-taxa-entrega REQ-9 — link do Instagram da loja, mostrado
    * no perfil do restaurante e usado como destino de exemplo de banner `externalUrl` no seed.
    * Mesmo padrão opcional de `defaultProductImageUrl`. Desde specs/0118-controle-caixa-automatico-
@@ -256,6 +265,10 @@ export interface IRestaurant {
   /** specs/0185 — itens opcionais do checklist de onboarding que algum operador já abriu (vale para
    * o restaurante inteiro, em qualquer computador). */
   onboardingVisitedItems?: string[];
+  /** specs/0249 S12 — só nas lojas do autocadastro (que nascem fechadas): data em que o dono
+   * salvou o Perfil (endereço) e os Horários. Enquanto um dos dois for `null`, a loja não pode ser
+   * aberta (`canOpenRestaurant`). Ausente (lojas anteriores) = sem trava nenhuma. */
+  openingConfirmation?: IRestaurantOpeningConfirmation;
   /** specs/0047-ajustes-diversos-onboarding-estoque-pagamento REQ-10 — formas de pagamento que
    * este restaurante aceita hoje (reaproveita o mesmo `PaymentMethod` de `Order.paymentMethod`,
    * não um enum próprio) — nasce com as 5 ativas no autocadastro (`RestaurantSignupController`). */

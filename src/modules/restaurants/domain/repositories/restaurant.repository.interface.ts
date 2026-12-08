@@ -1,4 +1,7 @@
-import { DeliveryFeeMode, IBusinessHours, IRestaurant, IRestaurantBilling } from '../entities/restaurant.entity';
+import { DeliveryFeeMode, IBusinessHours, IRestaurant, IRestaurantBilling, IRestaurantOpeningConfirmation } from '../entities/restaurant.entity';
+
+/** specs/0249 S12 — passos de abertura de uma loja do autocadastro. */
+export type OpeningConfirmationStep = 'address' | 'businessHours';
 
 export type RestaurantProfileUpdate = Partial<
   Pick<
@@ -29,6 +32,7 @@ export type RestaurantProfileUpdate = Partial<
     | 'allowCustomerCancelOrder'
     | 'deliveryFeeMode'
     | 'deliveryFeeZones'
+    | 'servedCities'
     | 'instagramUrl'
     | 'deliveryTimeMinMinutes'
     | 'deliveryTimeMaxMinutes'
@@ -117,6 +121,9 @@ export interface IRestaurantRepository {
     /** specs/0094-mensagem-boas-vindas-home REQ-2 — texto padrão gerado a partir do tipo de negócio. */
     welcomeMessage?: string;
     referralCode?: string;
+    /** specs/0249 S12 — autocadastro nasce fechado, com os passos de abertura pendentes. */
+    isActive?: boolean;
+    openingConfirmation?: IRestaurantOpeningConfirmation;
   }): Promise<IRestaurant>;
   findBySlug(slug: string): Promise<IRestaurant | null>;
   /** specs/0226 REQ-A4 — restaurantes vinculados a esta conta Mercado Pago (`user_id` do webhook).
@@ -137,6 +144,9 @@ export interface IRestaurantRepository {
   updateBusinessHours(id: string, businessHours: IBusinessHours[]): Promise<IRestaurant>;
   /** specs/0185 — marca um item opcional do checklist de onboarding como visitado (idempotente). */
   markOnboardingItemVisited(id: string, key: string): Promise<void>;
+  /** specs/0249 S12 — marca um passo de abertura (endereço/horário) como confirmado; só tem efeito
+   * nas lojas que têm `openingConfirmation` (autocadastro), e só na primeira vez. */
+  confirmOpeningStep(id: string, step: OpeningConfirmationStep): Promise<void>;
   setActive(id: string, isActive: boolean): Promise<IRestaurant>;
   /** specs/0042 — grava o estado de cobrança inteiro do restaurante (faixa, avisos, status, ciclo). */
   updateBilling(id: string, billing: IRestaurantBilling): Promise<IRestaurant>;

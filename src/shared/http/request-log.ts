@@ -92,3 +92,58 @@ export function registerActionErrorLog(application: Server): void {
     console.warn(formatActionErrorLogLine({ method: req.method ?? 'GET', path, statusCode: res.statusCode, errorMessage: err?.message }));
   });
 }
+
+/**
+ * specs/0249 S09 — uma linha por CRIAÇÃO DE PEDIDO e por PAGAMENTO APROVADO (as demais requisições com sucesso seguem
+ * sem log). A rota marca a requisição com `markSuccessLog` depois de concluir a ação; o `after` grava a linha só se a
+ * resposta saiu com 2xx. Só entram ids, número e forma de pagamento — nunca nome, telefone, e-mail, endereço, CPF,
+ * token ou cartão (a marca copia só os campos abaixo, mesmo que a rota passe o pedido inteiro).
+ */
+export type SuccessLogEvent = 'pedido criado' | 'pagamento aprovado';
+
+export interface SuccessLogMark {
+  event: SuccessLogEvent;
+  restaurantId: string;
+  orderId: string;
+  orderNumber?: number;
+  paymentMethod?: string;
+}
+
+const successLogMarks = new WeakMap<object, SuccessLogMark>();
+
+export function markSuccessLog(
+  req: object,
+  event: SuccessLogEvent,
+  order: { id: string; restaurantId: string; orderNumber?: number; paymentMethod?: string },
+): void {
+  // O log nunca pode derrubar a resposta de uma venda já feita.
+  if (!order?.id) return;
+  successLogMarks.set(req, {
+    event,
+    restaurantId: order.restaurantId,
+    orderId: order.id,
+    orderNumber: order.orderNumber,
+    paymentMethod: order.paymentMethod,
+  });
+}
+
+export function getSuccessLogMark(req: object): SuccessLogMark | undefined {
+  return successLogMarks.get(req);
+}
+
+export function formatSuccessLogLine(input: { method: string; path: string; statusCode: number; durationMs: number; mark: SuccessLogMark }): string {
+  const { mark } = input;
+  const number = mark.orderNumber !== undefined ? ` #${mark.orderNumber}` : '';
+  const method = mark.paymentMethod ? ` forma=${mark.paymentMethod}` : '';
+  return `[sucesso] ${mark.event} ${input.method} ${pathWithoutQuery(input.path)} → ${input.statusCode} (${Math.max(0, Math.round(input.durationMs))}ms)`
+    + ` restaurante=${mark.restaurantId} pedido=${mark.orderId}${number}${method}`;
+}
+
+export function registerSuccessLog(application: Server): void {
+  application.on('after', (req: Request, res: Response) => {
+    const mark = getSuccessLogMark(req);
+    if (!mark || res.statusCode < 200 || res.statusCode >= 300) return;
+    // eslint-disable-next-line no-console
+    console.log(formatSuccessLogLine({ method: req.method ?? 'POST', path: req.getPath(), statusCode: res.statusCode, durationMs: Date.now() - req.time(), mark }));
+  });
+}

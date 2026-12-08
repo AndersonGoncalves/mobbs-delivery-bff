@@ -538,11 +538,12 @@ describe('RestaurantOperatorsController', () => {
   });
 
   // specs/0021-papeis-operador REQ-9/AC-6/T019 — nunca pode restar um restaurante sem `dono`.
+  // specs/0249 U22 — quem executa é outro operador (op-9): trocar o próprio papel agora é sempre 403.
   it('AC-6/REQ-9: bloqueia (409) rebaixar o único dono ativo do restaurante', async () => {
     const { repository, routes } = setup({
       findById: jest.fn().mockResolvedValue(buildOperator({ id: 'op-1', role: 'dono', isActive: true })),
       countActiveByRestaurantAndRole: jest.fn().mockResolvedValue(1),
-    });
+    }, buildPassthroughOperatorMiddleware('dono', 'op-9'));
 
     await expect(
       runChain(
@@ -558,7 +559,7 @@ describe('RestaurantOperatorsController', () => {
     const { repository, routes } = setup({
       findById: jest.fn().mockResolvedValue(buildOperator({ id: 'op-1', role: 'dono', isActive: true })),
       countActiveByRestaurantAndRole: jest.fn().mockResolvedValue(2),
-    });
+    }, buildPassthroughOperatorMiddleware('dono', 'op-9'));
     const json = jest.fn();
 
     await runChain(
@@ -568,6 +569,30 @@ describe('RestaurantOperatorsController', () => {
     );
 
     expect(repository.updateRole).toHaveBeenCalledWith('op-1', 'gerente');
+  });
+
+  describe('specs/0249 U22: ninguém troca o próprio papel', () => {
+    it.each([
+      ['gerente', 'financeiro'],
+      ['dono', 'gerente'],
+    ])('%s logado tentando trocar o próprio papel recebe 403 com mensagem e nada é gravado', async (role, newRole) => {
+      const { repository, routes } = setup(
+        {
+          findById: jest.fn().mockResolvedValue(buildOperator({ id: 'op-2', role })),
+          countActiveByRestaurantAndRole: jest.fn().mockResolvedValue(2),
+        },
+        buildPassthroughOperatorMiddleware(role, 'op-2'),
+      );
+
+      await expect(
+        runChain(
+          routes['PATCH /restaurants/me/operators/:id/role'],
+          { params: { id: 'op-2' }, body: { role: newRole } },
+          { json: jest.fn(), send: jest.fn() },
+        ),
+      ).rejects.toMatchObject({ statusCode: 403, message: 'Você não pode trocar o seu próprio papel. Peça a outro dono ou gerente.' });
+      expect(repository.updateRole).not.toHaveBeenCalled();
+    });
   });
 
   it('lança 404 ao trocar o papel de um operador de outro restaurante', async () => {

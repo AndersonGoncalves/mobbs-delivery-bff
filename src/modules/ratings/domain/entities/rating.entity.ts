@@ -21,6 +21,8 @@ export interface IRating {
   /** 1 a 5, validado no schema (`ratings.schemas.ts`). */
   score: number;
   comment?: string;
+  /** specs/0249 S54 — último pedido entregue do cliente quando avaliou (avaliações antigas não têm). */
+  orderNumber?: number;
   createdAt: Date;
   updatedAt: Date;
   reply?: IRatingReply;

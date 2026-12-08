@@ -3,6 +3,7 @@ import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from 'r
 
 import { BaseRouter } from '../../../shared/router/base.router';
 import { parseBody } from '../../../shared/http/validate';
+import { buildSupportOperator, SUPPORT_OPERATOR_ID } from '../../../shared/http/support-access';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
 import { requireOperatorRole, requireOwnerRole } from '../../../shared/http/require-operator-role.middleware';
 import { diffFields, recordAudit } from '../../audit-log/domain/audit-recorder';
@@ -62,6 +63,11 @@ export class RestaurantOperatorsController extends BaseRouter {
     // pela web pra decidir o que mostrar na navegação, REQ-5 UX — a barreira real continua sendo
     // o 403 de cada rota de módulo).
     application.get('/restaurants/me/operators/me', ...authenticated, async (req: Request, res: Response) => {
+      // specs/0254 REQ-3 — o suporte é um operador virtual (não existe no banco).
+      if (req.operatorId === SUPPORT_OPERATOR_ID) {
+        res.json(200, buildSupportOperator(req.restaurantId!, req.operatorEmail!));
+        return;
+      }
       const operator = await this.operatorRepository.findById(req.operatorId!);
       res.json(200, this.render(operator));
     });
@@ -237,6 +243,11 @@ export class RestaurantOperatorsController extends BaseRouter {
         const target = await this.operatorRepository.findById(req.params.id);
         if (!target || target.restaurantId !== req.restaurantId) {
           throw new NotFoundError('Operador não encontrado');
+        }
+        // specs/0249 U22 — ninguém troca o próprio papel (nem se rebaixar, nem se promover); outro dono ou
+        // gerente faz a troca. A web desabilita o seletor da própria linha; esta é a barreira real.
+        if (target.id === req.operatorId) {
+          throw new ForbiddenError('Você não pode trocar o seu próprio papel. Peça a outro dono ou gerente.');
         }
         if (
           req.operatorRole === 'gerente' &&

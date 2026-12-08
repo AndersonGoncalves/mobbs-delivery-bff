@@ -13,10 +13,12 @@ import {
   IRestaurantAddress,
   IRestaurantBilling,
   IRestaurantBanner,
+  IRestaurantOpeningConfirmation,
   PixKeyType,
 } from '../../domain/entities/restaurant.entity';
 import {
   IRestaurantRepository,
+  OpeningConfirmationStep,
   RestaurantProfileUpdate,
 } from '../../domain/repositories/restaurant.repository.interface';
 import { RestaurantModel } from '../models/restaurant.mongoose.model';
@@ -68,6 +70,7 @@ interface RestaurantLeanDocument {
   allowCustomerCancelOrder?: boolean;
   deliveryFeeMode?: DeliveryFeeMode;
   deliveryFeeZones?: IDeliveryFeeZone[];
+  servedCities?: string[];
   billing?: IRestaurantBilling;
   instagramUrl?: string;
   deliveryTimeMinMinutes?: number;
@@ -82,6 +85,7 @@ interface RestaurantLeanDocument {
   category?: string;
   businessHoursReviewedAt?: Date;
   onboardingVisitedItems?: string[];
+  openingConfirmation?: { addressConfirmedAt?: Date | null; businessHoursConfirmedAt?: Date | null } | null;
   acceptedPaymentMethods?: PaymentMethod[];
   autoConfirmPaymentMethods?: PaymentMethod[];
   orderTypes?: OrderType[];
@@ -197,6 +201,7 @@ function toEntity(doc: RestaurantLeanDocument): IRestaurant {
     allowCustomerCancelOrder: doc.allowCustomerCancelOrder ?? true,
     deliveryFeeMode: doc.deliveryFeeMode ?? 'fixed',
     deliveryFeeZones: doc.deliveryFeeZones ?? [],
+    servedCities: doc.servedCities ?? [],
     billing: doc.billing ?? undefined,
     instagramUrl: doc.instagramUrl,
     deliveryTimeMinMinutes: doc.deliveryTimeMinMinutes ?? 40,
@@ -211,6 +216,12 @@ function toEntity(doc: RestaurantLeanDocument): IRestaurant {
     category: doc.category,
     businessHoursReviewedAt: doc.businessHoursReviewedAt,
     onboardingVisitedItems: doc.onboardingVisitedItems ?? [],
+    openingConfirmation: doc.openingConfirmation
+      ? {
+        addressConfirmedAt: doc.openingConfirmation.addressConfirmedAt ?? null,
+        businessHoursConfirmedAt: doc.openingConfirmation.businessHoursConfirmedAt ?? null,
+      }
+      : undefined,
     acceptedPaymentMethods: doc.acceptedPaymentMethods ?? ALL_PAYMENT_METHODS,
     autoConfirmPaymentMethods: doc.autoConfirmPaymentMethods ?? [],
     orderTypes: doc.orderTypes?.length ? doc.orderTypes : ['delivery', 'pickup'],
@@ -301,6 +312,8 @@ export class RestaurantMongooseRepository implements IRestaurantRepository {
     primaryColor?: string;
     onPrimaryColor?: string;
     useWhiteBackground?: boolean;
+    isActive?: boolean;
+    openingConfirmation?: IRestaurantOpeningConfirmation;
   }): Promise<IRestaurant> {
     const doc = await RestaurantModel.create(input);
     return toEntity(doc.toObject());
@@ -368,6 +381,16 @@ export class RestaurantMongooseRepository implements IRestaurantRepository {
 
   async markOnboardingItemVisited(id: string, key: string): Promise<void> {
     await RestaurantModel.updateOne({ _id: id }, { $addToSet: { onboardingVisitedItems: key } });
+  }
+
+  async confirmOpeningStep(id: string, step: OpeningConfirmationStep): Promise<void> {
+    const field = step === 'address' ? 'openingConfirmation.addressConfirmedAt' : 'openingConfirmation.businessHoursConfirmedAt';
+    // specs/0249 S12 — filtro `openingConfirmation` objeto: lojas sem o campo (anteriores ao
+    // autocadastro fechado) não ganham nada; `field: null` grava só a primeira confirmação.
+    await RestaurantModel.updateOne(
+      { _id: id, openingConfirmation: { $type: 'object' }, [field]: null },
+      { $set: { [field]: new Date() } },
+    );
   }
 
   async setActive(id: string, isActive: boolean): Promise<IRestaurant> {

@@ -44,6 +44,14 @@ export const handleError = (
     case 'BillingBlockedError':
       defineToJSON(err, { message: err.message, code: 'billing_blocked' });
       break;
+    // specs/0249 S52 — operador removido/desativado: só acrescenta o `code` (mesmo 403 e `message`).
+    case 'OperatorRemovedError':
+      defineToJSON(err, { message: err.message, code: 'operator_removed' });
+      break;
+    // specs/0254 REQ-7 — suporte sem restaurante escolhido: a retaguarda abre a escolha.
+    case 'SupportRestaurantRequiredError':
+      defineToJSON(err, { message: err.message, code: 'support_restaurant_required' });
+      break;
     default:
       defineToJSON(err, { message: err.message });
   }

@@ -62,6 +62,11 @@ export const openTableOrderSchema = z.object({
   origin: z.enum(['web', 'comanda']).optional(),
 });
 
+// specs/0249 S29 — garçom (RestaurantOperator com papel `garcom`) de um pedido de mesa, inclusive já fechado.
+export const setTableOrderWaiterSchema = z.object({
+  waiterId: z.string().trim().min(1, 'Escolha o garçom'),
+});
+
 // Achado crítico da auditoria pré-produção (31/10/2026) — "sem idempotência real — nem no app,
 // nem no servidor": operationId era opcional e o controller gerava uma chave ALEATÓRIA quando
 // ausente (`table-service.controller.ts`), o que anula a própria deduplicação — um retry que
@@ -123,6 +128,7 @@ export const closeTableOrderSchema = z.object({
   clientRequestId: z.string().min(1),
 });
 const tableHistoryDateSchema = z.string().refine((value) => !Number.isNaN(Date.parse(value)), 'Data inválida');
-export const tableOrderHistoryQuerySchema = z.object({ from: tableHistoryDateSchema, to: tableHistoryDateSchema })
+// specs/0252 REQ-13 — `status=cancelado` lista os atendimentos cancelados; sem ele, os fechados (como antes).
+export const tableOrderHistoryQuerySchema = z.object({ from: tableHistoryDateSchema, to: tableHistoryDateSchema, status: z.enum(['entregue', 'cancelado']).optional() })
   .refine(({ from, to }) => new Date(from).getTime() < new Date(to).getTime(), 'Período inválido');
 export const tableOrderIdSchema = z.object({ orderId: z.string().min(1) });

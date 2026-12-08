@@ -37,6 +37,14 @@ function buildCustomer(overrides: Partial<ICustomer> = {}): ICustomer {
 
 describe('buildReceiptLines (specs/0139-impressao-automatica-bridge)', () => {
   // QA B15 (04/12/2026) — servidor em UTC: o balcão das 07:30 saía "10:30" no cupom.
+  it('specs/0249 S41: cashback usado sai numa linha própria; sem cashback, não sai', () => {
+    const withCashback = buildReceiptLines(buildOrder({ cashbackUsed: 5 }), buildRestaurant(), buildCustomer()).map((line) => line.text);
+    expect(withCashback).toContain('Cashback: -R$5,00');
+
+    const without = buildReceiptLines(buildOrder(), buildRestaurant(), buildCustomer()).map((line) => line.text);
+    expect(without.some((text) => text.startsWith('Cashback:'))).toBe(false);
+  });
+
   it('QA B15: horário do pedido sai no horário de Brasília, não no fuso do servidor', () => {
     const lines = buildReceiptLines(buildOrder({ createdAt: '2026-12-04T10:30:00.000Z' }), buildRestaurant(), buildCustomer());
 

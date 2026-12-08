@@ -2,6 +2,8 @@ import type { Request } from 'restify';
 
 import { IRestaurantOperatorRepository } from '../../modules/restaurant-operators/domain/repositories/restaurant-operator.repository.interface';
 import { buildRestaurantOperatorMiddleware } from './restaurant-operator.middleware';
+import { OperatorRemovedError } from './operator-removed.error';
+import { handleError } from './error.handler';
 
 function buildRequest(email?: string): Request {
   return { user: email ? { uid: 'uid-1', email } : undefined } as unknown as Request;
@@ -11,11 +13,33 @@ describe('restaurantOperatorMiddleware', () => {
   it('AC-9 (specs/0002-autenticacao): rejeita com 403 quando o e-mail não é operador de nenhum restaurante', async () => {
     const repository: Partial<IRestaurantOperatorRepository> = {
       findActiveOperatorByEmail: jest.fn().mockResolvedValue(null),
+      findByEmail: jest.fn().mockResolvedValue(null),
     };
     const middleware = buildRestaurantOperatorMiddleware(repository as IRestaurantOperatorRepository);
     const req = buildRequest('fora-da-lista@example.com');
 
-    await expect(middleware(req)).rejects.toMatchObject({ statusCode: 403 });
+    const error = await middleware(req).catch((e: unknown) => e);
+    expect(error).toMatchObject({ statusCode: 403 });
+    // specs/0249 S52 — nunca foi operador: 403 genérico, sem o código de "acesso removido".
+    expect(error).not.toBeInstanceOf(OperatorRemovedError);
+  });
+
+  it('specs/0249 S52: operador removido/desativado recebe OperatorRemovedError (403 + code operator_removed)', async () => {
+    const repository: Partial<IRestaurantOperatorRepository> = {
+      findActiveOperatorByEmail: jest.fn().mockResolvedValue(null),
+      findByEmail: jest.fn().mockResolvedValue({ id: 'op-1', restaurantId: 'r-1', email: 'ex@example.com', role: 'financeiro', isActive: false, createdAt: new Date() }),
+    };
+    const middleware = buildRestaurantOperatorMiddleware(repository as IRestaurantOperatorRepository);
+
+    const error = await middleware(buildRequest('ex@example.com')).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(OperatorRemovedError);
+    expect(error).toMatchObject({ statusCode: 403 });
+    // Mesmo corpo de antes (message), só com o `code` a mais — retrocompatível com comanda/KDS/extensão.
+    const done = jest.fn();
+    handleError({ method: 'GET', getPath: () => '/x' } as unknown as Request, {} as never, error as never, done);
+    expect(JSON.parse(JSON.stringify(error))).toEqual({ message: 'Seu acesso a esta retaguarda foi removido', code: 'operator_removed' });
+    expect(done).toHaveBeenCalled();
   });
 
   it('rejeita com 403 quando o token não tem e-mail associado', async () => {

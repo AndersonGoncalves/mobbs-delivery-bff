@@ -320,10 +320,34 @@ export class OrderMongooseRepository implements IOrderRepository {
     return docs.map(toEntity);
   }
 
+  async findCancelledTableOrders(restaurantId: string, from: Date, to: Date): Promise<IOrder[]> {
+    const docs = await OrderModel.find({
+      restaurantId,
+      orderType: 'table',
+      status: 'cancelado',
+      tableMergedIntoOrderId: { $exists: false },
+      statusHistory: { $elemMatch: { status: 'cancelado', changedAt: { $gte: from, $lt: to } } },
+    })
+      .sort({ createdAt: -1 })
+      .lean<OrderLeanDocument[]>();
+    return docs.map(toEntity);
+  }
+
   async updateTableOrder(id: string, restaurantId: string, patch: Partial<IOrder>): Promise<IOrder | null> {
     const doc = await OrderModel.findOneAndUpdate(
       { _id: id, restaurantId, orderType: 'table', status: { $nin: ['entregue', 'cancelado'] } },
       { $set: patch },
+      { new: true },
+    ).lean<OrderLeanDocument>();
+    return doc ? toEntity(doc) : null;
+  }
+
+  // specs/0249 S29 — diferente de `updateTableOrder`, casa também pedido de mesa já fechado (`entregue`): o dono corrige
+  // o garçom depois do fechamento e o repasse (calculado na hora a partir de `tableWaiter`) já sai com a atribuição nova.
+  async setTableWaiter(id: string, restaurantId: string, waiter: { id: string; name: string }): Promise<IOrder | null> {
+    const doc = await OrderModel.findOneAndUpdate(
+      { _id: id, restaurantId, orderType: 'table', status: { $ne: 'cancelado' } },
+      { $set: { tableWaiter: waiter } },
       { new: true },
     ).lean<OrderLeanDocument>();
     return doc ? toEntity(doc) : null;
@@ -668,6 +692,18 @@ export class OrderMongooseRepository implements IOrderRepository {
   async hasDeliveredOrder(customerId: string, restaurantId: string): Promise<boolean> {
     const count = await OrderModel.countDocuments({ customerId, restaurantId, status: 'entregue' }).limit(1);
     return count > 0;
+  }
+
+  async hasAnyOrder(restaurantId: string): Promise<boolean> {
+    return (await OrderModel.exists({ restaurantId })) !== null;
+  }
+
+  async findLastDeliveredOrderNumber(customerId: string, restaurantId: string): Promise<number | undefined> {
+    const doc = await OrderModel.findOne({ customerId, restaurantId, status: 'entregue' })
+      .sort({ createdAt: -1 })
+      .select({ orderNumber: 1 })
+      .lean<{ orderNumber?: number }>();
+    return doc?.orderNumber;
   }
 
   async getPurchasedProductIds(customerId: string, restaurantId: string): Promise<string[]> {

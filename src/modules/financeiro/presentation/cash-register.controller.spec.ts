@@ -218,6 +218,33 @@ describe('CashRegisterController', () => {
     }));
   });
 
+  // specs/0249 S29 — o aviso de mesas sem garçom lista os pedidos; depois de corrigir o garçom, o repasse recalcula.
+  it('specs/0249 S29: lista os pedidos sem garçom e, com o garçom corrigido, soma no repasse dele', async () => {
+    const query = { from: '2026-10-10T00:00:00.000Z', to: '2026-10-11T00:00:00.000Z' };
+    const unassigned = buildClosedTableOrder({ id: 'o-3', orderNumber: 3, tableName: '7', serviceChargeAmount: 3, tableWaiter: undefined });
+    const findClosedTableOrders = jest.fn().mockResolvedValue([buildClosedTableOrder(), unassigned]);
+    const { routes } = setup({ orderRepository: { findClosedTableOrders } });
+    const before = jest.fn();
+
+    await runOperatorChain(routes['GET /restaurants/me/cash-register/waiter-payouts'], { restaurantId: 'r-1', query }, { json: before });
+
+    expect(before).toHaveBeenCalledWith(200, expect.objectContaining({
+      unassignedOrderCount: 1,
+      unassignedOrders: [{ orderId: 'o-3', orderNumber: 3, tableName: '7', closedAt: '2026-10-10T12:00:00.000Z', serviceChargeAmount: 3 }],
+    }));
+
+    findClosedTableOrders.mockResolvedValue([buildClosedTableOrder(), { ...unassigned, tableWaiter: { id: 'w-1', name: 'Ana' } }]);
+    const after = jest.fn();
+    await runOperatorChain(routes['GET /restaurants/me/cash-register/waiter-payouts'], { restaurantId: 'r-1', query }, { json: after });
+
+    expect(after).toHaveBeenCalledWith(200, expect.objectContaining({
+      totalDue: 8,
+      waiters: [expect.objectContaining({ waiterId: 'w-1', orderCount: 2, totalDue: 8 })],
+      unassignedOrderCount: 0,
+      unassignedOrders: [],
+    }));
+  });
+
   it('specs/0136: pedido sem taxa de serviço soma 0, sem quebrar o agrupamento', async () => {
     const orders = [buildClosedTableOrder({ serviceChargeAmount: undefined })];
     const { routes } = setup({ orderRepository: { findClosedTableOrders: jest.fn().mockResolvedValue(orders) } });

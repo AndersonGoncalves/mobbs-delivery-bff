@@ -5,6 +5,8 @@ import { BaseRouter } from '../../../shared/router/base.router';
 import { parseBody } from '../../../shared/http/validate';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
 import { requireOperatorRole } from '../../../shared/http/require-operator-role.middleware';
+import { markSuccessLog } from '../../../shared/http/request-log';
+import { formatAuditValue, recordAudit } from '../../audit-log/domain/audit-recorder';
 import { normalizeTableName } from '../domain/normalize-table-name';
 import { IRestaurantTableRepository } from '../domain/repositories/table.repository.interface';
 import { ITableMapLayoutRepository } from '../domain/repositories/table-map-layout.repository.interface';
@@ -27,6 +29,7 @@ import {
   closeTableOrderSchema,
   createTableRangeSchema,
   openTableOrderSchema,
+  setTableOrderWaiterSchema,
   saveTableMapLayoutSchema,
   saveTableSchema,
   tableOrderAdjustmentsSchema,
@@ -82,7 +85,8 @@ export class TableServiceController extends BaseRouter {
     ];
 
     application.get('/restaurants/me/table-service/map', ...authenticated, async (req: Request, res: Response) => {
-      res.json(200, await this.tableOrders.getFloor(req.restaurantId!));
+      // specs/0249 U30 — operador da sessão, pra web pré-selecionar o garçom logado.
+      res.json(200, await this.tableOrders.getFloor(req.restaurantId!, { operatorId: req.operatorId, role: req.operatorRole }));
     });
 
     application.get('/restaurants/me/table-orders/active', ...authenticated, async (req: Request, res: Response) => {
@@ -93,13 +97,18 @@ export class TableServiceController extends BaseRouter {
 
     application.post('/restaurants/me/table-orders', ...authenticated, async (req: Request, res: Response) => {
       const input = parseBody(openTableOrderSchema, req.body);
-      res.json(201, await this.tableOrders.openOrder(req.restaurantId!, input));
+      // specs/0249 U30 — garçom logado que abre a mesa sem escolher garçom fica atribuído a ela.
+      const order = await this.tableOrders.openOrder(req.restaurantId!, input, { operatorId: req.operatorId, role: req.operatorRole });
+      markSuccessLog(req, 'pedido criado', order); // specs/0249 S09
+      res.json(201, order);
     });
 
     application.get('/restaurants/me/table-orders/history', ...authenticated, async (req: Request, res: Response) => {
-      const { from, to } = parseBody(tableOrderHistoryQuerySchema, req.query);
+      const { from, to, status } = parseBody(tableOrderHistoryQuerySchema, req.query);
       const [orders, restaurant] = await Promise.all([
-        this.tableOrders.getClosedHistory(req.restaurantId!, new Date(from), new Date(to)),
+        status === 'cancelado'
+          ? this.tableOrders.getCancelledHistory(req.restaurantId!, new Date(from), new Date(to))
+          : this.tableOrders.getClosedHistory(req.restaurantId!, new Date(from), new Date(to)),
         this.restaurantRepository.findById(req.restaurantId!),
       ]);
       // Pedido explícito do usuário (16/11/2026) — ver `isFiscalPrintMissed`.
@@ -188,6 +197,22 @@ export class TableServiceController extends BaseRouter {
     application.patch('/restaurants/me/table-orders/:id/cancel', ...tableManagementAuthenticated, async (req: Request, res: Response) => {
       const { reason } = parseBody(cancelTableOrderSchema, req.body);
       res.json(200, await this.tableOrders.cancelOrder(req.restaurantId!, req.params.id, reason, req.user!.uid));
+    });
+
+    // specs/0249 S29 — define/troca o garçom de um pedido de mesa, inclusive já fechado (o aviso do repasse de garçom
+    // lista os fechados sem garçom com "corrigir"). Só dono/gerente; o garçom precisa ser operador ativo com papel
+    // Garçom da loja. O repasse é calculado na hora a partir de `tableWaiter`, então já sai com a atribuição nova.
+    application.put('/restaurants/me/table-orders/:id/waiter', ...tableManagementAuthenticated, async (req: Request, res: Response) => {
+      const { waiterId } = parseBody(setTableOrderWaiterSchema, req.body);
+      const { order, previousWaiter } = await this.tableOrders.setWaiter(req.restaurantId!, req.params.id, waiterId);
+      recordAudit(req, {
+        area: 'pedidos',
+        action: 'table_order.waiter_set',
+        description: `Definiu o garçom do pedido #${order.orderNumber}: ${order.tableWaiter?.name ?? ''}`,
+        target: { type: 'order', id: order.id, label: `Pedido #${order.orderNumber}` },
+        changes: [{ field: 'tableWaiter', label: 'Garçom', from: formatAuditValue(previousWaiter?.name), to: formatAuditValue(order.tableWaiter?.name) }],
+      });
+      res.json(200, order);
     });
 
     application.get('/restaurants/me/tables', ...tableManagementAuthenticated, async (req: Request, res: Response) => {

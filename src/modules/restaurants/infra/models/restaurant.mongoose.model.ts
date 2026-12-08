@@ -164,6 +164,8 @@ const restaurantSchema = new Schema(
     // specs/0033-ajustes-carrinho-enderecos-adicionais-pedidos-login REQ-1.
     deliveryFeeMode: { type: String, enum: ['fixed', 'byNeighborhood', 'free'], required: true, default: 'fixed' },
     deliveryFeeZones: { type: [deliveryFeeZoneSchema], default: [] },
+    // specs/0249 S46.
+    servedCities: { type: [String], default: [] },
     // specs/0032-ajustes-diversos-rating-taxa-entrega REQ-9.
     instagramUrl: { type: String },
     // specs/0118-controle-caixa-automatico-redes-sociais REQ-7/REQ-8.
@@ -272,6 +274,18 @@ const restaurantSchema = new Schema(
     businessHoursReviewedAt: { type: Date },
     // specs/0185 — itens opcionais do checklist de onboarding já visitados (compartilhado entre operadores).
     onboardingVisitedItems: { type: [String], default: [] },
+    // specs/0249 S12 — só gravado pelo autocadastro (`RestaurantSignupController`); `default:
+    // undefined` mantém o campo ausente nas demais lojas (ausente = sem trava pra abrir).
+    openingConfirmation: {
+      type: new Schema(
+        {
+          addressConfirmedAt: { type: Date, default: null },
+          businessHoursConfirmedAt: { type: Date, default: null },
+        },
+        { _id: false },
+      ),
+      default: undefined,
+    },
     // specs/0047-ajustes-diversos-onboarding-estoque-pagamento REQ-10 — default (mesmo raciocínio
     // de `RestaurantSignupController` passar explicitamente no create, mas como default de schema
     // cobre também qualquer outro caminho de criação). Pedido explícito do usuário — `bankTransfer`

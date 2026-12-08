@@ -8,7 +8,23 @@
  * `endDate` opcional (`specs/0084`) — `undefined` = promoção sem data de fim determinada, só
  * termina quando o operador desligar `isActive` manualmente ou apagar a promoção.
  */
-export interface IPromotion {
+import { DayOfWeek } from '../../../../shared/utils/day-of-week';
+
+/**
+ * specs/0249 S22 — agendamento opcional dentro da vigência: dias da semana e UMA faixa de horário
+ * (`HH:MM`, fuso America/Sao_Paulo). Regra em `isPromotionScheduledAt` (`promotion-pricing.ts`).
+ * Promoção antiga, sem estes campos, vale todos os dias o dia inteiro (como antes).
+ */
+export interface PromotionSchedule {
+  /** Ausente/vazio = todos os dias. */
+  activeDays?: DayOfWeek[];
+  /** Só vale com os dois horários; ausentes = o dia inteiro. `scheduleEndTime < scheduleStartTime`
+   * = a faixa passa da meia-noite (ex.: 22:00–02:00). */
+  scheduleStartTime?: string;
+  scheduleEndTime?: string;
+}
+
+export interface IPromotion extends PromotionSchedule {
   id: string;
   restaurantId: string;
   name: string;

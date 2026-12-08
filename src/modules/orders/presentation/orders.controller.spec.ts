@@ -10,6 +10,7 @@ import { IStockMovementRepository } from '../../raw-materials/domain/repositorie
 import { IRawMaterialRepository } from '../../raw-materials/domain/repositories/raw-material.repository.interface';
 import { IRestaurantRepository } from '../../restaurants/domain/repositories/restaurant.repository.interface';
 import { IOrderRepository } from '../domain/repositories/order.repository.interface';
+import { getSuccessLogMark } from '../../../shared/http/request-log';
 import { IPaymentRepository } from '../domain/repositories/payment.repository.interface';
 import { IRestaurantTableRepository } from '../../table-service/domain/repositories/table.repository.interface';
 import { IBlockedCustomerRepository } from '../../customer-blocking/domain/repositories/blocked-customer.repository.interface';
@@ -428,6 +429,7 @@ describe('OrdersController', () => {
       findByOperationId: jest.fn().mockResolvedValue(null),
       findManyByOperationIds: jest.fn().mockResolvedValue([]),
       create: jest.fn().mockResolvedValue({}),
+      updateReasonByOperationIds: jest.fn().mockResolvedValue(undefined),
       ...overrides.stockMovementRepository,
     };
     const customerRepository: Partial<ICustomerRepository> = {
@@ -540,6 +542,26 @@ describe('OrdersController', () => {
       expect.objectContaining({ customerId: 'customer-1', subtotal: 50, deliveryFee: 5, discount: 0, total: 55 }),
     );
     expect(json).toHaveBeenCalledWith(201, expect.objectContaining({ id: 'o-1', orderNumber: 1 }));
+  });
+
+  // specs/0249 S09 — o pedido criado pelo app marca a linha de log de sucesso (só ids/número/forma).
+  it('S09: POST /orders marca a linha de log "pedido criado" com restaurante e pedido', async () => {
+    const { routes } = setup();
+    const req = { body: buildValidBody(), user: { uid: 'customer-1' } };
+
+    await runAuthenticatedChain(routes['POST /orders'], req, { json: jest.fn() });
+
+    expect(getSuccessLogMark(req)).toEqual(expect.objectContaining({ event: 'pedido criado', restaurantId: 'r-1', orderId: 'o-1', orderNumber: 1 }));
+  });
+
+  it('S09: POST /orders repetido (mesma chave de idempotência) não marca outra linha', async () => {
+    const { orderRepository, routes } = setup();
+    (orderRepository.findByIdempotencyKey as jest.Mock).mockResolvedValue(buildOrder());
+    const req = { body: buildValidBody(), user: { uid: 'customer-1' } };
+
+    await runAuthenticatedChain(routes['POST /orders'], req, { json: jest.fn() });
+
+    expect(getSuccessLogMark(req)).toBeUndefined();
   });
 
   // Achado crítico da auditoria pré-produção (31/10/2026) — "preço do pedido nunca é revalidado
@@ -799,6 +821,33 @@ describe('OrdersController', () => {
       idempotencyKey: 'checkout-reserve-1',
       items: [expect.objectContaining({ stockReservations: [expect.objectContaining({ resourceId: 'p-1', quantity: 2 })] })],
     }));
+  });
+
+  // specs/0249 S44 — depois do create (que gera o número), a saída passa a "Venda — Pedido #N".
+  it('specs/0249 S44: checkout troca o motivo provisório da reserva por "Venda — Pedido #N"', async () => {
+    const { stockMovementRepository, routes } = setup({
+      restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ stockControlEnabled: true })) },
+      productRepository: {
+        findById: jest.fn().mockResolvedValue({ id: 'p-1', restaurantId: 'r-1', price: 25, tracksStock: true, stockQuantity: 8, additionalGroups: [] }),
+        findManyByIds: jest.fn().mockResolvedValue([{ id: 'p-1', restaurantId: 'r-1', price: 25, tracksStock: true, stockQuantity: 8, additionalGroups: [] }]),
+        decrementStockIfAvailable: jest.fn().mockResolvedValue(true),
+      },
+    });
+
+    await runAuthenticatedChain(
+      routes['POST /orders'],
+      { body: buildValidBody({ idempotencyKey: 'checkout-label-1', items: [buildItem({ quantity: 2 })] }), user: { uid: 'customer-1' } },
+      { json: jest.fn() },
+    );
+
+    const createdMovement = (stockMovementRepository.create as jest.Mock).mock.calls[0][0];
+    expect(createdMovement.reason).toBe(`Reserva — pedido ${createdMovement.orderId}`);
+    expect(stockMovementRepository.updateReasonByOperationIds).toHaveBeenCalledWith(
+      'r-1',
+      [createdMovement.operationId],
+      `Reserva — pedido ${createdMovement.orderId}`,
+      'Venda — Pedido #1',
+    );
   });
 
   it('specs/0108 AC-6: cancelar pedido com reserva devolve o saldo registrado', async () => {
@@ -2717,6 +2766,17 @@ describe('OrdersController', () => {
       expect(paymentRepository.markAsApproved).toHaveBeenCalledWith('o-1');
       const [, payload] = json.mock.calls[0] as [number, Record<string, unknown>];
       expect(payload).toMatchObject({ payment: { status: 'aprovado' } });
+    });
+
+    it('S09 (specs/0249): PATCH .../payment/confirm marca a linha de log "pagamento aprovado"', async () => {
+      const { routes } = setup({
+        paymentRepository: { findByOrderId: jest.fn().mockResolvedValue(buildPayment({ method: 'pix', status: 'pendente' })) },
+      });
+      const req = { restaurantId: 'r-1', params: { id: 'o-1' } };
+
+      await runOperatorChain(routes['PATCH /restaurants/me/orders/:id/payment/confirm'], req, { json: jest.fn() });
+
+      expect(getSuccessLogMark(req)).toEqual(expect.objectContaining({ event: 'pagamento aprovado', restaurantId: 'r-1', orderId: 'o-1' }));
     });
 
     it('specs/0064 AC-2: PATCH .../payment/confirm dispara a mensagem de Pix confirmado por WhatsApp', async () => {

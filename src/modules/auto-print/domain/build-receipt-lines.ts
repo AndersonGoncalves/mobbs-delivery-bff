@@ -165,6 +165,8 @@ export function buildReceiptLines(
   } else {
     lines.push({ text: `Itens (${itemCount}): ${money(order.subtotal)}` });
     lines.push({ text: `Desconto: ${money(order.discount)}` });
+    // specs/0249 S41 — cashback usado explica a diferença entre itens + entrega e o total.
+    if ((order.cashbackUsed ?? 0) > 0) lines.push({ text: `Cashback: -${money(order.cashbackUsed!)}` });
     lines.push({ text: `Entrega: ${money(order.deliveryFee)}` });
   }
   lines.push({ text: '' });

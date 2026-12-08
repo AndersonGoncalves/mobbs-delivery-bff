@@ -54,6 +54,8 @@ export const createOrderSchema = z
     deliveryAddress: optionalString(z.string().min(1)),
     // Bairro do endereço escolhido: no modo de taxa por bairro, é a chave da zona que define a taxa cobrada.
     deliveryNeighborhood: optionalString(z.string().min(1)),
+    // specs/0249 S46 — cidade do endereço; com taxa fixa, o pedido só é aceito nas cidades atendidas.
+    deliveryCity: optionalString(z.string().min(1).max(80)),
     notes: optionalString(z.string()),
     paymentMethod: z.enum(['creditCard', 'creditCardOnline', 'debitCard', 'pix', 'cash']),
     cardBrand: optionalString(z.string().min(1)),

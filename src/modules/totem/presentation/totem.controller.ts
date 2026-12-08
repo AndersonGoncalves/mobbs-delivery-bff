@@ -9,6 +9,7 @@ import { parseBody } from '../../../shared/http/validate';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
 import { requireOperatorRole } from '../../../shared/http/require-operator-role.middleware';
 import { totemRateLimitMiddleware } from '../../../shared/http/rate-limits';
+import { markSuccessLog } from '../../../shared/http/request-log';
 import { filterStockGroups, hasStock, toPublicProduct } from '../../catalog/presentation/catalog.controller';
 import { buildReceiptLines } from '../../auto-print/domain/build-receipt-lines';
 import { IMenuCategoryRepository } from '../../catalog/domain/repositories/menu-category.repository.interface';
@@ -231,10 +232,16 @@ export class TotemController extends BaseRouter {
         throw error;
       }
 
+      // specs/0249 S44 — ver `StockReservationService.labelOrderReservations`.
+      if (restaurant.stockControlEnabled) {
+        await this.requireStockReservationService().labelOrderReservations(restaurant.id, orderId, order.orderNumber, order.items);
+      }
+
       // REQ-12 — o totem precisa do código Pix já na resposta de criação (pra mostrar o QR code
       // na própria tela, sem outra chamada); `pixCode` nunca é persistido no `Order`, só
       // recalculado aqui, mesmo padrão de `attachPaymentDetails` em `OrdersController`.
       const pixCode = payload.paymentMethod === 'pix' ? buildOrderPixCode(restaurant, order) : undefined;
+      markSuccessLog(req, 'pedido criado', order); // specs/0249 S09
       res.json(201, { ...order, pixCode });
     });
 

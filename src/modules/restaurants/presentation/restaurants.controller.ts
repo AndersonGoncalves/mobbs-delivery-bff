@@ -1,6 +1,7 @@
 import { isBillingBlocked } from '../../billing/domain/billing';
 import { findDeliveryFeeZone } from '../domain/find-delivery-fee-zone';
 import type { Request, Response, Server } from 'restify';
+import { ConflictError } from 'restify-errors';
 
 import { BaseRouter } from '../../../shared/router/base.router';
 import { environment } from '../../../shared/config/environment';
@@ -8,6 +9,7 @@ import { parseBody } from '../../../shared/http/validate';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
 import { requireOperatorRole } from '../../../shared/http/require-operator-role.middleware';
 import { changedOwnerOnlyFields } from '../domain/owner-only-restaurant-fields';
+import { pendingOpeningMessage, pendingOpeningSteps } from '../domain/opening-confirmation';
 import { diffFields, recordAudit } from '../../audit-log/domain/audit-recorder';
 import { RESTAURANT_AUDIT_FIELDS, diffBusinessHours } from './restaurant-audit-fields';
 import { IRestaurantRepository } from '../domain/repositories/restaurant.repository.interface';
@@ -114,6 +116,12 @@ export class RestaurantsController extends BaseRouter {
       } else {
         await requireOperatorRole('dono', 'gerente')(req);
       }
+      // specs/0249 S12 — salvar o Perfil com endereço confirma o passo "Confirmar endereço" da loja
+      // do autocadastro (sem efeito nas demais). Antes do `updateProfile`, pra resposta já vir com
+      // o passo marcado.
+      if (patch.address) {
+        await this.restaurantRepository.confirmOpeningStep(req.restaurantId!, 'address');
+      }
       const restaurant = await this.restaurantRepository.updateProfile(req.restaurantId!, patch);
       // specs/0241 — cada campo alterado (antes → depois); salvar sem mudar nada não gera registro (REQ-5).
       const changes = diffFields(current as unknown as Record<string, unknown>, patch as Record<string, unknown>, RESTAURANT_AUDIT_FIELDS);
@@ -133,6 +141,8 @@ export class RestaurantsController extends BaseRouter {
       async (req: Request, res: Response) => {
         const businessHours = parseBody(businessHoursSchema, req.body);
         const before = await this.restaurantRepository.findById(req.restaurantId!);
+        // specs/0249 S12 — salvar Horários confirma o passo "Confirmar horário" (só autocadastro).
+        await this.restaurantRepository.confirmOpeningStep(req.restaurantId!, 'businessHours');
         const restaurant = await this.restaurantRepository.updateBusinessHours(req.restaurantId!, businessHours);
         recordAudit(req, {
           area: 'configuracoes',
@@ -147,6 +157,13 @@ export class RestaurantsController extends BaseRouter {
 
     application.patch('/restaurants/me/active', ...openCloseAuthenticated, async (req: Request, res: Response) => {
       const { isActive } = parseBody(setActiveSchema, req.body);
+      // specs/0249 S12 — loja do autocadastro só abre depois de confirmar endereço e horário
+      // (fechar é sempre permitido; lojas sem `openingConfirmation` não têm trava).
+      if (isActive) {
+        const current = this.render(await this.restaurantRepository.findById(req.restaurantId!));
+        const pending = pendingOpeningSteps(current);
+        if (pending.length > 0) throw new ConflictError(pendingOpeningMessage(pending));
+      }
       const restaurant = await this.restaurantRepository.setActive(req.restaurantId!, isActive);
       recordAudit(req, {
         area: 'configuracoes',

@@ -4,6 +4,7 @@ import { IPaymentRepository } from '../domain/repositories/payment.repository.in
 import { IRestaurantRepository } from '../../restaurants/domain/repositories/restaurant.repository.interface';
 import { IWhatsAppNotificationService } from '../../notifications/domain/services/i-whatsapp-notification.service';
 import { PaymentWebhookController } from './payment-webhook.controller';
+import { getSuccessLogMark } from '../../../shared/http/request-log';
 
 type FakeRequest = Partial<Pick<Request, 'params' | 'body'>> & { restaurantId?: string };
 type FakeResponse = Pick<Response, 'json' | 'send'>;
@@ -111,6 +112,19 @@ describe('PaymentWebhookController (specs/0140-confirmacao-automatica-pix REQ-1b
 
     expect(orderRepository.updateStatus).not.toHaveBeenCalled();
     expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ status: 'aguardandoConfirmacao', payment: { method: 'pix', status: 'aprovado' } }));
+  });
+
+  // specs/0249 S09.
+  it('S09: Pix aprovado pelo webhook marca a linha de log "pagamento aprovado"; status não aprovado não marca', async () => {
+    const { routes } = setup();
+    const approved = { restaurantId: 'r-1', body: { orderId: 'o-1', status: 'aprovado' } };
+    const refused = { restaurantId: 'r-1', body: { orderId: 'o-1', status: 'recusado' } };
+
+    await runWebhookChain(routes['POST /restaurants/me/payment-webhook/pix-confirmed'], approved, { json: jest.fn(), send: jest.fn() });
+    await runWebhookChain(routes['POST /restaurants/me/payment-webhook/pix-confirmed'], refused, { json: jest.fn(), send: jest.fn() });
+
+    expect(getSuccessLogMark(approved)).toEqual(expect.objectContaining({ event: 'pagamento aprovado', restaurantId: 'r-1', orderId: 'o-1' }));
+    expect(getSuccessLogMark(refused)).toBeUndefined();
   });
 
   it('status diferente de "aprovado" é um no-op (204), sem confirmar nada', async () => {

@@ -20,4 +20,9 @@ export interface IStockMovementRepository {
    * chamadas de `findByOperationId` por item/adicional.
    */
   findManyByOperationIds(restaurantId: string, operationIds: string[]): Promise<IStockMovement[]>;
+  /**
+   * specs/0249 S44 — troca o motivo dos movimentos `operationIds` que ainda têm exatamente
+   * `fromReason` (só as saídas da venda recém-criada; nenhum outro registro é tocado).
+   */
+  updateReasonByOperationIds(restaurantId: string, operationIds: string[], fromReason: string, toReason: string): Promise<void>;
 }

@@ -1,3 +1,4 @@
+import { hasPricedAdditionals } from '../domain/has-priced-additionals';
 import type { Request, Response, Server } from 'restify';
 import { BadRequestError, ConflictError, NotFoundError } from 'restify-errors';
 
@@ -17,6 +18,7 @@ import { IMenuCategoryRepository } from '../domain/repositories/menu-category.re
 import { IProductImageStorage } from '../domain/product-image-storage';
 import { IProductRepository } from '../domain/repositories/product.repository.interface';
 import { IRestaurantRepository } from '../../restaurants/domain/repositories/restaurant.repository.interface';
+import { resolveOriginalImageUrl } from '../../restaurants/domain/default-product-original-image';
 import { IStockMovementRepository } from '../../raw-materials/domain/repositories/stock-movement.repository.interface';
 import { stockAdjustmentSchema } from '../../raw-materials/presentation/raw-material.schemas';
 import { paginationQuerySchema, resolvePagination } from '../../../shared/http/pagination';
@@ -162,7 +164,7 @@ export class CatalogController extends BaseRouter {
       async (req: Request, res: Response) => {
         const products = await this.productRepository.getBestSellers(req.params.id);
         const filtered = await this.filterPublicProducts(req.params.id, products);
-        res.json(200, filtered.map((product) => ({ ...toPublicProduct(product), hasAdditionalGroups: product.additionalGroups.length > 0 })));
+        res.json(200, filtered.map((product) => ({ ...toPublicProduct(product), hasAdditionalGroups: product.additionalGroups.length > 0, hasPricedAdditionals: hasPricedAdditionals(product.additionalGroups) })));
       },
     );
 
@@ -176,7 +178,7 @@ export class CatalogController extends BaseRouter {
       async (req: Request, res: Response) => {
         const products = await this.productRepository.getCartSuggestions(req.params.id);
         const filtered = await this.filterPublicProducts(req.params.id, products);
-        res.json(200, filtered.map((product) => ({ ...toPublicProduct(product), hasAdditionalGroups: product.additionalGroups.length > 0 })));
+        res.json(200, filtered.map((product) => ({ ...toPublicProduct(product), hasAdditionalGroups: product.additionalGroups.length > 0, hasPricedAdditionals: hasPricedAdditionals(product.additionalGroups) })));
       },
     );
 
@@ -189,7 +191,7 @@ export class CatalogController extends BaseRouter {
       async (req: Request, res: Response) => {
         const products = await this.productRepository.getFeatured(req.params.id);
         const filtered = await this.filterPublicProducts(req.params.id, products);
-        res.json(200, filtered.map((product) => ({ ...toPublicProduct(product), hasAdditionalGroups: product.additionalGroups.length > 0 })));
+        res.json(200, filtered.map((product) => ({ ...toPublicProduct(product), hasAdditionalGroups: product.additionalGroups.length > 0, hasPricedAdditionals: hasPricedAdditionals(product.additionalGroups) })));
       },
     );
 
@@ -345,12 +347,12 @@ export class CatalogController extends BaseRouter {
       const filters = { name: query.name, isAvailable: query.isAvailable === undefined ? undefined : query.isAvailable === 'true' };
       const pagination = resolvePagination(query);
       if (!pagination) {
-        res.json(200, await this.productRepository.listByRestaurant(req.restaurantId!, filters));
+        res.json(200, await this.withOriginalImages(req.restaurantId!, await this.productRepository.listByRestaurant(req.restaurantId!, filters)));
         return;
       }
       const { items, total } = await this.productRepository.listByRestaurantPage(req.restaurantId!, filters, pagination);
       res.header('X-Total-Count', String(total));
-      res.json(200, items);
+      res.json(200, await this.withOriginalImages(req.restaurantId!, items));
     });
 
     application.post('/restaurants/me/products', ...authenticated, async (req: Request, res: Response) => {
@@ -381,7 +383,7 @@ export class CatalogController extends BaseRouter {
         const removedUrls = (existing.images ?? (existing.imageUrl ? [existing.imageUrl] : [])).filter((url) => !payload.images!.includes(url));
         await Promise.all(removedUrls.map((url) => this.deleteProductImageIfUnused(url, req.restaurantId!, product.id)));
       }
-      res.json(200, product);
+      res.json(200, (await this.withOriginalImages(req.restaurantId!, [product]))[0]);
     });
 
     // specs/0028-destaques-vendidos-banners REQ-3 — mesmo padrão de
@@ -597,6 +599,17 @@ export class CatalogController extends BaseRouter {
     if (foreign.length > 0) {
       throw new BadRequestError(`additionalGroups referencia recurso que não pertence a este restaurante: ${foreign.join(', ')}`);
     }
+  }
+
+  /** specs/0249 S40 — acrescenta `originalImageUrl` (foto do cardápio padrão) nos produtos da retaguarda; resolvida
+   * a cada leitura, nunca gravada nos produtos de lojas antigas. Uma leitura do restaurante por resposta. */
+  private async withOriginalImages(restaurantId: string, products: IProduct[]): Promise<IProduct[]> {
+    if (products.length === 0) return products;
+    const restaurant = await this.restaurantRepository.findById(restaurantId);
+    return products.map((product) => {
+      const originalImageUrl = resolveOriginalImageUrl(product, restaurant?.category);
+      return originalImageUrl ? { ...product, originalImageUrl } : product;
+    });
   }
 
   private async isStockControlEnabled(restaurantId: string): Promise<boolean> {

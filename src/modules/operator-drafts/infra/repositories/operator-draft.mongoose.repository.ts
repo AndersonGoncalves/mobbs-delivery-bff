@@ -26,6 +26,7 @@ interface OperatorDraftLeanDocument {
   claimedOrderId?: string;
   claimedClientRequestId?: string;
   lastEditedFrom?: IOperatorDraft['lastEditedFrom'];
+  encomendaId?: string;
   updatedAt: Date;
 }
 
@@ -54,6 +55,7 @@ function toEntity(doc: OperatorDraftLeanDocument): IOperatorDraft {
     claimedOrderId: doc.claimedOrderId,
     claimedClientRequestId: doc.claimedClientRequestId,
     lastEditedFrom: doc.lastEditedFrom,
+    encomendaId: doc.encomendaId,
     updatedAt: doc.updatedAt.toISOString(),
   };
 }
@@ -74,6 +76,7 @@ const UNSET_DRAFT_FIELDS = {
   lastEditedFrom: 1,
   claimedOrderId: 1,
   claimedClientRequestId: 1,
+  encomendaId: 1,
 } as const;
 
 /**

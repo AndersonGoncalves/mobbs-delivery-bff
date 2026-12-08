@@ -7,7 +7,11 @@ jest.mock('@sentry/node', () => ({ captureException: jest.fn() }));
 import { handleError } from './error.handler';
 import {
   formatActionErrorLogLine,
+  formatSuccessLogLine,
+  getSuccessLogMark,
+  markSuccessLog,
   registerActionErrorLog,
+  registerSuccessLog,
   shouldLogActionError,
   formatServerErrorLogLine,
   formatWebhookLogLine,
@@ -189,5 +193,78 @@ describe('request-log — erros das ações (specs/0245, funções puras)', () =
 
   it('formata numa linha só, curta', () => {
     expect(formatActionErrorLogLine({ method: 'PUT', path: '/x?token=t', statusCode: 422, errorMessage: 'a\n  b' })).toBe('[erro 422] PUT /x — a b');
+  });
+});
+
+// specs/0249 S09 — uma linha por pedido criado e por pagamento aprovado; as demais requisições com sucesso seguem sem log.
+describe('request-log — pedido criado e pagamento aprovado (specs/0249 S09)', () => {
+  // Pedido com dados pessoais de propósito: nada disso pode aparecer na linha.
+  const order = {
+    id: 'o-46', restaurantId: 'r-1', orderNumber: 46, paymentMethod: 'pix',
+    customerName: 'Maria Silva', customerPhone: '11999998888', customerEmail: 'maria@exemplo.com', customerCpf: '12345678900',
+    deliveryAddress: { street: 'Rua das Flores', number: '100' }, trackingToken: 'TOKEN-RASTREIO', cardToken: 'CARD-TOKEN',
+  };
+  const PERSONAL = /Maria|11999998888|maria@exemplo|12345678900|Rua das Flores|TOKEN-RASTREIO|CARD-TOKEN/;
+
+  it('formata com evento, método, caminho sem query, status, tempo, restaurante, pedido e forma', () => {
+    const req = {};
+    markSuccessLog(req, 'pagamento aprovado', order);
+    const line = formatSuccessLogLine({ method: 'POST', path: '/webhooks/mercadopago?x=1', statusCode: 200, durationMs: 12.6, mark: getSuccessLogMark(req)! });
+    expect(line).toBe('[sucesso] pagamento aprovado POST /webhooks/mercadopago → 200 (13ms) restaurante=r-1 pedido=o-46 #46 forma=pix');
+    expect(line).not.toMatch(PERSONAL);
+  });
+
+  let server: Server;
+  let baseUrl: string;
+  let logged: string[];
+  const spies: jest.SpyInstance[] = [];
+
+  beforeAll(async () => {
+    server = restify.createServer();
+    server.on('restifyError', handleError);
+    registerSuccessLog(server);
+    server.post('/orders', async (req, res) => {
+      markSuccessLog(req, 'pedido criado', order);
+      res.send(201, order);
+    });
+    server.get('/restaurants/me/orders', async (_req, res) => {
+      res.send(200, []);
+    });
+    server.post('/marcado-e-falhou', async (req) => {
+      markSuccessLog(req, 'pedido criado', order);
+      throw new ConflictError('falhou depois de marcar');
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+
+  afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())));
+
+  beforeEach(() => {
+    logged = [];
+    const capture = (...args: unknown[]) => { logged.push(args.map(String).join(' ')); };
+    spies.push(jest.spyOn(console, 'log').mockImplementation(capture));
+    spies.push(jest.spyOn(console, 'warn').mockImplementation(capture));
+    spies.push(jest.spyOn(console, 'error').mockImplementation(capture));
+  });
+
+  afterEach(() => { spies.splice(0).forEach((spy) => spy.mockRestore()); });
+
+  it('pedido criado: 1 linha [sucesso] com rota, status, tempo e ids — sem dados pessoais', async () => {
+    const res = await fetch(`${baseUrl}/orders?token=SEGREDO`, { method: 'POST' });
+    expect(res.status).toBe(201);
+    for (let i = 0; i < 50 && !logged.some((line) => line.startsWith('[sucesso]')); i++) await new Promise((r) => setTimeout(r, 10));
+    const lines = logged.filter((line) => line.startsWith('[sucesso]'));
+    expect(lines).toEqual([expect.stringMatching(/^\[sucesso\] pedido criado POST \/orders → 201 \(\d+ms\) restaurante=r-1 pedido=o-46 #46 forma=pix$/)]);
+    expect(lines.join('\n')).not.toMatch(PERSONAL);
+    expect(lines.join('\n')).not.toContain('SEGREDO');
+  });
+
+  it('requisição com sucesso não marcada (ex. listar pedidos) e erro depois de marcar não geram linha', async () => {
+    await fetch(`${baseUrl}/restaurants/me/orders`);
+    const failed = await fetch(`${baseUrl}/marcado-e-falhou`, { method: 'POST' });
+    expect(failed.status).toBe(409);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(logged.filter((line) => line.startsWith('[sucesso]'))).toEqual([]);
   });
 });

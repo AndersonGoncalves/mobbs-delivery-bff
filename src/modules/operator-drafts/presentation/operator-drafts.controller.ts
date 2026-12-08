@@ -9,6 +9,7 @@ import { BaseRouter } from '../../../shared/router/base.router';
 import { parseBody } from '../../../shared/http/validate';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
 import { requireOperatorRole } from '../../../shared/http/require-operator-role.middleware';
+import { markSuccessLog } from '../../../shared/http/request-log';
 import { normalizePhoneNumber } from '../../../shared/utils/normalize-phone-number';
 import { IAddressRepository } from '../../customers/domain/repositories/address.repository.interface';
 import { ICustomerRepository } from '../../customers/domain/repositories/customer.repository.interface';
@@ -37,6 +38,7 @@ import { IRestaurantOperatorRepository } from '../../restaurant-operators/domain
 import { ICashRegisterService } from '../../financeiro/domain/services/i-cash-register.service';
 import { FiscalEmissionService } from '../../fiscal-integration/domain/services/fiscal-emission.service';
 import { TableOrderService } from '../../table-service/domain/services/table-order.service';
+import { IEncomendaRepository } from '../../encomendas/domain/repositories/encomenda.repository.interface';
 import { applyManualAdjustment } from '../domain/apply-manual-adjustment';
 import { IOperatorDraft, OperatorDraftModality } from '../domain/entities/operator-draft.entity';
 import { validateDraftForFinalize } from '../domain/validate-draft-for-finalize';
@@ -101,6 +103,8 @@ export class OperatorDraftsController extends BaseRouter {
     restaurantOperatorRepository?: IRestaurantOperatorRepository,
     cashRegisterService?: ICashRegisterService,
     fiscalEmissionService?: FiscalEmissionService,
+    // specs/0250 REQ-8 — encomenda levada ao PDV vira `convertida` quando o pedido é criado.
+    private readonly encomendaRepository?: IEncomendaRepository,
   ) {
     super();
     if (productRepository && rawMaterialRepository && stockMovementRepository) {
@@ -138,7 +142,15 @@ export class OperatorDraftsController extends BaseRouter {
         ...patch,
         lastEditedFrom: origin,
       });
-      res.json(result.ok ? 200 : 409, result.ok ? result.draft : await this.loadDraft(req.restaurantId!, req.operatorId!, slot));
+      if (result.ok) {
+        res.json(200, result.draft);
+        return;
+      }
+      // specs/0249 S26 — além do estado atual, o número do último pedido criado neste espaço
+      // (`lastOrderNumber`, campo extra e opcional: clientes antigos ignoram), pra tela explicar
+      // "Este pedido já foi finalizado como #N" quando o conflito veio de uma finalização.
+      const current = await this.loadDraft(req.restaurantId!, req.operatorId!, slot);
+      res.json(409, { ...current, ...(await this.lastOrderNumber(current)) });
     });
 
     // REQ-12 — limpar exige confirmação já feita no client; aqui só a concorrência otimista
@@ -254,7 +266,8 @@ export class OperatorDraftsController extends BaseRouter {
       return;
     }
     if (current.revision !== payload.revision) {
-      res.json(409, { draft: current });
+      // specs/0249 S26 — ver `lastOrderNumber`.
+      res.json(409, { draft: current, ...(await this.lastOrderNumber(current)) });
       return;
     }
 
@@ -307,7 +320,11 @@ export class OperatorDraftsController extends BaseRouter {
         res.json(200, { order, draft: claim.draft });
         return;
       }
-      res.json(claim.draft.status === 'finalizing' ? 202 : 409, { draft: claim.draft });
+      if (claim.draft.status === 'finalizing') {
+        res.json(202, { draft: claim.draft });
+        return;
+      }
+      res.json(409, { draft: claim.draft, ...(await this.lastOrderNumber(claim.draft)) });
       return;
     }
 
@@ -376,6 +393,11 @@ export class OperatorDraftsController extends BaseRouter {
         initialStatus,
       });
 
+      // specs/0249 S44 — ver `StockReservationService.labelOrderReservations`.
+      if (restaurant.stockControlEnabled && this.stockReservationService) {
+        await this.stockReservationService.labelOrderReservations(restaurantId, orderId, order.orderNumber, order.items);
+      }
+
       // Pedido explícito do usuário (16/11/2026) — balcão fecha sozinho aqui, sem precisar
       // visitar Atendimento de mesas: mesmo fechamento que uma mesa manual teria (emissão fiscal,
       // caixa automático), e o pedido já nasce na aba "Fechados" (`findClosedTableOrders`, que
@@ -383,9 +405,11 @@ export class OperatorDraftsController extends BaseRouter {
       // de verdade — se o fechamento automático falhar por algum motivo, o operador ainda
       // consegue fechar manualmente em Atendimento de mesas, como já era antes desta mudança.
       const finalOrder = current.modality === 'counter' ? await this.closeCounterOrder(order, operatorId, payload.clientRequestId) : order;
+      await this.markEncomendaConverted(current, order);
 
       // T032 — só depois de fechar: se o servidor cair antes daqui, `loadDraft` termina o serviço.
       const releasedDraft = await this.operatorDraftRepository.releaseClaim(restaurantId, operatorId, slot, finalizeClaim);
+      markSuccessLog(req, 'pedido criado', finalOrder); // specs/0249 S09
       res.json(201, { order: finalOrder, draft: releasedDraft });
     } catch (error) {
       // REQ-24 — falha antes da criação mantém o rascunho (nunca finalizado, nunca perdido):
@@ -396,6 +420,14 @@ export class OperatorDraftsController extends BaseRouter {
       if (!orderExists) await this.operatorDraftRepository.rollbackClaim(restaurantId, operatorId, slot, orderId);
       throw error;
     }
+  }
+
+  /** specs/0249 S26 — `{ lastOrderNumber }` do último pedido criado neste espaço (`draft.orderId`,
+   * guardado desde o T032/B04), ou `{}` sem pedido/sem achar. Nunca falha o 409 por causa disso. */
+  private async lastOrderNumber(draft: IOperatorDraft): Promise<{ lastOrderNumber?: number }> {
+    if (!draft.orderId) return {};
+    const order = await this.orderRepository.findById(draft.orderId).catch(() => null);
+    return order?.orderNumber ? { lastOrderNumber: order.orderNumber } : {};
   }
 
   /** T032/T033 — rascunho pronto pra uso: libera os `'finalized'` antigos e destrava uma finalização
@@ -415,7 +447,19 @@ export class OperatorDraftsController extends BaseRouter {
     if (draft.modality === 'counter' && order.status !== 'entregue' && order.status !== 'cancelado') {
       await this.closeCounterOrder(order, operatorId, clientRequestId);
     }
+    await this.markEncomendaConverted(draft, order);
     return this.operatorDraftRepository.releaseClaim(restaurantId, operatorId, slot, { orderId: order.id, clientRequestId });
+  }
+
+  /** specs/0250 REQ-8 — nunca falha a finalização: o pedido já existe; no pior caso a encomenda
+   * continua pendente e aparece na lista pra conferência. */
+  private async markEncomendaConverted(draft: IOperatorDraft, order: IOrder): Promise<void> {
+    if (!draft.encomendaId || !this.encomendaRepository) return;
+    try {
+      await this.encomendaRepository.markConverted(draft.restaurantId, draft.encomendaId, { orderId: order.id, orderNumber: order.orderNumber });
+    } catch (error) {
+      console.error(`[operator-drafts] erro marcando a encomenda ${draft.encomendaId} como convertida no pedido ${order.id}:`, error);
+    }
   }
 
   private async closeCounterOrder(order: IOrder, operatorId: string, clientRequestId: string): Promise<IOrder> {

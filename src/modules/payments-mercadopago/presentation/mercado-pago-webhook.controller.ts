@@ -5,6 +5,7 @@ import { UnauthorizedError } from 'restify-errors';
 import { BaseRouter } from '../../../shared/router/base.router';
 import { environment } from '../../../shared/config/environment';
 import { webhookRateLimitMiddleware } from '../../../shared/http/rate-limits';
+import { markSuccessLog } from '../../../shared/http/request-log';
 import { IWhatsAppNotificationService } from '../../notifications/domain/services/i-whatsapp-notification.service';
 import { IRestaurantRepository } from '../../restaurants/domain/repositories/restaurant.repository.interface';
 import { IOrder, IPayment } from '../../orders/domain/entities/order.entity';
@@ -295,6 +296,7 @@ export class MercadoPagoWebhookController extends BaseRouter {
         this.cashRegisterService,
       ).confirm(order);
 
+      markSuccessLog(req, 'pagamento aprovado', updatedOrder); // specs/0249 S09 — Pix ou cartão online aprovado
       res.json(200, { ...updatedOrder, payment: this.toPaymentSummary(updatedPayment) });
     });
   }

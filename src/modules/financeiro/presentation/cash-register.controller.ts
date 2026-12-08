@@ -1,6 +1,7 @@
 import type { Request, Response, Server } from 'restify';
 import { BadRequestError, ConflictError, NotFoundError } from 'restify-errors';
 
+import { SUPPORT_OPERATOR_ID, SUPPORT_OPERATOR_NAME } from '../../../shared/http/support-access';
 import { BaseRouter } from '../../../shared/router/base.router';
 import { parseBody } from '../../../shared/http/validate';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
@@ -58,7 +59,10 @@ export class CashRegisterController extends BaseRouter {
     }
     if (ids.size === 0) return new Map();
     const operators = await this.restaurantOperatorRepository.findManyByIds([...ids]);
-    return new Map(operators.map((operator) => [operator.id, operator.name || operator.email]));
+    const names = new Map(operators.map((operator) => [operator.id, operator.name || operator.email]));
+    // specs/0254 REQ-6 — caixa aberto/fechado pelo suporte (operador virtual, fora do banco).
+    if (ids.has(SUPPORT_OPERATOR_ID)) names.set(SUPPORT_OPERATOR_ID, SUPPORT_OPERATOR_NAME);
+    return names;
   }
 
   private withOperatorNames(session: ICashRegisterSession, names: Map<string, string>) {
@@ -140,6 +144,8 @@ export class CashRegisterController extends BaseRouter {
       >();
       let unassignedOrderCount = 0;
       let unassignedServiceCharges = 0;
+      // specs/0249 S29 — quais pedidos estão sem garçom, pro aviso listar "Pedido #N" com "corrigir".
+      const unassignedOrders: { orderId: string; orderNumber: number; tableName?: string; closedAt: string; serviceChargeAmount: number }[] = [];
 
       for (const order of orders) {
         const closedAt = order.tableClosedAt;
@@ -148,6 +154,7 @@ export class CashRegisterController extends BaseRouter {
         if (!order.tableWaiter) {
           unassignedOrderCount += 1;
           unassignedServiceCharges += serviceChargeAmount;
+          unassignedOrders.push({ orderId: order.id, orderNumber: order.orderNumber, tableName: order.tableName, closedAt, serviceChargeAmount });
           continue;
         }
         const waiterId = order.tableWaiter.id;
@@ -172,6 +179,7 @@ export class CashRegisterController extends BaseRouter {
         waiters,
         unassignedOrderCount,
         unassignedServiceCharges,
+        unassignedOrders,
       });
     });
 

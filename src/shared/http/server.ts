@@ -5,7 +5,7 @@ import { MongooseConnection } from '../database/mongoose.connection';
 import type { BaseRouter } from '../router/base.router';
 import { BUILD_VERSION } from '../../buildInfo';
 import { handleError } from './error.handler';
-import { registerActionErrorLog, registerWebhookRequestLog } from './request-log';
+import { registerActionErrorLog, registerSuccessLog, registerWebhookRequestLog } from './request-log';
 
 export class Server {
   private readonly application: RestifyServer;
@@ -30,7 +30,8 @@ export class Server {
 
     this.application.pre((_req, res, next) => {
       res.header('Access-Control-Allow-Origin', '*');
-      res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+      // specs/0254 — `X-Restaurant-Id`: restaurante escolhido pelo suporte.
+      res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Restaurant-Id');
       res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
       // Achado da auditoria pré-produção (31/10/2026) — "listas carregam tudo de uma vez;
       // paginação só no front": `X-Total-Count` (total de registros, nunca o total da página)
@@ -56,6 +57,8 @@ export class Server {
     registerWebhookRequestLog(this.application);
     // specs/0245 — 1 linha por erro de regra das ações (400/403/409/422), pra casar o relato do QA com o log.
     registerActionErrorLog(this.application);
+    // specs/0249 S09 — 1 linha por pedido criado e por pagamento aprovado (rota, status, tempo, ids; sem dados pessoais).
+    registerSuccessLog(this.application);
   }
 
   /**

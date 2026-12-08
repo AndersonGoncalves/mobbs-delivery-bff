@@ -37,6 +37,7 @@ import { KeetaClient } from '../../keeta-integration/infra/keeta-client';
 import { FiscalEmissionService } from '../../fiscal-integration/domain/services/fiscal-emission.service';
 import { IFiscalConfigRepository } from '../../fiscal-integration/domain/repositories/fiscal-config.repository.interface';
 import { ConfirmOnlinePaymentService } from '../domain/services/confirm-online-payment.service';
+import { markSuccessLog } from '../../../shared/http/request-log';
 import { StockReservationService } from '../domain/services/stock-reservation.service';
 import { isOrderCancellableByOperator, isValidOrderStatusTransition, nextOrderStatus } from '../domain/order-status-transitions';
 import { isFiscalPrintMissed } from '../domain/is-fiscal-print-missed';
@@ -47,6 +48,7 @@ import { resolveInitialOrderStatus } from '../domain/resolve-initial-order-statu
 import { isPaidBeforeDelivery } from '../domain/is-paid-before-delivery';
 import { resolveOrderItemLinkedProducts } from '../domain/resolve-order-item-linked-products';
 import { assertCashChangeCoversTotal } from '../domain/assert-cash-change';
+import { assertDeliveryCityServed } from '../domain/assert-delivery-city';
 import { assertOrderItemsAvailable } from '../domain/unavailable-order-items';
 import { findOrderItemPriceMismatches } from '../domain/validate-order-item-price';
 import { IOrderRepository } from '../domain/repositories/order.repository.interface';
@@ -258,6 +260,8 @@ export class OrdersController extends BaseRouter {
       // sem zerar o valor antigo). Por bairro, a taxa é a da zona do bairro escolhido — mesma regra que
       // o app mostra no checkout (`GET /restaurants/:id/delivery-fee`) — e sem zona o pedido não fecha.
       const deliveryFee = resolveDeliveryFee(restaurant, payload);
+      // specs/0249 S46 — com taxa fixa, fora das cidades atendidas o pedido não fecha.
+      assertDeliveryCityServed(restaurant, payload);
 
       // specs/0155-app-totem-autoatendimento (plan.md, ADR) — subtotal calculado via
       // `computeOrderPricing` (extraído pra ser reaproveitado pelo `TotemController`, mesma
@@ -360,6 +364,12 @@ export class OrdersController extends BaseRouter {
         throw error;
       }
 
+      // specs/0249 S44 — o número do pedido só existe depois do `create`: grava "Venda — Pedido #N"
+      // no histórico de estoque no lugar do texto provisório da reserva.
+      if (restaurant.stockControlEnabled) {
+        await this.requireStockReservationService().labelOrderReservations(restaurant.id, orderId, order.orderNumber, order.items);
+      }
+
       // specs/0226 REQ-B1 (substitui a cobrança Pix no Asaas, specs/0101 fase 1 — REQ-B0) — pedido
       // e pagamento já criados (acima); gera o Pix de verdade no Mercado Pago antes de responder (o
       // cliente precisa do código pra pagar na mesma tela, não dá pra ser fire-and-forget como o
@@ -411,6 +421,7 @@ export class OrdersController extends BaseRouter {
         }
       })();
 
+      markSuccessLog(req, 'pedido criado', order); // specs/0249 S09
       res.json(201, order);
     });
 
@@ -902,6 +913,7 @@ export class OrdersController extends BaseRouter {
           target: orderAuditTarget(order),
         });
 
+        markSuccessLog(req, 'pagamento aprovado', updatedOrder); // specs/0249 S09 — Pix confirmado pelo operador
         res.json(200, { ...updatedOrder, payment: this.toPaymentSummary(updatedPayment) });
       },
     );
@@ -1932,6 +1944,8 @@ export class OrdersController extends BaseRouter {
       subtotal: order.subtotal,
       deliveryFee: order.deliveryFee,
       discount: order.discount,
+      // specs/0249 S41 — sem o cashback usado, subtotal e total não fecham no acompanhamento.
+      cashbackUsed: order.cashbackUsed ?? 0,
       total: order.total,
       createdAt: order.createdAt,
       estimatedDeliveryAt: order.estimatedDeliveryAt,

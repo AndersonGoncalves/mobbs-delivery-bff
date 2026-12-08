@@ -5,6 +5,8 @@ export interface UpsertRatingInput {
   customerId: string;
   score: number;
   comment?: string;
+  /** specs/0249 S54 — pedido a que a avaliação se refere (último entregue). */
+  orderNumber?: number;
 }
 
 export interface RatingPage {
@@ -29,6 +31,9 @@ export interface IRatingRepository {
   /** Média (arredondada pra 1 casa decimal) e contagem total — recalculado a cada `upsert()`
    * pelo controller, nunca perdido em `Restaurant.rating`/`Restaurant.ratingCount`. */
   getStats(restaurantId: string): Promise<RatingStats>;
+
+  /** specs/0249 S55 — o cliente já avaliou este restaurante (o app esconde o botão "Avaliar"). */
+  existsByCustomer(restaurantId: string, customerId: string): Promise<boolean>;
 
   /**
    * specs/0078-resposta-restaurante-avaliacoes REQ-2/REQ-3 — `findOneAndUpdate({ _id: id,

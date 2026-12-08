@@ -10,7 +10,7 @@ function buildObligation(overrides: Partial<ISubscriptionObligation> = {}): ISub
   };
 }
 
-function setup(options: { obligations: ISubscriptionObligation[]; observers?: unknown[] }) {
+function setup(options: { obligations: ISubscriptionObligation[]; observers?: unknown[]; events?: unknown[] }) {
   const obligationRepository = {
     findPendingForReconciliation: jest.fn().mockResolvedValue(options.obligations),
     findById: jest.fn().mockImplementation(async (id: string) => options.obligations.find((o) => o.id === id) ?? null),
@@ -20,7 +20,10 @@ function setup(options: { obligations: ISubscriptionObligation[]; observers?: un
     markPartiallyRefunded: jest.fn().mockImplementation(async (id, cents) => buildObligation({ id, status: 'partially_refunded', partialRefundCents: cents })),
     findByRestaurantId: jest.fn().mockResolvedValue(options.obligations),
   };
-  const subscriptionEventRepository = { append: jest.fn().mockResolvedValue({ event: { id: 'ev-1' }, wasAlreadyRecorded: false }) };
+  const subscriptionEventRepository = {
+    append: jest.fn().mockResolvedValue({ event: { id: 'ev-1' }, wasAlreadyRecorded: false }),
+    listByObligation: jest.fn().mockResolvedValue(options.events ?? []),
+  };
   const asaasClient = { getPayment: jest.fn() };
   const service = new ReconciliationService({ obligationRepository, subscriptionEventRepository, asaasClient, observers: options.observers ?? [] } as never);
   return { service, obligationRepository, subscriptionEventRepository, asaasClient };
@@ -87,9 +90,9 @@ describe('ReconciliationService.reconcile', () => {
     expect(observer.onObligationRefunded).toHaveBeenCalledWith(expect.objectContaining({ id: 'ob-1' }));
   });
 
-  it('registra o evento de reconciliação mesmo quando nada muda (PENDING continua PENDING)', async () => {
+  it('specs/0255 AC-1: grava o primeiro "reconciled" da fatura', async () => {
     const obligation = buildObligation({ status: 'pending' });
-    const { service, subscriptionEventRepository, asaasClient, obligationRepository } = setup({ obligations: [obligation] });
+    const { service, subscriptionEventRepository, asaasClient } = setup({ obligations: [obligation] });
     asaasClient.getPayment.mockResolvedValue({ id: 'pay_1', status: 'PENDING' });
 
     await service.reconcile(new Date('2026-11-05T00:00:00Z'));
@@ -97,7 +100,45 @@ describe('ReconciliationService.reconcile', () => {
     expect(subscriptionEventRepository.append).toHaveBeenCalledWith(
       expect.objectContaining({ obligationId: 'ob-1', type: 'reconciled', payload: { status: 'PENDING' } }),
     );
+  });
+
+  it('specs/0255 AC-1: não grava de novo quando o status no Asaas não mudou (PENDING continua PENDING)', async () => {
+    const obligation = buildObligation({ status: 'pending' });
+    const events = [
+      { id: 'ev-2', obligationId: 'ob-1', type: 'reconciled', payload: { status: 'PENDING' }, actor: 'system', createdAt: new Date() },
+      { id: 'ev-1', obligationId: 'ob-1', type: 'issued', actor: 'system', createdAt: new Date() },
+    ];
+    const { service, subscriptionEventRepository, asaasClient, obligationRepository } = setup({ obligations: [obligation], events });
+    asaasClient.getPayment.mockResolvedValue({ id: 'pay_1', status: 'PENDING' });
+
+    await service.reconcile(new Date('2026-11-05T00:00:00Z'));
+
+    expect(asaasClient.getPayment).toHaveBeenCalled();
+    expect(subscriptionEventRepository.append).not.toHaveBeenCalled();
     expect(obligationRepository.markPaid).not.toHaveBeenCalled();
+  });
+
+  it('specs/0255 AC-1: grava quando o status muda (PENDING -> RECEIVED) e a baixa acontece', async () => {
+    const obligation = buildObligation({ status: 'pending' });
+    const events = [{ id: 'ev-2', obligationId: 'ob-1', type: 'reconciled', payload: { status: 'PENDING' }, actor: 'system', createdAt: new Date() }];
+    const { service, subscriptionEventRepository, asaasClient, obligationRepository } = setup({ obligations: [obligation], events });
+    asaasClient.getPayment.mockResolvedValue({ id: 'pay_1', status: 'RECEIVED' });
+
+    await service.reconcile(new Date('2026-11-05T00:00:00Z'));
+
+    expect(subscriptionEventRepository.append).toHaveBeenCalledWith(expect.objectContaining({ payload: { status: 'RECEIVED' } }));
+    expect(obligationRepository.markPaid).toHaveBeenCalled();
+  });
+
+  it('specs/0255 AC-1: grava quando só o valor devolvido muda (estorno parcial com status RECEIVED)', async () => {
+    const obligation = buildObligation({ status: 'paid' });
+    const events = [{ id: 'ev-2', obligationId: 'ob-1', type: 'reconciled', payload: { status: 'RECEIVED' }, actor: 'system', createdAt: new Date() }];
+    const { service, subscriptionEventRepository, asaasClient } = setup({ obligations: [obligation], events });
+    asaasClient.getPayment.mockResolvedValue({ id: 'pay_1', status: 'RECEIVED', refundedValue: 10 });
+
+    await service.reconcile(new Date('2026-11-05T00:00:00Z'));
+
+    expect(subscriptionEventRepository.append).toHaveBeenCalledWith(expect.objectContaining({ payload: { status: 'RECEIVED', refundedValue: 10 } }));
   });
 
   it('REQ-26: reconciliação sob demanda de uma obligation específica (botão "Verificar pagamento")', async () => {

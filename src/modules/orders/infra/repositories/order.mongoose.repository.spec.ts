@@ -263,6 +263,26 @@ describe('OrderMongooseRepository.transitionStatus (specs/0121 T016)', () => {
   });
 });
 
+// specs/0249 S29 — trocar o garçom vale também pra mesa já fechada (`entregue`), nunca pra cancelada.
+describe('OrderMongooseRepository.setTableWaiter (specs/0249 S29)', () => {
+  afterEach(() => jest.clearAllMocks());
+
+  it('casa pedido de mesa da loja que não esteja cancelado (inclusive fechado) e grava o garçom', async () => {
+    const waiter = { id: 'op-1', name: 'Ana' };
+    const lean = jest.fn().mockResolvedValue(buildDoc({ orderType: 'table', status: 'entregue', tableWaiter: waiter }));
+    (OrderModel.findOneAndUpdate as jest.Mock).mockReturnValue({ lean });
+
+    const result = await new OrderMongooseRepository().setTableWaiter('order-1', 'r-1', waiter);
+
+    expect(OrderModel.findOneAndUpdate).toHaveBeenCalledWith(
+      { _id: 'order-1', restaurantId: 'r-1', orderType: 'table', status: { $ne: 'cancelado' } },
+      { $set: { tableWaiter: waiter } },
+      { new: true },
+    );
+    expect(result?.tableWaiter).toEqual(waiter);
+  });
+});
+
 // specs/0042 T024 — faturamento do mês: entregue, OU já pago antes da entrega (Pix/cartão online do
 // app, mesma regra do caixa) a partir da confirmação; cancelado e mesa ainda não fechada nunca entram.
 const EXPECTED_BILLABLE_FILTER = {
@@ -301,5 +321,29 @@ describe('OrderMongooseRepository — faturamento do mês (specs/0042 T024)', ()
 
     expect((OrderModel.aggregate as jest.Mock).mock.calls[0][0][0]).toEqual({ $match: { ...EXPECTED_BILLABLE_FILTER, createdAt: { $gte: START, $lt: END } } });
     expect(result.get('r-1')).toBe(231440);
+  });
+});
+
+// specs/0252 REQ-13 — aba "Cancelados" de Atendimento de mesas: pela data do cancelamento (statusHistory).
+describe('OrderMongooseRepository.findCancelledTableOrders', () => {
+  afterEach(() => jest.clearAllMocks());
+
+  it('filtra mesa/balcão cancelados no período pela data do cancelamento, sem os incorporados a outra mesa', async () => {
+    const { sort } = mockFindResult([buildDoc({ orderType: 'table', status: 'cancelado' })]);
+    const repository = new OrderMongooseRepository();
+    const from = new Date('2026-12-08T03:00:00.000Z');
+    const to = new Date('2026-12-09T02:59:59.999Z');
+
+    const orders = await repository.findCancelledTableOrders('r-1', from, to);
+
+    expect(OrderModel.find).toHaveBeenCalledWith({
+      restaurantId: 'r-1',
+      orderType: 'table',
+      status: 'cancelado',
+      tableMergedIntoOrderId: { $exists: false },
+      statusHistory: { $elemMatch: { status: 'cancelado', changedAt: { $gte: from, $lt: to } } },
+    });
+    expect(sort).toHaveBeenCalledWith({ createdAt: -1 });
+    expect(orders).toHaveLength(1);
   });
 });

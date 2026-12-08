@@ -202,6 +202,13 @@ function extraCategories(): DefaultCatalogCategory[] {
   ];
 }
 
+/** specs/0249 S40 — produtos das categorias comuns (Lanches/Bebidas/Sobremesas) que todo ramo já recebeu no
+ * cadastro. Servem para achar a foto original de produto de loja antiga mesmo quando o ramo deixou de trazer a
+ * categoria (ex.: Açaí/Sorveteria sem "Lanches" desde o S19). */
+export function sharedDefaultCatalogProducts(): DefaultCatalogProduct[] {
+  return extraCategories().flatMap((category) => category.products);
+}
+
 // Template reaproveitável de Sabores de Pizza (Obrigatório escolher exatamente 2)
 const SABORES_PIZZA_TEMPLATE: DefaultCatalogAdditionalGroupTemplate = {
   name: 'Sabores da Pizza',
@@ -329,6 +336,9 @@ const BEBIDAS_TEMPLATE: DefaultCatalogAdditionalGroupTemplate = {
     },
   ],
 };
+
+// specs/0249 S19 / specs/0248 D11 — grupos ligados (templateId) a cada copo de açaí no cadastro de loja nova.
+const ACAI_CUP_TEMPLATE_NAMES = ['Fruta (escolha uma)', 'Acompanhamentos'];
 
 const SINGLE_BUSINESS_CATALOGS: Record<Exclude<BusinessType, 'restaurante'>, DefaultCatalog> = {
   pizzaria: {
@@ -586,33 +596,62 @@ const SINGLE_BUSINESS_CATALOGS: Record<Exclude<BusinessType, 'restaurante'>, Def
       BEBIDAS_TEMPLATE,
     ],
   },
+  // specs/0249 S19 + specs/0248 D11 (decidido em 05/12/2026; desenho de 07/12/2026) — só lojas novas: o ramo
+  // Açaí/Sorveteria não traz mais a categoria comum "Lanches" (coxinha etc.), ganha "Sorvetes" e os copos de
+  // açaí já nascem ligados aos grupos "Fruta (escolha uma)" e "Acompanhamentos" (modelo montado pelo usuário
+  // numa loja real). Os copos continuam separados por tamanho (300/500/700 ml), então não há grupo "Tamanho do
+  // copo" — seria duplicar a escolha. "Acompanhamentos" é 0..8 (min != max), nunca vira o seletor de
+  // quantidade do app (min == max > 1).
   acai_sorveteria: {
     categories: [
       {
         categoryName: 'Açaí',
         products: [
-          { name: 'Açaí 300ml', price: 12 },
-          { name: 'Açaí 500ml', price: 16 },
-          { name: 'Açaí 700ml', price: 20 },
-          { name: 'Sundae', price: 10 },
-          { name: 'Milkshake', price: 14 },
+          { name: 'Açaí 300ml', price: 12, linkedAdditionalGroupTemplateNames: ACAI_CUP_TEMPLATE_NAMES },
+          { name: 'Açaí 500ml', price: 16, linkedAdditionalGroupTemplateNames: ACAI_CUP_TEMPLATE_NAMES },
+          { name: 'Açaí 700ml', price: 20, linkedAdditionalGroupTemplateNames: ACAI_CUP_TEMPLATE_NAMES },
         ],
       },
-      ...extraCategories(),
+      {
+        categoryName: 'Sorvetes',
+        products: [
+          { name: 'Sorvete 1 bola', description: 'Uma bola do sabor que preferir, no copinho.', price: 7 },
+          { name: 'Sorvete 2 bolas', description: 'Duas bolas dos sabores que preferir, no copinho.', price: 12 },
+          { name: 'Casquinha', description: 'Sorvete na casquinha crocante.', price: 6 },
+          { name: 'Sundae', description: 'Sorvete com calda e cobertura.', price: 10 },
+          { name: 'Milkshake 300 ml', description: 'Sorvete batido com leite.', price: 14 },
+        ],
+      },
+      ...extraCategories().filter((category) => category.categoryName !== 'Lanches'),
     ],
     additionalGroupTemplates: [
+      {
+        name: 'Fruta (escolha uma)',
+        type: 'adicionar',
+        required: true,
+        minSelections: 1,
+        maxSelections: 1,
+        options: [
+          { name: 'Banana', priceDelta: 0 },
+          { name: 'Morango', priceDelta: 0 },
+          { name: 'Kiwi', priceDelta: 0 },
+        ],
+      },
       {
         name: 'Acompanhamentos',
         type: 'adicionar',
         required: false,
         minSelections: 0,
-        maxSelections: 5,
+        maxSelections: 8,
         options: [
-          { name: 'Granola', priceDelta: 2 },
-          { name: 'Leite em pó', priceDelta: 2 },
-          { name: 'Morango', priceDelta: 3 },
-          { name: 'Banana', priceDelta: 2 },
-          { name: 'Paçoca', priceDelta: 2 },
+          { name: 'Ovomaltine', priceDelta: 0 },
+          { name: 'Granola', priceDelta: 0 },
+          { name: 'Leite Ninho', priceDelta: 0 },
+          { name: 'Leite condensado', priceDelta: 0 },
+          { name: 'Farofa de amendoim', priceDelta: 0 },
+          { name: 'Amendoim triturado', priceDelta: 0 },
+          { name: 'Choco Wafer', priceDelta: 0 },
+          { name: 'Paçoca', priceDelta: 0 },
         ],
       },
       REFRIGERANTES_TEMPLATE,

@@ -18,6 +18,7 @@ const ratingSchema = new Schema(
     customerId: { type: String, required: true },
     score: { type: Number, required: true, min: 1, max: 5 },
     comment: { type: String },
+    orderNumber: { type: Number },
     reply: { type: ratingReplySchema },
   },
   { _id: false, timestamps: true },

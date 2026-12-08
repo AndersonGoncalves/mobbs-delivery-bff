@@ -7,13 +7,16 @@ import { parseBody } from '../../../shared/http/validate';
 import { IRestaurantRepository } from '../domain/repositories/restaurant.repository.interface';
 import { IMenuCategoryRepository } from '../../catalog/domain/repositories/menu-category.repository.interface';
 import { IProductRepository } from '../../catalog/domain/repositories/product.repository.interface';
+import { IOrderRepository } from '../../orders/domain/repositories/order.repository.interface';
+import { DEFAULT_PRIMARY_COLOR } from '../domain/build-new-restaurant-input';
 
 type AsyncHandler = (req: Request, res: Response) => Promise<void>;
 
 // specs/0185 — itens opcionais do checklist (os que o BFF não deriva do estado do restaurante).
 // specs/0230 REQ-2 — `pix`/`whatsapp` também: opcionais, concluem ao abrir a página.
+// specs/0249 S18 — `customerApp` também: conclui ao abrir a tela "App do cliente".
 const visitedItemSchema = z.object({
-  key: z.enum(['catalog', 'products', 'tables', 'operators', 'rawMaterials', 'onboardingLink', 'pix', 'whatsapp']),
+  key: z.enum(['catalog', 'products', 'tables', 'operators', 'rawMaterials', 'onboardingLink', 'pix', 'whatsapp', 'customerApp']),
 }).strict();
 
 /**
@@ -27,6 +30,8 @@ export class OnboardingChecklistController extends BaseRouter {
     private readonly restaurantRepository: IRestaurantRepository,
     private readonly menuCategoryRepository: IMenuCategoryRepository,
     private readonly productRepository: IProductRepository,
+    // specs/0249 S60 — `hasOrders`: a Home mostra o painel do dia a partir do primeiro pedido.
+    private readonly orderRepository: Pick<IOrderRepository, 'hasAnyOrder'>,
     private readonly restaurantOperatorMiddleware: AsyncHandler,
   ) {
     super();
@@ -39,9 +44,10 @@ export class OnboardingChecklistController extends BaseRouter {
       const restaurant = await this.restaurantRepository.findById(req.restaurantId!);
       const found = this.render(restaurant);
 
-      const [categories, products] = await Promise.all([
+      const [categories, products, hasOrders] = await Promise.all([
         this.menuCategoryRepository.listByRestaurant(req.restaurantId!),
         this.productRepository.listByRestaurant(req.restaurantId!),
+        this.orderRepository.hasAnyOrder(req.restaurantId!),
       ]);
 
       // specs/0230 REQ-3 — Pix e WhatsApp são opcionais: concluídos ao configurar OU só de abrir a página.
@@ -55,10 +61,20 @@ export class OnboardingChecklistController extends BaseRouter {
         // app do cliente é considerado personalizado quando tem logo ou cor primária (nenhum dos
         // dois nasce preenchido no autocadastro).
         { key: 'whatsapp', done: !!found.whatsappConnected || visitedItems.includes('whatsapp') },
-        { key: 'customerApp', done: !!found.logoUrl || !!found.primaryColor },
+        // specs/0249 S18 — o autocadastro grava a cor padrão da plataforma (`DEFAULT_PRIMARY_COLOR`),
+        // então "tem cor primária" deixava o item marcado sem o dono ter feito nada. Agora conclui
+        // ao abrir a tela (mesma regra de produtos/cardápio), ou com logo / cor diferente da padrão
+        // (lojas que já personalizaram antes desta regra continuam concluídas).
+        {
+          key: 'customerApp',
+          done:
+            visitedItems.includes('customerApp') ||
+            !!found.logoUrl ||
+            (!!found.primaryColor && found.primaryColor.toUpperCase() !== DEFAULT_PRIMARY_COLOR.toUpperCase()),
+        },
       ];
 
-      res.json(200, { items, allDone: items.every((item) => item.done), visitedItems });
+      res.json(200, { items, allDone: items.every((item) => item.done), visitedItems, hasOrders });
     });
 
     application.post('/restaurants/me/onboarding-checklist/visited', ...authenticated, async (req: Request, res: Response) => {

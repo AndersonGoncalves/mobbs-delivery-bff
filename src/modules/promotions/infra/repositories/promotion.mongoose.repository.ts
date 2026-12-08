@@ -1,3 +1,4 @@
+import { DayOfWeek } from '../../../../shared/utils/day-of-week';
 import { IPromotion } from '../../domain/entities/promotion.entity';
 import { IPromotionRepository, PromotionInput } from '../../domain/repositories/promotion.repository.interface';
 import { PromotionModel } from '../models/promotion.mongoose.model';
@@ -11,6 +12,9 @@ interface PromotionLeanDocument {
   isActive: boolean;
   startDate: Date;
   endDate?: Date;
+  activeDays?: DayOfWeek[];
+  scheduleStartTime?: string;
+  scheduleEndTime?: string;
   createdAt: Date;
 }
 
@@ -24,6 +28,10 @@ function toEntity(doc: PromotionLeanDocument): IPromotion {
     isActive: doc.isActive,
     startDate: doc.startDate.toISOString(),
     endDate: doc.endDate?.toISOString(),
+    ...(doc.activeDays && doc.activeDays.length > 0 ? { activeDays: doc.activeDays } : {}),
+    ...(doc.scheduleStartTime && doc.scheduleEndTime
+      ? { scheduleStartTime: doc.scheduleStartTime, scheduleEndTime: doc.scheduleEndTime }
+      : {}),
     createdAt: doc.createdAt.toISOString(),
   };
 }
@@ -36,7 +44,25 @@ function toSetPayload(input: PromotionInput) {
     isActive: input.isActive,
     startDate: new Date(input.startDate),
     endDate: input.endDate ? new Date(input.endDate) : undefined,
+    activeDays: input.activeDays && input.activeDays.length > 0 ? input.activeDays : undefined,
+    scheduleStartTime: input.scheduleStartTime && input.scheduleEndTime ? input.scheduleStartTime : undefined,
+    scheduleEndTime: input.scheduleStartTime && input.scheduleEndTime ? input.scheduleEndTime : undefined,
   };
+}
+
+/**
+ * specs/0249 S22 — o Mongoose descarta chaves `undefined` do `$set` (não apaga o campo); campo
+ * opcional esvaziado na edição (agendamento removido, data de fim apagada) precisa de `$unset`.
+ */
+function toUpdate(input: PromotionInput) {
+  const payload = toSetPayload(input);
+  const set: Record<string, unknown> = {};
+  const unset: Record<string, ''> = {};
+  for (const [key, value] of Object.entries(payload)) {
+    if (value === undefined) unset[key] = '';
+    else set[key] = value;
+  }
+  return Object.keys(unset).length > 0 ? { $set: set, $unset: unset } : { $set: set };
 }
 
 export class PromotionMongooseRepository implements IPromotionRepository {
@@ -61,7 +87,7 @@ export class PromotionMongooseRepository implements IPromotionRepository {
   }
 
   async update(id: string, input: PromotionInput): Promise<IPromotion> {
-    const doc = await PromotionModel.findByIdAndUpdate(id, { $set: toSetPayload(input) }, { new: true }).lean<PromotionLeanDocument>();
+    const doc = await PromotionModel.findByIdAndUpdate(id, toUpdate(input), { new: true }).lean<PromotionLeanDocument>();
     return toEntity(doc as PromotionLeanDocument);
   }
 

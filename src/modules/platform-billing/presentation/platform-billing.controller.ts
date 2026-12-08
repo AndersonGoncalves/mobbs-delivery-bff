@@ -22,9 +22,9 @@ import { completeBillingPayerSchema } from './platform-billing.schemas';
 
 type AsyncHandler = (req: Request, res: Response) => Promise<void>;
 
-/** Papéis que veem dado financeiro (REQ-33) — mesmo critério de Caixa/relatórios já usado em
- * `AsaasOnboardingController` (saldo/repasses). Garçom/Motoboy nunca chegam aqui. */
-const FINANCIAL_ROLES = ['dono', 'gerente', 'financeiro'] as const;
+/** Papéis que veem a assinatura (REQ-33). Garçom/Motoboy nunca chegam aqui. specs/0249 S50 — a assinatura
+ * (planos, resumo, faturas, Pix) fica só com dono e gerente; o Caixa (`financeiro`) saiu. */
+const FINANCIAL_ROLES = ['dono', 'gerente'] as const;
 
 /** specs/0175 REQ-23 (opção C) — fatura estornada (aguardando decisão) ou cancelada nunca expõe o
  * Pix antigo ao restaurante: ele é de uma cobrança encerrada no Asaas. */

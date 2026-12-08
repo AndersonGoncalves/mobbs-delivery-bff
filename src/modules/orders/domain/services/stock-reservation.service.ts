@@ -11,6 +11,21 @@ function duplicateKey(error: unknown): boolean {
   return Boolean(error && typeof error === 'object' && 'code' in error && error.code === 11000);
 }
 
+/**
+ * specs/0249 S44 — motivo gravado no movimento de saída da venda. Com o número do pedido
+ * conhecido (mesa/balcão, pedido já existe) grava direto "Venda — Pedido #N"; sem ele (checkout,
+ * totem, PDV: a reserva acontece antes de `orderRepository.create` gerar o número) grava o texto
+ * provisório, que `labelOrderReservations` troca logo depois da criação. Registros antigos
+ * continuam como estão (sem migração).
+ */
+export function pendingReservationReason(orderId: string): string {
+  return `Reserva — pedido ${orderId}`;
+}
+
+export function saleReservationReason(orderNumber: number): string {
+  return `Venda — Pedido #${orderNumber}`;
+}
+
 function collectResources(item: IOrderItem): Resource[] {
   const resources = new Map<string, Resource>();
   const add = (resourceType: Resource['resourceType'], resourceId: string) => {
@@ -44,6 +59,7 @@ export class StockReservationService {
     stockControlEnabled: boolean,
     orderId: string,
     operationPrefix: string,
+    orderNumber?: number,
   ): Promise<IOrderItem[]> {
     if (!stockControlEnabled) return items;
 
@@ -111,7 +127,7 @@ export class StockReservationService {
             stockReservations.push({ ...resource, quantity: existing.quantity, operationId });
             continue;
           }
-          const reservation = await this.reserveResource(restaurantId, orderId, resource, quantity, operationId);
+          const reservation = await this.reserveResource(restaurantId, orderId, resource, quantity, operationId, orderNumber);
           stockReservations.push(reservation);
           reservedThisAttempt.push(reservation);
         }
@@ -130,6 +146,7 @@ export class StockReservationService {
     item: IOrderItem,
     quantityDelta: number,
     operationId: string,
+    orderNumber?: number,
   ): Promise<IOrderItemStockReservation[]> {
     if (quantityDelta === 0) return item.stockReservations ?? [];
     const originalSnapshots = [...(item.stockReservations ?? [])];
@@ -157,6 +174,7 @@ export class StockReservationService {
             resource,
             quantity,
             `${operationId}:${snapshot.resourceType}:${snapshot.resourceId}`,
+            orderNumber,
           );
           completed.push(reservation);
           snapshots.push(reservation);
@@ -183,6 +201,27 @@ export class StockReservationService {
     } catch (error) {
       if (sign > 0) await this.rollback(restaurantId, orderId, completed);
       throw error;
+    }
+  }
+
+  /**
+   * specs/0249 S44 — depois de `orderRepository.create` (que gera o `orderNumber`), troca o motivo
+   * provisório das saídas deste pedido por "Venda — Pedido #N". Filtra pelos `operationId` das
+   * reservas (índice único `restaurantId + operationId`), nunca varre o histórico. Melhor esforço:
+   * o pedido já foi criado e o estoque já foi baixado; falhar aqui só deixaria o texto provisório.
+   */
+  async labelOrderReservations(restaurantId: string, orderId: string, orderNumber: number, items: IOrderItem[]): Promise<void> {
+    const operationIds = items.flatMap((item) => (item.stockReservations ?? []).map((reservation) => reservation.operationId));
+    if (operationIds.length === 0) return;
+    try {
+      await this.movementRepository.updateReasonByOperationIds(
+        restaurantId,
+        operationIds,
+        pendingReservationReason(orderId),
+        saleReservationReason(orderNumber),
+      );
+    } catch (error) {
+      console.error(`[stock] erro ao gravar o número do pedido ${orderId} no histórico de estoque:`, error);
     }
   }
 
@@ -223,6 +262,7 @@ export class StockReservationService {
     resource: Resource,
     quantity: number,
     operationId: string,
+    orderNumber?: number,
   ): Promise<IOrderItemStockReservation> {
     const reserved = resource.resourceType === 'product'
       ? await this.productRepository.decrementStockIfAvailable(resource.resourceId, quantity)
@@ -238,7 +278,7 @@ export class StockReservationService {
         rawMaterialId: resource.resourceType === 'rawMaterial' ? resource.resourceId : undefined,
         type: 'saida',
         quantity,
-        reason: `Reserva — pedido ${orderId}`,
+        reason: orderNumber !== undefined ? saleReservationReason(orderNumber) : pendingReservationReason(orderId),
       });
     } catch (error) {
       if (!duplicateKey(error)) {

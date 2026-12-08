@@ -13,6 +13,7 @@ import { ITableMapLayoutRepository } from '../repositories/table-map-layout.repo
 import { IRestaurantOperatorRepository } from '../../../restaurant-operators/domain/repositories/restaurant-operator.repository.interface';
 import { ICashRegisterService } from '../../../financeiro/domain/services/i-cash-register.service';
 import { FiscalEmissionService } from '../../../fiscal-integration/domain/services/fiscal-emission.service';
+import { OperatorRole } from '../../../restaurant-operators/domain/entities/restaurant-operator.entity';
 
 type SelectionInput = { groupName: string; optionName: string; nestedSelections?: SelectionInput[] };
 type Adjustment = NonNullable<IOrder['tableAdjustment']>;
@@ -27,6 +28,12 @@ type Adjustment = NonNullable<IOrder['tableAdjustment']>;
  * controller" usado lá (a checagem real de totais mora toda em `TableOrderService`, não faz
  * sentido duplicá-la no controller só pra bater 100% com o outro estilo).
  */
+/** specs/0249 U30 — operador logado que faz a chamada (sessão), usado na atribuição do garçom. */
+export interface TableOrderActor {
+  operatorId?: string;
+  role?: OperatorRole;
+}
+
 export class OverpaymentRequiresConfirmationError extends Error {
   constructor(
     public readonly alreadyPaid: number,
@@ -105,7 +112,10 @@ export class TableOrderService {
     private readonly fiscalEmissionService?: FiscalEmissionService,
   ) {}
 
-  async getFloor(restaurantId: string) {
+  // specs/0249 U30 — `actor` é o operador logado (vindo de `restaurantOperatorMiddleware`, nunca do
+  // corpo da requisição): quando é um garçom ativo, `currentWaiterId` diz à web qual garçom
+  // pré-selecionar ao abrir a mesa (a atribuição de verdade acontece em `openOrder`).
+  async getFloor(restaurantId: string, actor?: TableOrderActor) {
     const [tables, activeOrders, layout, operators] = await Promise.all([
       this.tableRepository.listByRestaurant(restaurantId),
       this.orderRepository.findActiveByRestaurant(restaurantId),
@@ -128,6 +138,9 @@ export class TableOrderService {
       spendingLimit: layout.spendingLimit,
       counterPositions: layout.counterPositions ?? {},
       liveMusicDays: layout.liveMusicDays,
+      currentWaiterId: actor?.role === 'garcom' && operators.some((operator) => operator.id === actor.operatorId && operator.role === 'garcom' && operator.isActive)
+        ? actor.operatorId
+        : undefined,
     };
   }
 
@@ -139,13 +152,18 @@ export class TableOrderService {
     return this.orderRepository.findClosedTableOrders(restaurantId, from, to);
   }
 
+  /** specs/0252 REQ-13 — aba "Cancelados" de Atendimento de mesas. */
+  async getCancelledHistory(restaurantId: string, from: Date, to: Date) {
+    return this.orderRepository.findCancelledTableOrders(restaurantId, from, to);
+  }
+
   async getOrder(restaurantId: string, orderId: string) {
     const order = await this.orderRepository.findById(orderId);
     if (!order || order.restaurantId !== restaurantId || order.orderType !== 'table') throw new NotFoundError('Pedido de mesa não encontrado');
     return order;
   }
 
-  async openOrder(restaurantId: string, input: { tableId?: string | null; waiterId?: string | null; origin?: 'web' | 'comanda' }) {
+  async openOrder(restaurantId: string, input: { tableId?: string | null; waiterId?: string | null; origin?: 'web' | 'comanda' }, actor?: TableOrderActor) {
     const table = input.tableId ? await this.tableRepository.findById(input.tableId, restaurantId) : null;
     if (input.tableId && !table) throw new NotFoundError('Mesa não encontrada');
     if (table && (table.activeOrderId || await this.orderRepository.findActiveTableOrder(restaurantId, table.id))) {
@@ -154,9 +172,13 @@ export class TableOrderService {
 
     // specs/0137-papeis-garcom-motoboy REQ-7 — `waiterId` agora é o id de um `RestaurantOperator`
     // com papel `garcom`, não mais de um `TableWaiter` cadastral.
-    const waiterOperator = input.waiterId ? await this.restaurantOperatorRepository.findById(input.waiterId) : null;
+    // specs/0249 U30 — quem abre a mesa com o papel Garçom fica atribuído a ela automaticamente
+    // quando nenhum garçom foi escolhido; escolher outro garçom continua valendo (editável). O
+    // operador vem da sessão (`actor`), não do cliente.
+    const waiterId = input.waiterId || (actor?.role === 'garcom' ? actor.operatorId : undefined);
+    const waiterOperator = waiterId ? await this.restaurantOperatorRepository.findById(waiterId) : null;
     if (
-      input.waiterId &&
+      waiterId &&
       (!waiterOperator || waiterOperator.restaurantId !== restaurantId || waiterOperator.role !== 'garcom' || !waiterOperator.isActive)
     ) {
       throw new NotFoundError('Garçom ativo não encontrado');
@@ -196,6 +218,25 @@ export class TableOrderService {
     return order;
   }
 
+  /**
+   * specs/0249 S29 — define/troca o garçom de um pedido de mesa, aberto ou já fechado (o aviso do repasse de garçom
+   * lista os fechados sem garçom pro dono corrigir). Mesma validação de `openOrder`: operador ativo, da loja, com papel
+   * Garçom. Pedido cancelado não entra no repasse, então não aceita. Devolve também o garçom anterior (registro de
+   * atividades).
+   */
+  async setWaiter(restaurantId: string, orderId: string, waiterId: string) {
+    const order = await this.getOrder(restaurantId, orderId);
+    if (order.status === 'cancelado') throw new ConflictError('Pedido cancelado não pode ter o garçom alterado');
+    const waiterOperator = await this.restaurantOperatorRepository.findById(waiterId);
+    if (!waiterOperator || waiterOperator.restaurantId !== restaurantId || waiterOperator.role !== 'garcom' || !waiterOperator.isActive) {
+      throw new NotFoundError('Garçom ativo não encontrado');
+    }
+    const waiter = { id: waiterOperator.id, name: waiterOperator.name || waiterOperator.email };
+    const updated = await this.orderRepository.setTableWaiter(order.id, restaurantId, waiter);
+    if (!updated) throw new ConflictError('Pedido cancelado não pode ter o garçom alterado');
+    return { order: updated, previousWaiter: order.tableWaiter };
+  }
+
   async addItem(restaurantId: string, orderId: string, input: { productId: string; quantity: number; selections: SelectionInput[]; notes?: string; operationId: string }) {
     const order = await this.findOpenOrder(restaurantId, orderId);
 
@@ -225,7 +266,9 @@ export class TableOrderService {
       productId: product.id,
       productName: product.name,
       quantity: input.quantity,
-      unitPrice: product.price + selections.extra,
+      // specs/0249 S22 — mesa/balcão também cobra o preço promocional vigente agora (dia/horário);
+      // `findById` já resolve `promotionalPrice` (e o desconto das opções vinculadas em `selections`).
+      unitPrice: (product.promotionalPrice ?? product.price) + selections.extra,
       selections: selections.resolved,
       notes: input.notes?.trim() || undefined,
     };
@@ -242,6 +285,8 @@ export class TableOrderService {
       restaurant?.stockControlEnabled ?? false,
       order.id,
       input.operationId,
+      // specs/0249 S44 — pedido de mesa já existe: grava "Venda — Pedido #N" direto.
+      order.orderNumber,
     );
     const items = [...order.items, reservedItem];
     const updated = await this.orderRepository.updateTableOrder(order.id, restaurantId, { items, ...totals });
@@ -274,7 +319,7 @@ export class TableOrderService {
     const excess = this.assertNoUnhandledOverpayment(order, totals.total, confirmed);
     const restaurant = await this.restaurantRepository.findById(restaurantId);
     const reservations = delta < 0 || restaurant?.stockControlEnabled
-      ? await this.stockReservationService.resizeItemReservations(restaurantId, order.id, currentItem, delta, operationId)
+      ? await this.stockReservationService.resizeItemReservations(restaurantId, order.id, currentItem, delta, operationId, order.orderNumber)
       : currentItem.stockReservations ?? [];
     const items = quantity === 0
       ? itemsBeforeReservation
