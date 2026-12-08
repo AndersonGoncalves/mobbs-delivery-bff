@@ -1,3 +1,4 @@
+import { hasPricedAdditionals } from '../domain/has-priced-additionals';
 import type { Request, Response, Server } from 'restify';
 import { BadRequestError, ConflictError, NotFoundError } from 'restify-errors';
 
@@ -163,7 +164,7 @@ export class CatalogController extends BaseRouter {
       async (req: Request, res: Response) => {
         const products = await this.productRepository.getBestSellers(req.params.id);
         const filtered = await this.filterPublicProducts(req.params.id, products);
-        res.json(200, filtered.map((product) => ({ ...toPublicProduct(product), hasAdditionalGroups: product.additionalGroups.length > 0 })));
+        res.json(200, filtered.map((product) => ({ ...toPublicProduct(product), hasAdditionalGroups: product.additionalGroups.length > 0, hasPricedAdditionals: hasPricedAdditionals(product.additionalGroups) })));
       },
     );
 
@@ -177,7 +178,7 @@ export class CatalogController extends BaseRouter {
       async (req: Request, res: Response) => {
         const products = await this.productRepository.getCartSuggestions(req.params.id);
         const filtered = await this.filterPublicProducts(req.params.id, products);
-        res.json(200, filtered.map((product) => ({ ...toPublicProduct(product), hasAdditionalGroups: product.additionalGroups.length > 0 })));
+        res.json(200, filtered.map((product) => ({ ...toPublicProduct(product), hasAdditionalGroups: product.additionalGroups.length > 0, hasPricedAdditionals: hasPricedAdditionals(product.additionalGroups) })));
       },
     );
 
@@ -190,7 +191,7 @@ export class CatalogController extends BaseRouter {
       async (req: Request, res: Response) => {
         const products = await this.productRepository.getFeatured(req.params.id);
         const filtered = await this.filterPublicProducts(req.params.id, products);
-        res.json(200, filtered.map((product) => ({ ...toPublicProduct(product), hasAdditionalGroups: product.additionalGroups.length > 0 })));
+        res.json(200, filtered.map((product) => ({ ...toPublicProduct(product), hasAdditionalGroups: product.additionalGroups.length > 0, hasPricedAdditionals: hasPricedAdditionals(product.additionalGroups) })));
       },
     );
 

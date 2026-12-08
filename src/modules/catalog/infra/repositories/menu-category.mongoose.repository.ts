@@ -1,6 +1,8 @@
 import { DayOfWeek } from '../../../../shared/utils/day-of-week';
 import { IMenuCategory, IMenuCategoryWithProducts } from '../../domain/entities/menu-category.entity';
-import { IProduct } from '../../domain/entities/product.entity';
+import { IProduct, IProductAdditionalGroup } from '../../domain/entities/product.entity';
+import { hasPricedAdditionals } from '../../domain/has-priced-additionals';
+import { resolveAdditionalGroupsForReading } from './product.mongoose.repository';
 import { IMenuCategoryRepository, MenuCategoryUpdateInput } from '../../domain/repositories/menu-category.repository.interface';
 import { computePromotionalPrice, isPromotionCurrentlyActive } from '../../../promotions/domain/promotion-pricing';
 import { IPromotionRepository } from '../../../promotions/domain/repositories/promotion.repository.interface';
@@ -22,7 +24,9 @@ type ProductLightLeanDocument = Omit<IProduct, 'id' | 'additionalGroups'> & {
   // specs/0032-ajustes-diversos-rating-taxa-entrega REQ-1 — só o `id` de cada grupo (não
   // `name`/`options`/`nestedAdditionalGroups`/etc.), o suficiente pra computar
   // `hasAdditionalGroups` sem carregar a árvore inteira no cardápio.
-  additionalGroups?: { id: string }[];
+  // specs/0253 REQ-4 — agora a árvore inteira (só no servidor), para `hasPricedAdditionals`; o
+  // produto leve que vai para o app continua sem ela.
+  additionalGroups?: IProductAdditionalGroup[];
 };
 
 // specs/0044-promocoes-produtos REQ-2/REQ-3 — mesmo cruzamento de
@@ -47,6 +51,7 @@ function toProductLight(doc: ProductLightLeanDocument, promotionPercentageByProd
     isFeatured: doc.isFeatured ?? false,
     featuredOrder: doc.featuredOrder ?? 0,
     hasAdditionalGroups: (doc.additionalGroups?.length ?? 0) > 0,
+    hasPricedAdditionals: hasPricedAdditionals(doc.additionalGroups),
     availableAsAdditional: doc.availableAsAdditional ?? false,
     activePromotionPercentage,
     promotionalPrice: activePromotionPercentage !== undefined ? computePromotionalPrice(doc.price, activePromotionPercentage) : undefined,
@@ -87,12 +92,16 @@ export class MenuCategoryMongooseRepository implements IMenuCategoryRepository {
       // computar `hasAdditionalGroups` sem o resto da árvore).
       ProductModel.find({ restaurantId })
         .select(
-          'restaurantId menuCategoryId name description imageUrl price isAvailable isFeatured featuredOrder tracksStock stockQuantity minimumStockAlert additionalGroups.id ' +
+          'restaurantId menuCategoryId name description imageUrl price isAvailable isFeatured featuredOrder tracksStock stockQuantity minimumStockAlert additionalGroups ' +
             'activeDays isAlcoholic scheduleStartTime scheduleEndTime',
         )
         .lean<ProductLightLeanDocument[]>(),
       this.promotionRepository.findActiveByRestaurantId(restaurantId),
     ]);
+
+    // specs/0253 REQ-4 — preços reais dos adicionais (modelo/produto/matéria-prima vinculados)
+    // antes de calcular `hasPricedAdditionals` em `toProductLight`.
+    await resolveAdditionalGroupsForReading(products);
 
     const now = new Date();
     const promotionPercentageByProductId = new Map<string, number>();

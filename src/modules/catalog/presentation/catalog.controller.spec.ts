@@ -1418,8 +1418,8 @@ describe('CatalogController', () => {
 
     expect(productRepository.getBestSellers).toHaveBeenCalledWith('r-1');
     expect(json).toHaveBeenCalledWith(200, [
-      { ...productP2, hasAdditionalGroups: false },
-      { ...productP1, hasAdditionalGroups: false },
+      { ...productP2, hasAdditionalGroups: false, hasPricedAdditionals: false },
+      { ...productP1, hasAdditionalGroups: false, hasPricedAdditionals: false },
     ]);
   });
 
@@ -1432,7 +1432,7 @@ describe('CatalogController', () => {
 
     await runAuthenticatedChain(routes['GET /restaurants/:id/best-sellers'], { params: { id: 'r-1' } }, { json });
 
-    expect(json).toHaveBeenCalledWith(200, [{ ...productWithGroups, hasAdditionalGroups: true }]);
+    expect(json).toHaveBeenCalledWith(200, [{ ...productWithGroups, hasAdditionalGroups: true, hasPricedAdditionals: false }]);
   });
 
   // specs/0117-vitrine-manual-e-ajustes-formularios REQ-4 — endpoint novo, mesmo padrão de
@@ -1449,8 +1449,8 @@ describe('CatalogController', () => {
 
     expect(productRepository.getCartSuggestions).toHaveBeenCalledWith('r-1');
     expect(json).toHaveBeenCalledWith(200, [
-      { ...productP2, hasAdditionalGroups: false },
-      { ...productP1, hasAdditionalGroups: false },
+      { ...productP2, hasAdditionalGroups: false, hasPricedAdditionals: false },
+      { ...productP1, hasAdditionalGroups: false, hasPricedAdditionals: false },
     ]);
   });
 
@@ -1468,9 +1468,26 @@ describe('CatalogController', () => {
 
     expect(productRepository.getFeatured).toHaveBeenCalledWith('r-1');
     expect(json).toHaveBeenCalledWith(200, [
-      { ...productP2, hasAdditionalGroups: false },
-      { ...productP1, hasAdditionalGroups: false },
+      { ...productP2, hasAdditionalGroups: false, hasPricedAdditionals: false },
+      { ...productP1, hasAdditionalGroups: false, hasPricedAdditionals: false },
     ]);
+  });
+
+  // specs/0253 AC-1 — grupo com uma opção paga: "A partir de" no app.
+  it('specs/0253 AC-1: GET /restaurants/:id/featured-products marca hasPricedAdditionals quando algum adicional custa mais que zero', async () => {
+    const productWithPriced = buildProduct({
+      id: 'p-1',
+      isFeatured: true,
+      additionalGroups: [{ id: 'g-1', options: [{ id: 'op-1', groupId: 'g-1', name: 'Borda', priceDelta: 0 }, { id: 'op-2', groupId: 'g-1', name: 'Bacon', priceDelta: 3 }] }],
+    });
+    const { routes } = setup({
+      productRepository: { getFeatured: jest.fn().mockResolvedValue([productWithPriced]) },
+    });
+    const json = jest.fn();
+
+    await runAuthenticatedChain(routes['GET /restaurants/:id/featured-products'], { params: { id: 'r-1' } }, { json });
+
+    expect(json).toHaveBeenCalledWith(200, [expect.objectContaining({ id: 'p-1', hasAdditionalGroups: true, hasPricedAdditionals: true })]);
   });
 
   it('GET /restaurants/:id/featured-products marca hasAdditionalGroups quando o produto tem grupos', async () => {
@@ -1482,7 +1499,7 @@ describe('CatalogController', () => {
 
     await runAuthenticatedChain(routes['GET /restaurants/:id/featured-products'], { params: { id: 'r-1' } }, { json });
 
-    expect(json).toHaveBeenCalledWith(200, [{ ...productWithGroups, hasAdditionalGroups: true }]);
+    expect(json).toHaveBeenCalledWith(200, [{ ...productWithGroups, hasAdditionalGroups: true, hasPricedAdditionals: false }]);
   });
 
   // specs/0032-ajustes-diversos-rating-taxa-entrega REQ-1/AC-1.

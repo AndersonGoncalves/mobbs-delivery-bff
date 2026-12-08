@@ -123,6 +123,9 @@ export interface IProduct {
    * card do app cliente. Opcional porque nem toda leitura de `IProduct` precisa dele (a leitura
    * completa já tem `additionalGroups` de verdade, de onde dá pra derivar isso direto). */
   hasAdditionalGroups?: boolean;
+  /** specs/0253 REQ-1/REQ-4 — algum adicional custa mais que zero (`hasPricedAdditionals`); só nas
+   * listagens leves, decide o "A partir de" do app. */
+  hasPricedAdditionals?: boolean;
   /** specs/0028-destaques-vendidos-banners REQ-3 — marca manual de "aparece na seção
    * Destaques do cardápio do cliente". Independente de `isAvailable`. */
   isFeatured: boolean;

@@ -396,6 +396,22 @@ async function resolvePromotions(docs: ProductLeanDocument[], promotionRepositor
   return promotionsByProductId;
 }
 
+/**
+ * specs/0253 REQ-1/REQ-4 — mesmos passos de leitura de `findById`/`listByRestaurant` (modelo de
+ * grupo, produto vinculado, matéria-prima vinculada) para quem lê a árvore de `additionalGroups`
+ * por conta própria — o cardápio leve (`MenuCategoryMongooseRepository`) só precisa dela para
+ * calcular `hasPricedAdditionals`, sem mandar a árvore para o app. Sem promoção: o desconto não
+ * muda se o adicional custa mais que zero.
+ */
+export async function resolveAdditionalGroupsForReading<T extends { _id: string; restaurantId: string; additionalGroups?: IProductAdditionalGroup[] }>(
+  docs: T[],
+): Promise<void> {
+  const leanDocs = docs as unknown as ProductLeanDocument[];
+  await resolveTemplates(leanDocs);
+  await resolveLinkedProducts(leanDocs, new Map());
+  await resolveLinkedRawMaterials(leanDocs);
+}
+
 /** QA B21 (04/12/2026) — NCM, CEST e GTIN apagados no cadastro chegam como `''`: saem do `$set` e vão para o
  * `$unset` (antes o campo vazio nem era enviado e o código antigo ficava). Sem o NCM, a emissão volta ao padrão. */
 const CLEARABLE_FISCAL_CODES = ['ncmCode', 'cestCode', 'gtin'] as const;
