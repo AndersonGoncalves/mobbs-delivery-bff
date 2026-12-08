@@ -57,6 +57,10 @@ export interface IOperatorDraft {
   claimedOrderId?: string;
   claimedClientRequestId?: string;
   lastEditedFrom?: OperatorDraftOrigin;
+  /** specs/0250 REQ-7/REQ-8 — encomenda levada a este espaço; gravado só pelo servidor (fora do
+   * schema do `PUT`), a finalização marca a encomenda como convertida. Limpar o espaço apaga o
+   * vínculo e a encomenda continua pendente (REQ-10). */
+  encomendaId?: string;
   updatedAt: string;
 }
 
@@ -81,6 +85,7 @@ export type OperatorDraftPatch = Pick<
       | 'paymentMethod'
       | 'cashChangeFor'
       | 'lastEditedFrom'
+      | 'encomendaId'
     >
   >;
 

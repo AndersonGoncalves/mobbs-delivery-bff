@@ -23,6 +23,7 @@ const operatorDraftSchema = new Schema({
   claimedOrderId: { type: String },
   claimedClientRequestId: { type: String },
   lastEditedFrom: { type: String },
+  encomendaId: { type: String },
   updatedAt: { type: Date, required: true, default: Date.now },
 });
 

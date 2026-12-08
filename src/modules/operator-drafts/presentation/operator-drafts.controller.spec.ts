@@ -19,6 +19,7 @@ import { IOperatorDraft, OperatorDraftPatch, emptyDraftPatch } from '../domain/e
 import { FinalizeClaim, IOperatorDraftRepository, OperatorDraftWriteResult } from '../domain/repositories/operator-draft.repository.interface';
 import { OperatorDraftsController } from './operator-drafts.controller';
 import { getSuccessLogMark } from '../../../shared/http/request-log';
+import { IEncomendaRepository } from '../../encomendas/domain/repositories/encomenda.repository.interface';
 
 type FakeRequest = Partial<Pick<Request, 'params' | 'body' | 'query'>> & {
   restaurantId?: string;
@@ -122,6 +123,7 @@ class FakeOperatorDraftRepository implements IOperatorDraftRepository {
       status: 'draft',
       claimedOrderId: undefined,
       claimedClientRequestId: undefined,
+      encomendaId: undefined,
       revision: expectedRevision + 1,
       updatedAt: new Date().toISOString(),
     };
@@ -214,6 +216,7 @@ function buildController(overrides: {
   enableTableOrderService?: boolean;
   fiscalEmissionService?: Partial<FiscalEmissionService>;
   cashRegisterService?: Partial<ICashRegisterService>;
+  encomendaRepository?: Partial<IEncomendaRepository>;
 } = {}) {
   const operatorDraftRepository = overrides.operatorDraftRepository ?? new FakeOperatorDraftRepository();
   const createdOrders = new Map<string, Record<string, unknown>>();
@@ -295,6 +298,7 @@ function buildController(overrides: {
     overrides.enableTableOrderService ? (restaurantOperatorRepository as unknown as IRestaurantOperatorRepository) : undefined,
     cashRegisterService as ICashRegisterService | undefined,
     fiscalEmissionService as FiscalEmissionService | undefined,
+    overrides.encomendaRepository as IEncomendaRepository | undefined,
   ).initializeRoutes(application);
 
   return { routes, operatorDraftRepository, orderRepository, restaurantRepository, customerRepository, blockedCustomerRepository, fiscalEmissionService, cashRegisterService, tableRepository };
@@ -383,6 +387,52 @@ describe('OperatorDraftsController (specs/0174-pdv-extensao-chrome-lateral)', ()
       const createdOrder = (res1.json as jest.Mock).mock.calls[0][1].order;
       expect(getSuccessLogMark(first)).toEqual(expect.objectContaining({ event: 'pedido criado', orderId: createdOrder.id, restaurantId: createdOrder.restaurantId }));
       expect(getSuccessLogMark(repeated)).toBeUndefined();
+    });
+
+    // specs/0250 REQ-8/AC-8 — rascunho vindo de uma encomenda: criar o pedido marca a encomenda.
+    it('specs/0250 AC-8: finalizar rascunho de encomenda marca a encomenda como convertida com o número do pedido', async () => {
+      const operatorDraftRepository = new FakeOperatorDraftRepository();
+      await operatorDraftRepository.save('r-1', 'op-1', 1, 0, { modality: 'counter', items: [buildItem()], paymentMethod: 'cash', encomendaId: 'enc-1' });
+      const encomendaRepository = { markConverted: jest.fn().mockResolvedValue(undefined) };
+      const { routes } = buildController({ operatorDraftRepository, encomendaRepository });
+      const res = { json: jest.fn() };
+
+      await runOperatorChain(routes['POST /restaurants/me/operator-drafts/:slot/finalize'], financeiroReq('1', { revision: 1, clientRequestId: 'req-enc' }), res);
+
+      const order = (res.json as jest.Mock).mock.calls[0][1].order;
+      expect(encomendaRepository.markConverted).toHaveBeenCalledWith('r-1', 'enc-1', { orderId: order.id, orderNumber: order.orderNumber });
+      expect((res.json as jest.Mock).mock.calls[0][1].draft.encomendaId).toBeUndefined();
+    });
+
+    it('specs/0250 REQ-8: falha ao marcar a encomenda não falha a finalização', async () => {
+      const operatorDraftRepository = new FakeOperatorDraftRepository();
+      await operatorDraftRepository.save('r-1', 'op-1', 1, 0, { modality: 'counter', items: [buildItem()], paymentMethod: 'cash', encomendaId: 'enc-1' });
+      const encomendaRepository = { markConverted: jest.fn().mockRejectedValue(new Error('mongo fora')) };
+      const { routes } = buildController({ operatorDraftRepository, encomendaRepository });
+      const res = { json: jest.fn() };
+      const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+      await runOperatorChain(routes['POST /restaurants/me/operator-drafts/:slot/finalize'], financeiroReq('1', { revision: 1, clientRequestId: 'req-enc' }), res);
+
+      expect(res.json).toHaveBeenCalledWith(201, expect.objectContaining({ order: expect.any(Object) }));
+      consoleError.mockRestore();
+    });
+
+    it('specs/0250 AC-10: limpar o rascunho da encomenda solta o vínculo — o próximo pedido não converte a encomenda', async () => {
+      const operatorDraftRepository = new FakeOperatorDraftRepository();
+      await operatorDraftRepository.save('r-1', 'op-1', 1, 0, { modality: 'counter', items: [buildItem()], encomendaId: 'enc-1' });
+      const encomendaRepository = { markConverted: jest.fn().mockResolvedValue(undefined) };
+      const { routes } = buildController({ operatorDraftRepository, encomendaRepository });
+
+      await runOperatorChain(routes['DELETE /restaurants/me/operator-drafts/:slot'], financeiroReq('1', { revision: 1 }), { json: jest.fn() });
+      await runOperatorChain(
+        routes['PUT /restaurants/me/operator-drafts/:slot'],
+        financeiroReq('1', { revision: 2, modality: 'counter', items: [buildItem()], paymentMethod: 'cash' }),
+        { json: jest.fn() },
+      );
+      await runOperatorChain(routes['POST /restaurants/me/operator-drafts/:slot/finalize'], financeiroReq('1', { revision: 3, clientRequestId: 'req-2' }), { json: jest.fn() });
+
+      expect(encomendaRepository.markConverted).not.toHaveBeenCalled();
     });
 
     it('AC-16: finalização concorrente (duas chamadas, mesma revisão, client-request-id diferentes) cria no máximo um pedido', async () => {

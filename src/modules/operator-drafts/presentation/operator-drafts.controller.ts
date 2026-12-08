@@ -38,6 +38,7 @@ import { IRestaurantOperatorRepository } from '../../restaurant-operators/domain
 import { ICashRegisterService } from '../../financeiro/domain/services/i-cash-register.service';
 import { FiscalEmissionService } from '../../fiscal-integration/domain/services/fiscal-emission.service';
 import { TableOrderService } from '../../table-service/domain/services/table-order.service';
+import { IEncomendaRepository } from '../../encomendas/domain/repositories/encomenda.repository.interface';
 import { applyManualAdjustment } from '../domain/apply-manual-adjustment';
 import { IOperatorDraft, OperatorDraftModality } from '../domain/entities/operator-draft.entity';
 import { validateDraftForFinalize } from '../domain/validate-draft-for-finalize';
@@ -102,6 +103,8 @@ export class OperatorDraftsController extends BaseRouter {
     restaurantOperatorRepository?: IRestaurantOperatorRepository,
     cashRegisterService?: ICashRegisterService,
     fiscalEmissionService?: FiscalEmissionService,
+    // specs/0250 REQ-8 — encomenda levada ao PDV vira `convertida` quando o pedido é criado.
+    private readonly encomendaRepository?: IEncomendaRepository,
   ) {
     super();
     if (productRepository && rawMaterialRepository && stockMovementRepository) {
@@ -402,6 +405,7 @@ export class OperatorDraftsController extends BaseRouter {
       // de verdade — se o fechamento automático falhar por algum motivo, o operador ainda
       // consegue fechar manualmente em Atendimento de mesas, como já era antes desta mudança.
       const finalOrder = current.modality === 'counter' ? await this.closeCounterOrder(order, operatorId, payload.clientRequestId) : order;
+      await this.markEncomendaConverted(current, order);
 
       // T032 — só depois de fechar: se o servidor cair antes daqui, `loadDraft` termina o serviço.
       const releasedDraft = await this.operatorDraftRepository.releaseClaim(restaurantId, operatorId, slot, finalizeClaim);
@@ -443,7 +447,19 @@ export class OperatorDraftsController extends BaseRouter {
     if (draft.modality === 'counter' && order.status !== 'entregue' && order.status !== 'cancelado') {
       await this.closeCounterOrder(order, operatorId, clientRequestId);
     }
+    await this.markEncomendaConverted(draft, order);
     return this.operatorDraftRepository.releaseClaim(restaurantId, operatorId, slot, { orderId: order.id, clientRequestId });
+  }
+
+  /** specs/0250 REQ-8 — nunca falha a finalização: o pedido já existe; no pior caso a encomenda
+   * continua pendente e aparece na lista pra conferência. */
+  private async markEncomendaConverted(draft: IOperatorDraft, order: IOrder): Promise<void> {
+    if (!draft.encomendaId || !this.encomendaRepository) return;
+    try {
+      await this.encomendaRepository.markConverted(draft.restaurantId, draft.encomendaId, { orderId: order.id, orderNumber: order.orderNumber });
+    } catch (error) {
+      console.error(`[operator-drafts] erro marcando a encomenda ${draft.encomendaId} como convertida no pedido ${order.id}:`, error);
+    }
   }
 
   private async closeCounterOrder(order: IOrder, operatorId: string, clientRequestId: string): Promise<IOrder> {

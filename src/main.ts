@@ -131,6 +131,8 @@ import { configureAuditRecorder } from './modules/audit-log/domain/audit-recorde
 import { buildPrintApiKeyMiddleware } from './shared/http/print-api-key.middleware';
 import { TotemController } from './modules/totem/presentation/totem.controller';
 import { OperatorDraftsController } from './modules/operator-drafts/presentation/operator-drafts.controller';
+import { EncomendaMongooseRepository } from './modules/encomendas/infra/repositories/encomenda.mongoose.repository';
+import { EncomendasController } from './modules/encomendas/presentation/encomendas.controller';
 import { OperatorDraftMongooseRepository } from './modules/operator-drafts/infra/repositories/operator-draft.mongoose.repository';
 import { buildTotemApiKeyMiddleware } from './shared/http/totem-api-key.middleware';
 import { buildPaymentWebhookApiKeyMiddleware } from './shared/http/payment-webhook-api-key.middleware';
@@ -324,6 +326,10 @@ const emailService = new NodemailerEmailService();
 // na retaguarda + validação de UX pelo cliente) e `OrdersController` (revalidação server-side +
 // `incrementUsageIfWithinLimit` na criação do pedido, REQ-4), sem duplicar instância.
 const couponRepository = new CouponMongooseRepository();
+// specs/0250-encomendas — a conversão grava no rascunho do PDV e a finalização marca a encomenda:
+// os dois controllers compartilham os mesmos repositórios.
+const operatorDraftRepository = new OperatorDraftMongooseRepository();
+const encomendaRepository = new EncomendaMongooseRepository();
 
 // specs/0092-campanha-whatsapp-clientes — `CampaignDispatchService` roda fora do ciclo
 // request/response (fire-and-forget, chamado por `CampaignsController.POST .../campaigns`), por
@@ -611,7 +617,7 @@ server
     // extensão Chrome e o PDV web, restritos a Dono/Gerente/Caixa (REQ-5), e finalização
     // idempotente/concorrente segura reaproveitando o motor de preço/estoque de `POST /orders`.
     new OperatorDraftsController(
-      new OperatorDraftMongooseRepository(),
+      operatorDraftRepository,
       orderRepository,
       restaurantRepository,
       customerRepository,
@@ -631,7 +637,10 @@ server
       restaurantOperatorRepository,
       cashRegisterService,
       fiscalEmissionService,
+      encomendaRepository,
     ),
+    // specs/0250-encomendas REQ-1/REQ-7 — Dono/Gerente/Caixa; conversão leva ao rascunho do PDV.
+    new EncomendasController(encomendaRepository, operatorDraftRepository, restaurantOperatorMiddleware),
     // specs/0140-confirmacao-automatica-pix REQ-1b — webhook gateway-agnóstico de confirmação de Pix.
     new PaymentWebhookController(
       orderRepository,
