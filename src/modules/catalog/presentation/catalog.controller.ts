@@ -237,7 +237,9 @@ export class CatalogController extends BaseRouter {
           products: category.products
             .filter((product) => product.isAvailable)
             .map(({ id, name, description, price, imageUrl }) => ({ id, name, description, price, imageUrl })),
-        }));
+        }))
+        // specs/0256 REQ-2 — categoria sem nenhum produto disponível não aparece no cardápio da mesa.
+        .filter((category) => category.products.length > 0);
 
       res.json(200, {
         restaurant: {
