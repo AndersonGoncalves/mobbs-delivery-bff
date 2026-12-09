@@ -688,19 +688,20 @@ const SINGLE_BUSINESS_CATALOGS: Record<Exclude<BusinessType, 'restaurante'>, Def
       BEBIDAS_TEMPLATE,
     ],
   },
-  // Pedido explícito do usuário (10/11/2026) — 7º tipo de negócio. Sem foto real publicada em
-  // `app-imagens/` ainda (REQ-17 acima) — nasce sem `imageUrl`, igual hamburgueria/pastelaria
-  // antes de terem fotos próprias; some pro `defaultProductImageUrl` do restaurante até lá.
+  // Pedido explícito do usuário (10/11/2026) — 7º tipo de negócio.
+  // specs/0257 REQ-1/REQ-2 (09/12/2026) — fotos próprias em `app-imagens/marmita-*.webp` (prod e hml, com miniatura);
+  // "Vegetariana" com a descrição da foto (sem ovo) e "Sobrecoxa de Frango" nova.
   marmitaria: {
     categories: [
       {
         categoryName: 'Marmitas',
         products: [
-          { name: 'Marmita Frango Grelhado', description: 'Frango grelhado, arroz, feijão e salada.', price: 20 },
-          { name: 'Marmita Carne de Panela', description: 'Carne de panela, arroz, feijão e farofa.', price: 24 },
-          { name: 'Marmita Filé de Peixe', description: 'Filé de peixe grelhado, arroz e salada.', price: 26 },
-          { name: 'Marmita Fitness', description: 'Frango grelhado, arroz integral e legumes no vapor.', price: 22 },
-          { name: 'Marmita Vegetariana', description: 'Legumes grelhados, arroz, feijão e ovo.', price: 19 },
+          { name: 'Marmita Frango Grelhado', description: 'Frango grelhado, arroz, feijão e salada.', price: 20, imageUrl: appImageUrl('marmita-frango-grelhado.webp') },
+          { name: 'Marmita Carne de Panela', description: 'Carne de panela, arroz, feijão e farofa.', price: 24, imageUrl: appImageUrl('marmita-carne-de-panela.webp') },
+          { name: 'Marmita Filé de Peixe', description: 'Filé de peixe grelhado, arroz e salada.', price: 26, imageUrl: appImageUrl('marmita-file-de-peixe.webp') },
+          { name: 'Marmita Fitness', description: 'Frango grelhado, arroz integral e legumes no vapor.', price: 22, imageUrl: appImageUrl('marmita-fitness.webp') },
+          { name: 'Marmita Vegetariana', description: 'Tofu grelhado, arroz, legumes, grão-de-bico e salada.', price: 19, imageUrl: appImageUrl('marmita-vegetariana.webp') },
+          { name: 'Marmita Sobrecoxa de Frango', description: 'Arroz, feijão, macarrão e 2 sobrecoxas de frango.', price: 20, imageUrl: appImageUrl('marmita-sobrecoxa-frango.webp') },
         ],
       },
       ...extraCategories(),

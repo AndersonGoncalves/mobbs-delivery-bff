@@ -79,6 +79,28 @@ describe('seedDefaultCatalog', () => {
     }
   });
 
+  it('specs/0257 AC-1: as 6 marmitas da Marmitaria têm foto própria em app-imagens/', () => {
+    const marmitas = DEFAULT_CATALOGS_BY_BUSINESS_TYPE.marmitaria.categories.find((category) => category.categoryName === 'Marmitas')!.products;
+
+    expect(marmitas.map((product) => [product.name, product.imageUrl?.split('app-imagens/')[1]])).toEqual([
+      ['Marmita Frango Grelhado', 'marmita-frango-grelhado.webp'],
+      ['Marmita Carne de Panela', 'marmita-carne-de-panela.webp'],
+      ['Marmita Filé de Peixe', 'marmita-file-de-peixe.webp'],
+      ['Marmita Fitness', 'marmita-fitness.webp'],
+      ['Marmita Vegetariana', 'marmita-vegetariana.webp'],
+      ['Marmita Sobrecoxa de Frango', 'marmita-sobrecoxa-frango.webp'],
+    ]);
+  });
+
+  it('specs/0257 AC-2: "Marmita Vegetariana" sem ovo e "Marmita Sobrecoxa de Frango" a R$ 20,00', () => {
+    const marmitas = DEFAULT_CATALOGS_BY_BUSINESS_TYPE.marmitaria.categories[0].products;
+    const vegetariana = marmitas.find((product) => product.name === 'Marmita Vegetariana')!;
+    const sobrecoxa = marmitas.find((product) => product.name === 'Marmita Sobrecoxa de Frango')!;
+
+    expect(vegetariana.description).not.toMatch(/ovo/i);
+    expect(sobrecoxa).toEqual(expect.objectContaining({ description: 'Arroz, feijão, macarrão e 2 sobrecoxas de frango.', price: 20 }));
+  });
+
   // specs/0047-ajustes-diversos-onboarding-estoque-pagamento REQ-11 — "Lanche" virou "Lanches"
   // (ajuste manual do usuário, fora desta spec, mas replicado aqui pra bater com o código real).
   // "restaurante" soma 4 ramos (várias categorias próprias) — ordem coberta no describe dele, no fim.
