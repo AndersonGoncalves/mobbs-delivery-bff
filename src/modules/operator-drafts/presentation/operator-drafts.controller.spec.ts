@@ -1,4 +1,6 @@
 import type { Request, Response, Server } from 'restify';
+import type { OrderPixChargeService } from '../../orders/domain/services/order-pix-charge.service';
+import type { IPlatformConfigRepository } from '../../platform-config/domain/platform-config.repository.interface';
 
 import { IAddressRepository } from '../../customers/domain/repositories/address.repository.interface';
 import { ICustomerRepository } from '../../customers/domain/repositories/customer.repository.interface';
@@ -217,6 +219,8 @@ function buildController(overrides: {
   fiscalEmissionService?: Partial<FiscalEmissionService>;
   cashRegisterService?: Partial<ICashRegisterService>;
   encomendaRepository?: Partial<IEncomendaRepository>;
+  orderPixChargeService?: { charge: jest.Mock };
+  platformConfigRepository?: { isMercadoPagoIntegrationEnabled: jest.Mock };
 } = {}) {
   const operatorDraftRepository = overrides.operatorDraftRepository ?? new FakeOperatorDraftRepository();
   const createdOrders = new Map<string, Record<string, unknown>>();
@@ -299,6 +303,8 @@ function buildController(overrides: {
     cashRegisterService as ICashRegisterService | undefined,
     fiscalEmissionService as FiscalEmissionService | undefined,
     overrides.encomendaRepository as IEncomendaRepository | undefined,
+    overrides.orderPixChargeService as unknown as OrderPixChargeService | undefined,
+    overrides.platformConfigRepository as unknown as IPlatformConfigRepository | undefined,
   ).initializeRoutes(application);
 
   return { routes, operatorDraftRepository, orderRepository, restaurantRepository, customerRepository, blockedCustomerRepository, fiscalEmissionService, cashRegisterService, tableRepository };
@@ -850,6 +856,64 @@ describe('OperatorDraftsController (specs/0174-pdv-extensao-chrome-lateral)', ()
 
   // Pedido explícito do usuário (achado real) — mesmo bug do finalize acima, mas na busca por
   // telefone: a flag `blocked` devolvida pro PDV não podia ignorar `customerBlockingEnabled`.
+  // specs/0271 REQ-1/REQ-4 — Pix do Mercado Pago no PDV (delivery/retirada, decisões D1/D2).
+  describe('POST .../finalize — specs/0271 Pix do Mercado Pago', () => {
+    function req(body: Record<string, unknown>) {
+      return { ...baseReq, params: { slot: '1' }, body };
+    }
+
+    async function finalize(
+      modality: 'pickup' | 'counter',
+      options: { charge?: jest.Mock; mercadoPagoAccessToken?: string; integrationEnabled?: boolean; paymentMethod?: string } = {},
+    ) {
+      const charge = options.charge ?? jest.fn().mockResolvedValue('000201-pix-mp');
+      const isMercadoPagoIntegrationEnabled = jest.fn().mockResolvedValue(options.integrationEnabled ?? true);
+      const { routes } = buildController({
+        restaurantRepository: {
+          findById: jest.fn().mockResolvedValue(buildRestaurant({ mercadoPagoAccessToken: 'mercadoPagoAccessToken' in options ? options.mercadoPagoAccessToken : 'token-loja' })),
+        },
+        orderPixChargeService: { charge },
+        platformConfigRepository: { isMercadoPagoIntegrationEnabled },
+      });
+      await runOperatorChain(
+        routes['PUT /restaurants/me/operator-drafts/:slot'],
+        req({ revision: 0, modality, items: [buildItem()], paymentMethod: options.paymentMethod ?? 'pix', customerName: 'APRO Ana', customerPhone: '5511999999999' }),
+        { json: jest.fn() },
+      );
+      const res = { json: jest.fn() };
+      await runOperatorChain(routes['POST /restaurants/me/operator-drafts/:slot/finalize'], req({ revision: 1, clientRequestId: 'req-pix' }), res);
+      return { body: (res.json as jest.Mock).mock.calls[0][1], charge };
+    }
+
+    it('specs/0271 AC-1: retirada com Pix e Mercado Pago conectado gera a cobrança e devolve o copia e cola', async () => {
+      const before = Date.now();
+      const { body, charge } = await finalize('pickup');
+
+      expect(charge).toHaveBeenCalledWith(expect.objectContaining({ id: body.order.id, paymentMethod: 'pix' }), expect.objectContaining({ id: 'r-1' }));
+      expect(body.pix.code).toBe('000201-pix-mp');
+      expect(new Date(body.pix.expiresAt).getTime()).toBeGreaterThanOrEqual(before + 30 * 60_000);
+    });
+
+    it('specs/0271 AC-4: Mercado Pago falhou — o pedido é criado e a resposta avisa (pix.error)', async () => {
+      const { body } = await finalize('pickup', { charge: jest.fn().mockResolvedValue(undefined) });
+
+      expect(body.order.id).toEqual(expect.any(String));
+      expect(body.pix).toEqual({ error: true });
+    });
+
+    it.each([
+      ['balcão', 'counter' as const, {}],
+      ['sem Mercado Pago', 'pickup' as const, { mercadoPagoAccessToken: undefined }],
+      ['integração desligada na plataforma', 'pickup' as const, { integrationEnabled: false }],
+      ['outra forma de pagamento', 'pickup' as const, { paymentMethod: 'cash' }],
+    ])('specs/0271 REQ-4: %s não gera Pix e a resposta segue como antes', async (_label, modality, options) => {
+      const { body, charge } = await finalize(modality, options);
+
+      expect(charge).not.toHaveBeenCalled();
+      expect(body.pix).toBeUndefined();
+    });
+  });
+
   describe('GET .../operator-drafts/customers — REQ-14/REQ-15', () => {
     it('não marca "blocked" quando customerBlockingEnabled está desligado, mesmo com o telefone na lista', async () => {
       const { routes } = buildController({

@@ -2751,6 +2751,35 @@ describe('OrdersController', () => {
       ]);
     });
 
+    // specs/0271 REQ-2/D4 — "Ver Pix" do quadro.
+    it('specs/0271 AC-2: GET .../pix devolve o copia e cola do Mercado Pago e o prazo (30 min da criação)', async () => {
+      const { routes } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ paymentMethod: 'pix', createdAt: '2026-12-09T20:00:00.000Z' })) },
+        paymentRepository: {
+          findByOrderId: jest.fn().mockResolvedValue(buildPayment({ method: 'pix', status: 'pendente', provider: 'mercadopago', pixPayload: '000201-mp' })),
+        },
+      });
+      const json = jest.fn();
+
+      await runOperatorChain(routes['GET /restaurants/me/orders/:id/pix'], { restaurantId: 'r-1', params: { id: 'o-1' } }, { json });
+
+      expect(json).toHaveBeenCalledWith(200, { code: '000201-mp', expiresAt: '2026-12-09T20:30:00.000Z' });
+    });
+
+    it.each([
+      ['já pago', { status: 'aprovado', provider: 'mercadopago', pixPayload: '000201-mp' }],
+      ['Pix por fora (sem Mercado Pago)', { status: 'pendente' }],
+    ])('specs/0271: GET .../pix responde 404 quando %s', async (_label, payment) => {
+      const { routes } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ paymentMethod: 'pix' })) },
+        paymentRepository: { findByOrderId: jest.fn().mockResolvedValue(buildPayment({ method: 'pix', ...payment })) },
+      });
+
+      await expect(
+        runOperatorChain(routes['GET /restaurants/me/orders/:id/pix'], { restaurantId: 'r-1', params: { id: 'o-1' } }, { json: jest.fn() }),
+      ).rejects.toMatchObject({ statusCode: 404 });
+    });
+
     it('AC-3/T005: PATCH .../payment/confirm marca o Payment como aprovado', async () => {
       const { paymentRepository, routes } = setup({
         paymentRepository: { findByOrderId: jest.fn().mockResolvedValue(buildPayment({ method: 'pix', status: 'pendente' })) },
@@ -4458,6 +4487,23 @@ describe('OrdersController', () => {
       expect(MockedMercadoPagoClient.prototype.cancelOrder).toHaveBeenCalledWith('token-restaurante', 'ORD01ABC');
       expect(MockedMercadoPagoClient.prototype.refundOrder).not.toHaveBeenCalled();
       expect(paymentRepository.markAsRefunded).not.toHaveBeenCalled();
+    });
+
+    // specs/0271 AC-5 — mesmo caminho para o Pix gerado no PDV (pedido `operador-web`, retirada).
+    it('specs/0271 AC-5: cancelar pedido do PDV com Pix do Mercado Pago pendente cancela a cobrança', async () => {
+      const { routes } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ paymentMethod: 'pix', source: 'operador-web', orderType: 'pickup' })) },
+        paymentRepository: { findByOrderId: jest.fn().mockResolvedValue(buildPayment({ method: 'pix', provider: 'mercadopago', status: 'pendente', externalReference: 'ORD-PDV' })) },
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ mercadoPagoAccessToken: 'token-restaurante' })) },
+      });
+
+      await runOperatorChain(
+        routes['PATCH /restaurants/me/orders/:id/cancel'],
+        { restaurantId: 'r-1', params: { id: 'o-1' }, body: { reason: 'Cliente desistiu' } },
+        { json: jest.fn() },
+      );
+
+      expect(MockedMercadoPagoClient.prototype.cancelOrder).toHaveBeenCalledWith('token-restaurante', 'ORD-PDV');
     });
 
     it('falha no estorno do Mercado Pago é logada e não desfaz o cancelamento', async () => {

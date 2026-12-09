@@ -42,6 +42,8 @@ import { IEncomendaRepository } from '../../encomendas/domain/repositories/encom
 import { applyManualAdjustment } from '../domain/apply-manual-adjustment';
 import { IOperatorDraft, OperatorDraftModality } from '../domain/entities/operator-draft.entity';
 import { validateDraftForFinalize } from '../domain/validate-draft-for-finalize';
+import { ORDER_PIX_EXPIRATION_MINUTES, OrderPixChargeService } from '../../orders/domain/services/order-pix-charge.service';
+import type { IPlatformConfigRepository } from '../../platform-config/domain/platform-config.repository.interface';
 import { IOperatorDraftRepository } from '../domain/repositories/operator-draft.repository.interface';
 import {
   clearOperatorDraftSchema,
@@ -105,6 +107,9 @@ export class OperatorDraftsController extends BaseRouter {
     fiscalEmissionService?: FiscalEmissionService,
     // specs/0250 REQ-8 — encomenda levada ao PDV vira `convertida` quando o pedido é criado.
     private readonly encomendaRepository?: IEncomendaRepository,
+    // specs/0271 REQ-1 — Pix do Mercado Pago em delivery/retirada (o mesmo serviço do app).
+    private readonly orderPixChargeService?: OrderPixChargeService,
+    private readonly platformConfigRepository?: IPlatformConfigRepository,
   ) {
     super();
     if (productRepository && rawMaterialRepository && stockMovementRepository) {
@@ -239,6 +244,30 @@ export class OperatorDraftsController extends BaseRouter {
       const created = await this.customerRepository.createStandalone(payload.name, normalized);
       res.json(201, { id: created.id, name: created.name, phone: created.phone });
     });
+  }
+
+  /**
+   * specs/0271 REQ-1/REQ-4 (decisões D1/D2) — delivery ou retirada com Pix e Mercado Pago conectado (e a integração
+   * ligada na plataforma): gera o Pix na conta da loja, como o app. Devolve o copia e cola (`code`) ou `error: true`
+   * quando o Mercado Pago falhou; `undefined` quando não se aplica (balcão, outra forma de pagamento, sem Mercado
+   * Pago) — aí tudo segue como antes ("Pix recebido"). Nunca derruba o finalize: o pedido já foi criado.
+   */
+  private async tryChargePix(
+    order: IOrder,
+    restaurant: IRestaurant,
+    modality: OperatorDraftModality,
+  ): Promise<{ code: string; expiresAt: string } | { error: true } | undefined> {
+    if (order.paymentMethod !== 'pix' || (modality !== 'delivery' && modality !== 'pickup')) return undefined;
+    if (!this.orderPixChargeService || !restaurant.mercadoPagoAccessToken) return undefined;
+    try {
+      if (this.platformConfigRepository && !(await this.platformConfigRepository.isMercadoPagoIntegrationEnabled())) return undefined;
+      const code = await this.orderPixChargeService.charge(order, restaurant);
+      if (!code) return { error: true };
+      return { code, expiresAt: new Date(Date.now() + ORDER_PIX_EXPIRATION_MINUTES * 60_000).toISOString() };
+    } catch (error) {
+      console.error(`[mercadopago] erro gerando o Pix do pedido ${order.id} no PDV:`, error);
+      return { error: true };
+    }
   }
 
   private async handleFinalize(
@@ -405,12 +434,13 @@ export class OperatorDraftsController extends BaseRouter {
       // de verdade — se o fechamento automático falhar por algum motivo, o operador ainda
       // consegue fechar manualmente em Atendimento de mesas, como já era antes desta mudança.
       const finalOrder = current.modality === 'counter' ? await this.closeCounterOrder(order, operatorId, payload.clientRequestId) : order;
+      const pix = await this.tryChargePix(order, restaurant, current.modality);
       await this.markEncomendaConverted(current, order);
 
       // T032 — só depois de fechar: se o servidor cair antes daqui, `loadDraft` termina o serviço.
       const releasedDraft = await this.operatorDraftRepository.releaseClaim(restaurantId, operatorId, slot, finalizeClaim);
       markSuccessLog(req, 'pedido criado', finalOrder); // specs/0249 S09
-      res.json(201, { order: finalOrder, draft: releasedDraft });
+      res.json(201, { order: finalOrder, draft: releasedDraft, ...(pix ? { pix } : {}) });
     } catch (error) {
       // REQ-24 — falha antes da criação mantém o rascunho (nunca finalizado, nunca perdido):
       // desfaz o claim pra o operador poder tentar de novo com os mesmos dados.
