@@ -65,6 +65,7 @@ export type RestaurantProfileUpdate = Partial<
     | 'facebookUrl'
     | 'cashRegisterMode'
     | 'customerBlockingEnabled'
+    | 'driveThruEnabled'
     | 'autoPrintEnabled'
     | 'autoPrintIntervalSeconds'
     | 'autoPrintMaxAgeMinutes'

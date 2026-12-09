@@ -112,6 +112,7 @@ interface RestaurantLeanDocument {
   cashRegisterAutoCloseMode?: CashRegisterMode;
   cashRegisterAutoCloseTime?: string;
   customerBlockingEnabled?: boolean;
+  driveThruEnabled?: boolean;
   autoPrintEnabled?: boolean;
   autoPrintIntervalSeconds?: number;
   autoPrintMaxAgeMinutes?: number;
@@ -248,6 +249,7 @@ function toEntity(doc: RestaurantLeanDocument): IRestaurant {
     cashRegisterAutoCloseMode: doc.cashRegisterAutoCloseMode ?? 'manual',
     cashRegisterAutoCloseTime: doc.cashRegisterAutoCloseTime ?? '04:00',
     customerBlockingEnabled: doc.customerBlockingEnabled ?? false,
+    driveThruEnabled: doc.driveThruEnabled ?? false,
     autoPrintEnabled: doc.autoPrintEnabled ?? false,
     autoPrintIntervalSeconds: doc.autoPrintIntervalSeconds ?? 10,
     autoPrintMaxAgeMinutes: doc.autoPrintMaxAgeMinutes ?? 5,

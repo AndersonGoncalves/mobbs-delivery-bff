@@ -38,6 +38,7 @@ export const RESTAURANT_AUDIT_FIELDS: Record<string, AuditFieldSpec> = {
   cashRegisterAutoCloseMode: 'Fechamento do caixa',
   cashRegisterAutoCloseTime: 'Horário de fechamento do caixa',
   customerBlockingEnabled: 'Bloqueio de clientes',
+  driveThruEnabled: 'Drive-Thru',
   autoPrintEnabled: 'Impressão automática',
   autoPrintIntervalSeconds: 'Impressão automática: intervalo (s)',
   autoPrintMaxAgeMinutes: 'Impressão automática: idade máxima (min)',
