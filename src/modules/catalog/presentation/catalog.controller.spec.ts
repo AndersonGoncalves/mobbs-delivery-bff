@@ -1622,6 +1622,20 @@ describe('CatalogController', () => {
       });
     });
 
+    it('specs/0256 AC-2: categoria vazia ou só com produtos indisponíveis não aparece no cardápio da mesa', async () => {
+      const withProduct = { id: 'c-1', restaurantId: 'r-1', name: 'Marmitas', sortOrder: 0, isActive: true, products: [buildProduct({ id: 'p-1', name: 'Marmita', price: 20, isAvailable: true })] };
+      const empty = { id: 'c-2', restaurantId: 'r-1', name: 'Lanches', sortOrder: 1, isActive: true, products: [] };
+      const allUnavailable = { id: 'c-3', restaurantId: 'r-1', name: 'Bebidas', sortOrder: 2, isActive: true, products: [buildProduct({ id: 'p-2', name: 'Refri', isAvailable: false })] };
+      const { routes } = setup({
+        menuCategoryRepository: { listByRestaurant: jest.fn().mockResolvedValue([withProduct, empty, allUnavailable]) },
+      });
+      const json = jest.fn();
+
+      await routes['GET /restaurants/resolve/:slug/table-menu'][0]({ params: { slug: 'pizzaria-teste' } }, { json });
+
+      expect(json.mock.calls[0][1].categories.map((category: { name: string }) => category.name)).toEqual(['Marmitas']);
+    });
+
     it('não expõe campos sensíveis (custo/estoque interno) do produto', async () => {
       const category = {
         id: 'c-1',
