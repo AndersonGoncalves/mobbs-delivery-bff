@@ -92,6 +92,35 @@ describe('seedDefaultCatalog', () => {
     ]);
   });
 
+  it('specs/0265 AC-1: açaís e sorvetes do Açaí/Sorveteria têm foto própria em app-imagens/', () => {
+    const photos = DEFAULT_CATALOGS_BY_BUSINESS_TYPE.acai_sorveteria.categories
+      .filter((category) => ['Açaí', 'Sorvetes'].includes(category.categoryName))
+      .flatMap((category) => category.products.map((product) => [product.name, product.imageUrl?.split('app-imagens/')[1]]));
+
+    expect(photos).toEqual([
+      ['Açaí 300ml', 'acai-300ml.webp'],
+      ['Açaí 500ml', 'acai-500ml.webp'],
+      ['Açaí 700ml', 'acai-700ml.webp'],
+      ['Sorvete 1 bola', 'sorvete-1-bola.webp'],
+      ['Sorvete 2 bolas', 'sorvete-2-bolas.webp'],
+      ['Casquinha', 'casquinha.webp'],
+      ['Sundae', 'sundae.webp'],
+      ['Milkshake 300 ml', 'milkshake-300ml.webp'],
+    ]);
+  });
+
+  it('specs/0266 AC-1: combinados, temaki e yakisoba da Comida japonesa têm foto própria; Hot Roll ainda sem', () => {
+    const combinados = DEFAULT_CATALOGS_BY_BUSINESS_TYPE.comida_japonesa.categories.find((category) => category.categoryName === 'Combinados')!.products;
+
+    expect(combinados.map((product) => [product.name, product.imageUrl?.split('app-imagens/')[1]])).toEqual([
+      ['Combinado 10 peças', 'combinado-10-pecas.webp'],
+      ['Combinado 20 peças', 'combinado-20-pecas.webp'],
+      ['Temaki Salmão', 'temaki-salmao.webp'],
+      ['Yakisoba', 'yakisoba.webp'],
+      ['Hot Roll', undefined],
+    ]);
+  });
+
   it('specs/0257 AC-2: "Marmita Vegetariana" sem ovo e "Marmita Sobrecoxa de Frango" a R$ 20,00', () => {
     const marmitas = DEFAULT_CATALOGS_BY_BUSINESS_TYPE.marmitaria.categories[0].products;
     const vegetariana = marmitas.find((product) => product.name === 'Marmita Vegetariana')!;
