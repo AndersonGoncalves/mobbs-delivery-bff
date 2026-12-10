@@ -914,6 +914,28 @@ describe('OperatorDraftsController (specs/0174-pdv-extensao-chrome-lateral)', ()
     });
   });
 
+  // specs/0272 REQ-1 — cartão de crédito online não existe no PDV (só o cliente, no app, digita o cartão).
+  describe('POST .../finalize — specs/0272 cartão online fora do PDV', () => {
+    it('specs/0272 AC-2: recusa finalizar com creditCardOnline mesmo aceito pelo restaurante, sem criar pedido', async () => {
+      const create = jest.fn();
+      const { routes } = buildController({
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ acceptedPaymentMethods: ['cash', 'pix', 'creditCardOnline'] })) },
+      });
+      const req = (body: Record<string, unknown>) => ({ ...baseReq, params: { slot: '1' }, body });
+      await runOperatorChain(
+        routes['PUT /restaurants/me/operator-drafts/:slot'],
+        req({ revision: 0, modality: 'pickup', items: [buildItem()], paymentMethod: 'creditCardOnline', customerName: 'Ana', customerPhone: '5511999999999' }),
+        { json: jest.fn() },
+      );
+      const res = { json: create };
+
+      await expect(
+        runOperatorChain(routes['POST /restaurants/me/operator-drafts/:slot/finalize'], req({ revision: 1, clientRequestId: 'req-cc' }), res),
+      ).rejects.toThrow('Cartão de crédito online não está disponível no PDV');
+      expect(create).not.toHaveBeenCalled();
+    });
+  });
+
   describe('GET .../operator-drafts/customers — REQ-14/REQ-15', () => {
     it('não marca "blocked" quando customerBlockingEnabled está desligado, mesmo com o telefone na lista', async () => {
       const { routes } = buildController({

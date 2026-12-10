@@ -331,6 +331,12 @@ export class OperatorDraftsController extends BaseRouter {
       }
     }
 
+    // specs/0272 REQ-1 — cartão de crédito online só existe no app do cliente (ele digita o cartão);
+    // no PDV/extensão não há como cobrar, então o finalize recusa mesmo que o restaurante aceite.
+    if (current.paymentMethod === 'creditCardOnline') {
+      throw new BadRequestError('Cartão de crédito online não está disponível no PDV — escolha outra forma de pagamento');
+    }
+
     // REQ-20 — só as formas efetivamente permitidas (restaurante ∩ cliente, specs/0171), nunca a
     // UI sozinha decidindo.
     const customer = current.customerId ? await this.customerRepository.findById(current.customerId) : null;
