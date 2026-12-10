@@ -130,6 +130,8 @@ export const restaurantProfileSchema = z
     // specs/0033-ajustes-carrinho-enderecos-adicionais-pedidos-login REQ-1.
     deliveryFeeMode: z.enum(['fixed', 'byNeighborhood', 'free']),
     deliveryFeeZones: z.array(deliveryFeeZoneSchema),
+    // specs/0275 REQ-1 — taxa dos demais bairros; `null` limpa (volta a recusar bairro fora da tabela).
+    deliveryFeeOtherNeighborhoodsCents: z.number().nonnegative().nullable(),
     // specs/0249 S46 — opcional: forms antigos não mandam e a lista gravada fica como está.
     servedCities: z.array(z.string().trim().min(1).max(80)).max(50).optional(),
     // specs/0032-ajustes-diversos-rating-taxa-entrega REQ-9 — mesmo padrão `.optional()` de

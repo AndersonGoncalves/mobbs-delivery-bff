@@ -1043,6 +1043,26 @@ describe('OrdersController', () => {
     expect(orderRepository.create).toHaveBeenCalledWith(expect.objectContaining({ deliveryFee: 8, total: 33 }));
   });
 
+  // specs/0275 AC-1 — bairro fora da tabela cobra a "taxa dos demais bairros".
+  it('specs/0275 AC-1: bairro fora da tabela usa a taxa dos demais bairros no pedido', async () => {
+    const { orderRepository, routes } = setup({
+      restaurantRepository: {
+        findById: jest.fn().mockResolvedValue(
+          buildRestaurant({ deliveryFeeMode: 'byNeighborhood', deliveryFeeZones: [{ id: 'z-1', neighborhood: 'Centro', feeCents: 500 }], deliveryFeeOtherNeighborhoodsCents: 1200 }),
+        ),
+      },
+    });
+
+    await runAuthenticatedChain(
+      routes['POST /orders'],
+      { body: buildValidBody({ deliveryNeighborhood: 'Aldeota' }), user: { uid: 'customer-1' } },
+      { json: jest.fn() },
+    );
+
+    // 1200 centavos = R$ 12,00; subtotal 25 + taxa 12 = 37.
+    expect(orderRepository.create).toHaveBeenCalledWith(expect.objectContaining({ deliveryFee: 12, total: 37 }));
+  });
+
   it('taxa por bairro: bairro sem zona cadastrada não fecha o pedido (400)', async () => {
     const { orderRepository, routes } = setup({
       restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ deliveryFeeMode: 'byNeighborhood', deliveryFeeZones: [] })) },

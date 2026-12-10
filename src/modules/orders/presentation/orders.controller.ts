@@ -1,7 +1,7 @@
 import { isBillingBlocked } from '../../billing/domain/billing';
 import { randomUUID } from 'crypto';
 import { BillingBlockedError } from '../../../shared/http/billing-blocked.error';
-import { findDeliveryFeeZone } from '../../restaurants/domain/find-delivery-fee-zone';
+import { resolveNeighborhoodFeeCents } from '../../restaurants/domain/find-delivery-fee-zone';
 import type { Request, Response, Server } from 'restify';
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError, ServiceUnavailableError } from 'restify-errors';
 
@@ -1927,13 +1927,14 @@ export class OrdersController extends BaseRouter {
  * do cálculo de taxa (mesmo cuidado já aplicado a `computeOrderPricing`/`resolveInitialOrderStatus`).
  */
 export function resolveDeliveryFee(
-  restaurant: { deliveryFeeMode: string; deliveryFeeCents: number; deliveryFeeZones: { neighborhood: string; feeCents: number }[] },
+  restaurant: { deliveryFeeMode: string; deliveryFeeCents: number; deliveryFeeZones: { neighborhood: string; feeCents: number }[]; deliveryFeeOtherNeighborhoodsCents?: number },
   payload: { orderType: string; deliveryNeighborhood?: string },
 ): number {
   if (payload.orderType !== 'delivery' || restaurant.deliveryFeeMode === 'free') return 0;
   if (restaurant.deliveryFeeMode !== 'byNeighborhood') return restaurant.deliveryFeeCents;
-  const zone = findDeliveryFeeZone(restaurant.deliveryFeeZones, payload.deliveryNeighborhood);
-  if (!zone) throw new BadRequestError('Não há taxa de entrega cadastrada para este bairro');
+  // specs/0275 REQ-2 — bairro fora da tabela usa a "taxa dos demais bairros", quando configurada.
+  const feeCents = resolveNeighborhoodFeeCents(restaurant, payload.deliveryNeighborhood);
+  if (feeCents === undefined) throw new BadRequestError('Não há taxa de entrega cadastrada para este bairro');
   // A zona guarda a taxa em centavos (o web grava R$ x 100); o pedido e o app trabalham em reais.
-  return zone.feeCents / 100;
+  return feeCents / 100;
 }

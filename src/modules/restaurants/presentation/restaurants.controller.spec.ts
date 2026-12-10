@@ -218,6 +218,21 @@ describe('RestaurantsController', () => {
       expect(json).toHaveBeenCalledWith(200, { feeCents: null });
     });
 
+    it('specs/0275 AC-1: bairro fora da tabela volta a taxa dos demais bairros, quando configurada', async () => {
+      const repository: Partial<IRestaurantRepository> = {
+        findById: jest.fn().mockResolvedValue(
+          buildRestaurant({ deliveryFeeMode: 'byNeighborhood', deliveryFeeZones: [{ id: 'z-1', neighborhood: 'Centro', feeCents: 500 }], deliveryFeeOtherNeighborhoodsCents: 1200 }),
+        ),
+      };
+      const { application, routes } = buildFakeApplication();
+      new RestaurantsController(repository as IRestaurantRepository, passthroughOperatorMiddleware).initializeRoutes(application);
+
+      const json = jest.fn();
+      await routes['GET /restaurants/:id/delivery-fee'][0]({ params: { id: '1' }, query: { neighborhood: 'Aldeota' } }, { json });
+
+      expect(json).toHaveBeenCalledWith(200, { feeCents: 1200 });
+    });
+
     it('lança 404 quando o restaurante não existe', async () => {
       const repository: Partial<IRestaurantRepository> = { findById: jest.fn().mockResolvedValue(null) };
       const { application, routes } = buildFakeApplication();

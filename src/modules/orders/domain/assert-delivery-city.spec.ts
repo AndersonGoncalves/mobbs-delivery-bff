@@ -28,4 +28,11 @@ describe('assertDeliveryCityServed', () => {
     expect(() => assertDeliveryCityServed(restaurant, { orderType: 'delivery' })).not.toThrow();
     expect(() => assertDeliveryCityServed({ deliveryFeeMode: 'fixed' }, { orderType: 'delivery', deliveryCity: 'Maracanaú' })).not.toThrow();
   });
+
+  // specs/0275 REQ-4 — com a taxa dos demais bairros, qualquer bairro tem taxa: a cidade volta a limitar a área.
+  it('specs/0275 AC-4: por bairro com taxa dos demais bairros recusa outra cidade e aceita a da loja', () => {
+    const byNeighborhood = { ...restaurant, deliveryFeeMode: 'byNeighborhood', deliveryFeeOtherNeighborhoodsCents: 1200 };
+    expect(() => assertDeliveryCityServed(byNeighborhood, { orderType: 'delivery', deliveryCity: 'Maracanaú' })).toThrow('Não entregamos em Maracanaú');
+    expect(() => assertDeliveryCityServed(byNeighborhood, { orderType: 'delivery', deliveryCity: 'Fortaleza' })).not.toThrow();
+  });
 });

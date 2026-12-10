@@ -164,6 +164,8 @@ const restaurantSchema = new Schema(
     // specs/0033-ajustes-carrinho-enderecos-adicionais-pedidos-login REQ-1.
     deliveryFeeMode: { type: String, enum: ['fixed', 'byNeighborhood', 'free'], required: true, default: 'fixed' },
     deliveryFeeZones: { type: [deliveryFeeZoneSchema], default: [] },
+    // specs/0275 REQ-1 — ausente/null = bairro fora da tabela sem taxa.
+    deliveryFeeOtherNeighborhoodsCents: { type: Number },
     // specs/0249 S46.
     servedCities: { type: [String], default: [] },
     // specs/0032-ajustes-diversos-rating-taxa-entrega REQ-9.

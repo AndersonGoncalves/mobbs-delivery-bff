@@ -32,6 +32,7 @@ export type RestaurantProfileUpdate = Partial<
     | 'allowCustomerCancelOrder'
     | 'deliveryFeeMode'
     | 'deliveryFeeZones'
+    | 'deliveryFeeOtherNeighborhoodsCents'
     | 'servedCities'
     | 'instagramUrl'
     | 'deliveryTimeMinMinutes'
