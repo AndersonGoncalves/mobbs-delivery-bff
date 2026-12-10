@@ -414,3 +414,61 @@ describe('AccountsPayableController', () => {
     });
   });
 });
+
+// specs/0273 REQ-1/REQ-2 — fornecedor opcional no título a pagar e o nome dele na lista (relatório).
+describe('AccountsPayableController — specs/0273 fornecedor', () => {
+  function setupWithSuppliers(accounts: Array<Record<string, unknown>>, supplier: Record<string, unknown> | null = { id: 's-1', restaurantId: 'r-1', name: 'Distribuidora Boa Massa' }) {
+    const accountPayableRepository = {
+      listByRestaurant: jest.fn().mockResolvedValue(accounts),
+      listByRestaurantPage: jest.fn().mockResolvedValue({ items: accounts, total: accounts.length }),
+      create: jest.fn().mockResolvedValue(buildAccount({ supplierId: 's-1' })),
+    };
+    const supplierRepository = {
+      listByRestaurant: jest.fn().mockResolvedValue(supplier ? [supplier] : []),
+      findById: jest.fn().mockResolvedValue(supplier),
+    };
+    const { application, routes } = buildFakeApplication();
+    new AccountsPayableController(
+      accountPayableRepository as unknown as IAccountPayableRepository,
+      {} as ICashRegisterRepository,
+      jest.fn(async () => {}),
+      supplierRepository as never,
+    ).initializeRoutes(application);
+    return { accountPayableRepository, supplierRepository, routes };
+  }
+
+  it('specs/0273 AC-2: a lista traz supplierName nos títulos com fornecedor (e nada nos sem)', async () => {
+    const { routes } = setupWithSuppliers([buildAccount({ supplierId: 's-1' }), buildAccount({ id: 'ap-2' })]);
+    const json = jest.fn();
+
+    await runOperatorChain(routes['GET /restaurants/me/accounts-payable'], { restaurantId: 'r-1' }, { json });
+
+    const [, body] = json.mock.calls[0];
+    expect(body[0]).toEqual(expect.objectContaining({ id: 'ap-1', supplierName: 'Distribuidora Boa Massa' }));
+    expect(body[1].supplierName).toBeUndefined();
+  });
+
+  it('specs/0273 AC-1: cria com fornecedor do restaurante; sem fornecedor também vale', async () => {
+    const { accountPayableRepository, routes } = setupWithSuppliers([]);
+    const body = { description: 'Farinha', issueDate: '2026-12-01', dueDate: '2026-12-10', value: 200 };
+
+    await runOperatorChain(routes['POST /restaurants/me/accounts-payable'], { restaurantId: 'r-1', body: { ...body, supplierId: 's-1' } }, { json: jest.fn() });
+    await runOperatorChain(routes['POST /restaurants/me/accounts-payable'], { restaurantId: 'r-1', body }, { json: jest.fn() });
+
+    expect(accountPayableRepository.create).toHaveBeenNthCalledWith(1, 'r-1', expect.objectContaining({ supplierId: 's-1' }));
+    expect(accountPayableRepository.create).toHaveBeenNthCalledWith(2, 'r-1', expect.not.objectContaining({ supplierId: expect.anything() }));
+  });
+
+  it('specs/0273 REQ-1: recusa fornecedor de outro restaurante', async () => {
+    const { accountPayableRepository, routes } = setupWithSuppliers([], { id: 's-9', restaurantId: 'r-outro', name: 'X' });
+
+    await expect(
+      runOperatorChain(
+        routes['POST /restaurants/me/accounts-payable'],
+        { restaurantId: 'r-1', body: { description: 'Farinha', supplierId: 's-9', issueDate: '2026-12-01', dueDate: '2026-12-10', value: 200 } },
+        { json: jest.fn() },
+      ),
+    ).rejects.toMatchObject({ statusCode: 400, message: 'Fornecedor não encontrado' });
+    expect(accountPayableRepository.create).not.toHaveBeenCalled();
+  });
+});

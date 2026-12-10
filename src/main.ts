@@ -799,8 +799,8 @@ server
     new CustomerBalanceController(customerBalanceService, restaurantRepository),
     new CustomerPaymentMethodsController(customerRepository, restaurantRepository, orderRepository, restaurantOperatorMiddleware),
     new WhatsAppConnectionController(whatsAppConnectionService, restaurantOperatorMiddleware),
-    new AccountsPayableController(accountPayableRepository, cashRegisterRepository, restaurantOperatorMiddleware),
-    new AccountsReceivableController(new AccountReceivableMongooseRepository(), cashRegisterRepository, restaurantOperatorMiddleware),
+    new AccountsPayableController(accountPayableRepository, cashRegisterRepository, restaurantOperatorMiddleware, new SupplierMongooseRepository()),
+    new AccountsReceivableController(new AccountReceivableMongooseRepository(), cashRegisterRepository, restaurantOperatorMiddleware, customerRepository),
     new CashRegisterController(cashRegisterRepository, orderRepository, cashRegisterService, restaurantOperatorMiddleware, restaurantOperatorRepository),
     new TableServiceController(
       new RestaurantTableMongooseRepository(),

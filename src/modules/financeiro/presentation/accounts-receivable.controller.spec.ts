@@ -387,3 +387,51 @@ describe('AccountsReceivableController', () => {
     });
   });
 });
+
+// specs/0273 REQ-3/REQ-4 — cliente opcional no título a receber e o nome dele na lista (relatório).
+describe('AccountsReceivableController — specs/0273 cliente', () => {
+  function setupWithCustomers(accounts: Array<Record<string, unknown>>, customer: Record<string, unknown> | null = { id: 'c-1', name: 'Maria Souza' }) {
+    const accountReceivableRepository = {
+      listByRestaurant: jest.fn().mockResolvedValue(accounts),
+      listByRestaurantPage: jest.fn().mockResolvedValue({ items: accounts, total: accounts.length }),
+      create: jest.fn().mockResolvedValue(buildAccount({ customerId: 'c-1' })),
+    };
+    const customerRepository = {
+      findManyByIds: jest.fn().mockResolvedValue(customer ? [customer] : []),
+      findById: jest.fn().mockResolvedValue(customer),
+    };
+    const { application, routes } = buildFakeApplication();
+    new AccountsReceivableController(
+      accountReceivableRepository as unknown as IAccountReceivableRepository,
+      {} as ICashRegisterRepository,
+      jest.fn(async () => {}),
+      customerRepository as never,
+    ).initializeRoutes(application);
+    return { accountReceivableRepository, customerRepository, routes };
+  }
+
+  it('specs/0273 AC-4: a lista traz customerName nos títulos com cliente (e nada nos sem)', async () => {
+    const { routes, customerRepository } = setupWithCustomers([buildAccount({ customerId: 'c-1' }), buildAccount({ id: 'ar-2' })]);
+    const json = jest.fn();
+
+    await runOperatorChain(routes['GET /restaurants/me/accounts-receivable'], { restaurantId: 'r-1', query: { page: '1', pageSize: '20' } }, { json, header: jest.fn() });
+
+    expect(customerRepository.findManyByIds).toHaveBeenCalledWith(['c-1']);
+    const [, body] = json.mock.calls[0];
+    expect(body[0]).toEqual(expect.objectContaining({ id: 'ar-1', customerName: 'Maria Souza' }));
+    expect(body[1].customerName).toBeUndefined();
+  });
+
+  it('specs/0273 AC-3: cria com cliente; cliente inexistente é recusado', async () => {
+    const { accountReceivableRepository, routes } = setupWithCustomers([]);
+    const body = { description: 'Fiado', customerId: 'c-1', issueDate: '2026-12-01', dueDate: '2026-12-10', value: 50 };
+    await runOperatorChain(routes['POST /restaurants/me/accounts-receivable'], { restaurantId: 'r-1', body }, { json: jest.fn() });
+    expect(accountReceivableRepository.create).toHaveBeenCalledWith('r-1', expect.objectContaining({ customerId: 'c-1' }));
+
+    const missing = setupWithCustomers([], null);
+    await expect(
+      runOperatorChain(missing.routes['POST /restaurants/me/accounts-receivable'], { restaurantId: 'r-1', body: { ...body, customerId: 'c-x' } }, { json: jest.fn() }),
+    ).rejects.toMatchObject({ statusCode: 400, message: 'Cliente não encontrado' });
+    expect(missing.accountReceivableRepository.create).not.toHaveBeenCalled();
+  });
+});

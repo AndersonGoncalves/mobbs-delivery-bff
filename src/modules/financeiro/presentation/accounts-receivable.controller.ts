@@ -1,5 +1,5 @@
 import type { Request, Response, Server } from 'restify';
-import { ConflictError, NotFoundError } from 'restify-errors';
+import { BadRequestError, ConflictError, NotFoundError } from 'restify-errors';
 
 import { BaseRouter } from '../../../shared/router/base.router';
 import { parseBody } from '../../../shared/http/validate';
@@ -8,6 +8,8 @@ import { toInclusiveEndDate } from '../../../shared/utils/inclusive-end-date';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
 import { requireOperatorRole } from '../../../shared/http/require-operator-role.middleware';
 import { IAccountReceivableRepository } from '../domain/repositories/account-receivable.repository.interface';
+import type { IAccountReceivable } from '../domain/entities/account.entity';
+import type { ICustomerRepository } from '../../customers/domain/repositories/customer.repository.interface';
 import { ICashRegisterRepository } from '../domain/repositories/cash-register.repository.interface';
 import { accountListQuerySchema, markAccountReceivablePaidSchema, saveAccountReceivableSchema } from './financeiro.schemas';
 import { AuditFieldSpec, diffFields, formatAuditValue, recordAudit } from '../../audit-log/domain/audit-recorder';
@@ -35,8 +37,24 @@ export class AccountsReceivableController extends BaseRouter {
     private readonly accountReceivableRepository: IAccountReceivableRepository,
     private readonly cashRegisterRepository: ICashRegisterRepository,
     private readonly restaurantOperatorMiddleware: AsyncHandler,
+    /** specs/0273 — cliente opcional do título: valida que existe e devolve o nome na lista. */
+    private readonly customerRepository?: ICustomerRepository,
   ) {
     super();
+  }
+
+  /** specs/0273 REQ-4 — `customerName` em cada título com cliente (relatório e lista). */
+  private async withCustomerNames(accounts: IAccountReceivable[]): Promise<Array<IAccountReceivable & { customerName?: string }>> {
+    const ids = [...new Set(accounts.map((account) => account.customerId).filter((id): id is string => Boolean(id)))];
+    if (!this.customerRepository || ids.length === 0) return accounts;
+    const names = new Map((await this.customerRepository.findManyByIds(ids)).map((customer) => [customer.id, customer.name]));
+    return accounts.map((account) => (account.customerId && names.has(account.customerId) ? { ...account, customerName: names.get(account.customerId) } : account));
+  }
+
+  /** specs/0273 REQ-3 — o cliente informado precisa existir. */
+  private async assertCustomerExists(customerId?: string): Promise<void> {
+    if (!customerId || !this.customerRepository) return;
+    if (!(await this.customerRepository.findById(customerId))) throw new BadRequestError('Cliente não encontrado');
   }
 
   initializeRoutes(application: Server): void {
@@ -64,17 +82,18 @@ export class AccountsReceivableController extends BaseRouter {
       };
       const pagination = resolvePagination(query);
       if (!pagination) {
-        res.json(200, await this.accountReceivableRepository.listByRestaurant(req.restaurantId!, filters));
+        res.json(200, await this.withCustomerNames(await this.accountReceivableRepository.listByRestaurant(req.restaurantId!, filters)));
         return;
       }
       const { items, total } = await this.accountReceivableRepository.listByRestaurantPage(req.restaurantId!, pagination, filters);
       res.header('X-Total-Count', String(total));
-      res.json(200, items);
+      res.json(200, await this.withCustomerNames(items));
     });
 
     // AC-3
     application.post('/restaurants/me/accounts-receivable', ...authenticated, async (req: Request, res: Response) => {
       const payload = parseBody(saveAccountReceivableSchema, req.body);
+      await this.assertCustomerExists(payload.customerId);
       const account = await this.accountReceivableRepository.create(req.restaurantId!, payload);
       // specs/0241 REQ-1.
       recordAudit(req, {
@@ -92,6 +111,7 @@ export class AccountsReceivableController extends BaseRouter {
       ...authenticated,
       async (req: Request, res: Response) => {
         const payload = parseBody(saveAccountReceivableSchema, req.body);
+        await this.assertCustomerExists(payload.customerId);
         const before = await this.findOwnedAccount(req.params.id, req.restaurantId!);
         const account = await this.accountReceivableRepository.update(req.params.id, payload);
         // specs/0241 REQ-1/REQ-5 — só os campos que mudaram; sem mudança, sem registro.
