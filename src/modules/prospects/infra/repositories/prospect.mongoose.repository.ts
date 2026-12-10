@@ -14,6 +14,9 @@ interface ProspectLeanDocument {
   rating?: number;
   contactName?: string;
   lastContactedAt?: Date;
+  lastContactFailedAt?: Date;
+  lastContactError?: string;
+  notOnWhatsApp?: boolean;
   createdAt: Date;
 }
 
@@ -30,6 +33,9 @@ function toEntity(doc: ProspectLeanDocument): IProspect {
     rating: doc.rating,
     contactName: doc.contactName,
     lastContactedAt: doc.lastContactedAt?.toISOString(),
+    lastContactFailedAt: doc.lastContactFailedAt?.toISOString(),
+    lastContactError: doc.lastContactError,
+    notOnWhatsApp: doc.notOnWhatsApp || undefined,
     createdAt: doc.createdAt.toISOString(),
   };
 }
@@ -57,6 +63,19 @@ export class ProspectMongooseRepository implements IProspectRepository {
   }
 
   async markContacted(id: string, contactedAt: string): Promise<void> {
-    await ProspectModel.updateOne({ _id: id }, { $set: { lastContactedAt: new Date(contactedAt) } });
+    // specs/0278 REQ-1 — envio que deu certo apaga a falha anterior.
+    await ProspectModel.updateOne(
+      { _id: id },
+      { $set: { lastContactedAt: new Date(contactedAt) }, $unset: { lastContactFailedAt: '', lastContactError: '', notOnWhatsApp: '' } },
+    );
+  }
+
+  async markContactFailed(id: string, failedAt: string, error: string, notOnWhatsApp: boolean): Promise<void> {
+    await ProspectModel.updateOne(
+      { _id: id },
+      notOnWhatsApp
+        ? { $set: { lastContactFailedAt: new Date(failedAt), lastContactError: error, notOnWhatsApp: true } }
+        : { $set: { lastContactFailedAt: new Date(failedAt), lastContactError: error }, $unset: { notOnWhatsApp: '' } },
+    );
   }
 }

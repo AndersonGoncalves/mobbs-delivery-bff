@@ -23,5 +23,11 @@ export interface IProspect {
    * de abordagem bem-sucedido; ausente = nunca contatado. Reenviar sobrescreve (REQ-9), não
    * acumula histórico. */
   lastContactedAt?: string;
+  /** specs/0278-prospeccao-filtro-erros REQ-1 — última tentativa de envio que falhou (data e motivo). Um envio
+   * bem-sucedido depois apaga os três campos. */
+  lastContactFailedAt?: string;
+  lastContactError?: string;
+  /** specs/0278 REQ-4 — a última falha foi "não está registrado no WhatsApp": reenviar nunca vai funcionar. */
+  notOnWhatsApp?: boolean;
   createdAt: string;
 }

@@ -15,6 +15,10 @@ const prospectSchema = new Schema(
     contactName: { type: String },
     // specs/0124-campanha-whatsapp-prospects REQ-4/REQ-7.
     lastContactedAt: { type: Date },
+    // specs/0278-prospeccao-filtro-erros REQ-1/REQ-4.
+    lastContactFailedAt: { type: Date },
+    lastContactError: { type: String },
+    notOnWhatsApp: { type: Boolean },
   },
   { _id: false, timestamps: true },
 );
