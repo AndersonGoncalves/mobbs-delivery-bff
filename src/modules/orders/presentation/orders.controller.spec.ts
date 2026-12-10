@@ -110,6 +110,7 @@ function buildRestaurant(
     deliveryFeeCents: number;
     deliveryFeeMode: string;
     deliveryFeeZones: { id: string; neighborhood: string; feeCents: number }[];
+    deliveryFeeOtherNeighborhoodsCents: number;
     billing: { referenceMonth: string; currentTier: 'free' | 'pro' | 'premium'; notified75Percent: boolean; notifiedTierUpgrade: boolean; status: 'ok' | 'blocked'; cycle: 'monthly' | 'annual' };
     pixKey: string;
     pixKeyType: string;
