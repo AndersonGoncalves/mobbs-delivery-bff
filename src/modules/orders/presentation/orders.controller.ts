@@ -1227,6 +1227,7 @@ export class OrdersController extends BaseRouter {
         orderNumber: order.orderNumber,
         amount: order.total,
         paymentMethod: order.paymentMethod,
+        source: order.source,
       });
     } catch (error) {
       console.error(`[financeiro] erro inesperado lançando movimento automático de caixa do pedido ${order.id}:`, error);
@@ -1259,6 +1260,7 @@ export class OrdersController extends BaseRouter {
       orderNumber: order.orderNumber,
       amount: order.total,
       paymentMethod: order.paymentMethod,
+      source: order.source,
     });
   }
 

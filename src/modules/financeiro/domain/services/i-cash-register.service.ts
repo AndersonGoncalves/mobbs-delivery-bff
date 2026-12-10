@@ -28,6 +28,9 @@ export interface AutomaticCashEntryInput {
    * marcam isso, mesmo sendo também `paymentId`-based — a descrição do movimento só destaca
    * "pagamento parcial" pro primeiro caso. */
   isPartialPayment?: boolean;
+  /** specs/0276 REQ-3 — `Order.source` (só pra descrição): cartão online de plataforma vira
+   * "99Food (online)"/"iFood (online)"/"Keeta (online)" em vez de "Cartão (online)". */
+  source?: string;
 }
 
 /**

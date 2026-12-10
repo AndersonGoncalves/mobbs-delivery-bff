@@ -11,7 +11,8 @@ import { IRestaurantOperatorRepository } from '../../restaurant-operators/domain
 import { ICashRegisterRepository } from '../domain/repositories/cash-register.repository.interface';
 import { ICashRegisterSession } from '../domain/entities/cash-register.entity';
 import { ICashRegisterService } from '../domain/services/i-cash-register.service';
-import { cashRegisterDate, cashRegisterPeriodEnd } from '../domain/cash-register-date';
+import { cashRegisterDate } from '../domain/cash-register-date';
+import { salesFromMovements } from '../domain/sales-from-movements';
 import { formatAuditValue, recordAudit } from '../../audit-log/domain/audit-recorder';
 import {
   addCashMovementSchema,
@@ -216,13 +217,13 @@ export class CashRegisterController extends BaseRouter {
         });
         return;
       }
-      const [movements, calculatedBalance, tableSales, deliverySales, balanceByPaymentMethod] = await Promise.all([
+      const [movements, calculatedBalance, balanceByPaymentMethod] = await Promise.all([
         this.cashRegisterRepository.listMovements(session.id),
         this.cashRegisterRepository.getCalculatedBalance(session.id),
-        this.orderRepository.getTableSalesBetween(req.restaurantId!, new Date(session.openedAt), cashRegisterPeriodEnd(session)),
-        this.orderRepository.getDeliverySalesBetween(req.restaurantId!, new Date(session.openedAt), cashRegisterPeriodEnd(session)),
         this.cashRegisterService.getBalanceByPaymentMethod(session.id),
       ]);
+      // specs/0276 REQ-1 — pelos lançamentos, igual à tela e ao comprovante.
+      const { tableSales, deliverySales } = salesFromMovements(movements, session.closedAt);
       res.json(200, {
         session: this.withOperatorNames(session, operatorNames),
         pendingSessions: withNames(pendingSessions),
@@ -312,8 +313,10 @@ export class CashRegisterController extends BaseRouter {
           description: `Fechou o caixa (contado ${formatAuditValue(countedValue, 'money')}, dinheiro esperado ${formatAuditValue(result.expectedCash, 'money')}, diferença ${formatAuditValue(result.difference, 'money')})`,
           target: { type: 'cash_register_session', id: session.id, label: `Caixa de ${session.businessDate ?? cashRegisterDate(new Date(session.openedAt))}` },
         });
-        const tableSales = await this.orderRepository.getTableSalesBetween(req.restaurantId!, new Date(session.openedAt), cashRegisterPeriodEnd(session));
-        const deliverySales = await this.orderRepository.getDeliverySalesBetween(req.restaurantId!, new Date(session.openedAt), cashRegisterPeriodEnd(session));
+        // specs/0276 REQ-1 — achado real (Pastelaria hml, 10/12/2026): somava os pedidos ENTREGUES no período
+        // (`getDeliverySalesBetween`), contando um Pix já lançado na confirmação dias antes (R$ 435,99 no
+        // diálogo contra R$ 183,99 na tela). Agora pelos lançamentos da sessão, igual à tela e ao comprovante.
+        const { tableSales, deliverySales } = salesFromMovements(await this.cashRegisterRepository.listMovements(session.id));
         res.json(200, { ...result, tableSales, deliverySales });
       },
     );
@@ -389,16 +392,16 @@ export class CashRegisterController extends BaseRouter {
       // faltava `todayClosedSessions` aqui (só `GET .../open` devolvia): ao selecionar qualquer
       // sessão no seletor "Caixa para conferência", a lista de sessões fechadas de hoje sumia do
       // combobox, só reaparecendo depois de voltar pra "Caixa aberto agora".
-      const [movements, calculatedBalance, balanceByPaymentMethod, openSession, pendingSessionsRaw, todayClosedSessions, tableSales, deliverySales] = await Promise.all([
+      const [movements, calculatedBalance, balanceByPaymentMethod, openSession, pendingSessionsRaw, todayClosedSessions] = await Promise.all([
         this.cashRegisterRepository.listMovements(session.id),
         this.cashRegisterRepository.getCalculatedBalance(session.id),
         this.cashRegisterService.getBalanceByPaymentMethod(session.id),
         this.cashRegisterRepository.findOpenSessionByRestaurant(req.restaurantId!),
         this.cashRegisterRepository.findPendingSessions(req.restaurantId!),
         this.cashRegisterRepository.findClosedSessionsForDate(req.restaurantId!, cashRegisterDate()),
-        this.orderRepository.getTableSalesBetween(req.restaurantId!, new Date(session.openedAt), cashRegisterPeriodEnd(session)),
-        this.orderRepository.getDeliverySalesBetween(req.restaurantId!, new Date(session.openedAt), cashRegisterPeriodEnd(session)),
       ]);
+      // specs/0276 REQ-1 — pelos lançamentos (sessão fechada: só até o fechamento), igual à tela.
+      const { tableSales, deliverySales } = salesFromMovements(movements, session.closedAt);
       // specs/0219-multiplas-sessoes-caixa-por-dia (achado real, pedido explícito do usuário) —
       // mesmo ajuste de `GET .../open`: a sessão aberta de hoje nunca deve aparecer duplicada
       // como "Pendente de fechamento" (`openSession`, não `session` — aqui `session` é a

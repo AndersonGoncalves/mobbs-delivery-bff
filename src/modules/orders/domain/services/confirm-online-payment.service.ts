@@ -90,6 +90,7 @@ export class ConfirmOnlinePaymentService {
               orderNumber: updatedOrder.orderNumber,
               amount: updatedOrder.total,
               paymentMethod: updatedOrder.paymentMethod,
+              source: updatedOrder.source,
             });
           } catch (error) {
             console.error(`[financeiro] erro inesperado lançando no caixa o pedido ${updatedOrder.id} confirmado pelo pagamento:`, error);

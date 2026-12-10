@@ -26,6 +26,23 @@ const PAYMENT_LABEL: Record<string, string> = {
   debitCard: 'Cartão de Débito Maquininha',
 };
 
+/** specs/0276 REQ-3 — pedido de plataforma pago online: o repasse vem da plataforma, não de um cartão do caixa. */
+const PLATFORM_ONLINE_LABEL: Record<string, string> = {
+  '99food': '99Food (online)',
+  ifood: 'iFood (online)',
+  keeta: 'Keeta (online)',
+};
+
+function methodLabelFor(input: Pick<AutomaticCashEntryInput, 'paymentMethod' | 'source'>): string {
+  if (input.paymentMethod === 'creditCardOnline' && input.source && PLATFORM_ONLINE_LABEL[input.source]) {
+    return PLATFORM_ONLINE_LABEL[input.source];
+  }
+  return PAYMENT_LABEL[input.paymentMethod] ?? input.paymentMethod;
+}
+
+/** specs/0276 REQ-2 — quanto olhar pra trás, no máximo, atrás de venda paga sem caixa aberto. */
+const CATCH_UP_LOOKBACK_MS = 7 * 86_400_000;
+
 /** Descrição do estorno de uma venda inteira — diferente do troco parcial de mesa. */
 const SALE_REVERSAL_PREFIX = 'Estorno - Venda #';
 
@@ -133,7 +150,7 @@ export class CashRegisterService implements ICashRegisterService {
     const alreadyReversed = movements.some((movement) => movement.type === 'saida');
     if (alreadyReversed) return;
 
-    const methodLabel = PAYMENT_LABEL[input.paymentMethod] ?? input.paymentMethod;
+    const methodLabel = methodLabelFor(input);
     await this.cashRegisterRepository.addMovement(sessionId, {
       type: 'saida',
       amount: input.amount,
@@ -226,7 +243,7 @@ export class CashRegisterService implements ICashRegisterService {
       : movements.some((movement) => movement.orderId === input.orderId && !movement.paymentId);
     if (alreadyRecorded) return;
 
-    const methodLabel = PAYMENT_LABEL[input.paymentMethod] ?? input.paymentMethod;
+    const methodLabel = methodLabelFor(input);
     await this.cashRegisterRepository.addMovement(sessionId, {
       type: 'entrada',
       amount: input.amount,
@@ -275,6 +292,7 @@ export class CashRegisterService implements ICashRegisterService {
         orderNumber: order.orderNumber,
         amount: order.total,
         paymentMethod: order.paymentMethod,
+        source: order.source,
       }, statusChangedAt(order, 'entregue', 'last'));
     }
 
@@ -292,7 +310,45 @@ export class CashRegisterService implements ICashRegisterService {
         orderNumber: order.orderNumber,
         amount: order.total,
         paymentMethod: order.paymentMethod,
+        source: order.source,
       }, statusChangedAt(order, 'confirmado', 'first'));
+    }
+
+    await this.catchUpSalesWithoutSession(session, from);
+  }
+
+  /**
+   * specs/0276 REQ-2 — achado real (Pastelaria hml, 10/12/2026): pedido Pix confirmado quando não havia
+   * nenhum caixa aberto (entre o fechamento de um caixa e a abertura do próximo) ficava fora de TODOS os
+   * caixas — a reconstrução acima só olha o período da própria sessão. Agora o próximo caixa que abre
+   * recebe essas vendas pagas antes da entrega (Pix / cartão online do app) confirmadas no intervalo
+   * desde o fim do caixa anterior (no máximo 7 dias), desde que ainda não tenham lançamento em nenhum
+   * caixa. Entram com o horário da abertura desta sessão (nunca antes dela, senão a tela as trataria
+   * como fora do período).
+   */
+  private async catchUpSalesWithoutSession(session: { id: string; restaurantId: string }, openedAt: Date): Promise<void> {
+    const lookbackStart = new Date(openedAt.getTime() - CATCH_UP_LOOKBACK_MS);
+    const previous = (await this.cashRegisterRepository.findClosedSessionsBetween(session.restaurantId, lookbackStart, openedAt))
+      .filter((closed) => closed.id !== session.id)
+      .pop();
+    const gapStart = previous ? cashRegisterPeriodEnd(previous) : lookbackStart;
+    if (gapStart.getTime() >= openedAt.getTime()) return;
+
+    const orders = await this.orderRepository.findPaidBeforeDeliverySalesBetween(session.restaurantId, gapStart, openedAt);
+    for (const order of orders) {
+      if (order.status === 'cancelado') continue;
+      const confirmedAt = statusChangedAt(order, 'confirmado', 'first');
+      if (!confirmedAt || confirmedAt < gapStart || confirmedAt >= openedAt) continue;
+      const existing = await this.cashRegisterRepository.listMovementsByOrder(order.id);
+      if (existing.length > 0) continue;
+      await this.recordAutomaticEntry(session.id, {
+        restaurantId: session.restaurantId,
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        amount: order.total,
+        paymentMethod: order.paymentMethod,
+        source: order.source,
+      }, openedAt);
     }
   }
 
@@ -412,10 +468,12 @@ export class CashRegisterService implements ICashRegisterService {
     const salesByPaymentMethod = zeroBalanceByPaymentMethod();
     let totalSales = 0;
     // (achado real, pedido explícito do usuário) — mesmo recorte mesa/balcão vs. delivery/
-    // retirada já exposto em "Movimento do dia" (`getTableSalesBetween`/`getDeliverySalesBetween`),
-    // calculado aqui em cima do mesmo `orders` já buscado acima, sem round-trip extra ao banco.
+    // retirada já exposto em "Movimento do dia", calculado aqui em cima do mesmo `orders` já
+    // buscado acima, sem round-trip extra ao banco. specs/0276 REQ-2 — `countedOrderIds` evita somar
+    // de novo, pelo lançamento, um pedido já contado aqui.
     let tableSales = 0;
     let deliverySales = 0;
+    const countedOrderIds = new Set<string>();
     for (const order of orders) {
       if (order.orderType === 'table') {
         for (const payment of order.tablePayments ?? []) {
@@ -435,6 +493,7 @@ export class CashRegisterService implements ICashRegisterService {
       salesByPaymentMethod[order.paymentMethod] += order.total;
       totalSales += order.total;
       deliverySales += order.total;
+      countedOrderIds.add(order.id);
     }
 
     // specs/0213-caixa-pix-na-confirmacao REQ-6 — pedidos Pix contam pelo momento em que
@@ -449,20 +508,35 @@ export class CashRegisterService implements ICashRegisterService {
       periodEnd,
     );
     for (const order of paidBeforeDeliveryOrders) {
+      countedOrderIds.add(order.id);
       if (order.status === 'cancelado') continue;
       salesByPaymentMethod[order.paymentMethod] += order.total; // specs/0234: Pix ou cartão online
       totalSales += order.total;
       deliverySales += order.total;
     }
 
-    const balanceByPaymentMethod: Record<PaymentMethod, number> = { ...salesByPaymentMethod };
     const movements = await this.cashRegisterRepository.listMovements(sessionId);
     const reconciled = movements.filter((movement) => !session.closedAt || new Date(movement.createdAt) <= new Date(session.closedAt));
+    const isSaleReversal = (movement: ICashMovementEntry) => movement.type === 'saida' && movement.description.startsWith(SALE_REVERSAL_PREFIX);
+
+    // specs/0276 REQ-2 — venda de delivery/retirada lançada nesta sessão mas acontecida fora do período dela
+    // (pago sem nenhum caixa aberto, recuperado por `catchUpSalesWithoutSession`): conta aqui pelo lançamento.
+    for (const movement of reconciled) {
+      const method = movement.paymentMethod as PaymentMethod | undefined;
+      if (movement.type !== 'entrada' || !movement.orderId || movement.paymentId || !method || !(method in salesByPaymentMethod)) continue;
+      if (countedOrderIds.has(movement.orderId)) continue;
+      if (reconciled.some((other) => other.orderId === movement.orderId && isSaleReversal(other))) continue;
+      countedOrderIds.add(movement.orderId);
+      salesByPaymentMethod[method] += movement.amount;
+      totalSales += movement.amount;
+      deliverySales += movement.amount;
+    }
+
+    const balanceByPaymentMethod: Record<PaymentMethod, number> = { ...salesByPaymentMethod };
     // specs/0226 T023 — pedido cancelado não é venda (fora dos totais acima), mas o saldo por forma de pagamento
     // acompanha o caixa: com o estorno pendente só existe a entrada nesta sessão; e o "Já devolvi" noutro dia lança
     // só a saída. Entrada e saída na mesma sessão se anulam.
     const cancelledIds = new Set(paidBeforeDeliveryOrders.filter((order) => order.status === 'cancelado').map((order) => order.id));
-    const isSaleReversal = (movement: ICashMovementEntry) => movement.type === 'saida' && movement.description.startsWith(SALE_REVERSAL_PREFIX);
     for (const movement of reconciled) {
       const method = movement.paymentMethod as PaymentMethod | undefined;
       if (!movement.orderId || !method || !(method in balanceByPaymentMethod)) continue;
