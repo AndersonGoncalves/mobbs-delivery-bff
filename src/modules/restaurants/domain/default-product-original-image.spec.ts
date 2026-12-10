@@ -19,7 +19,7 @@ describe('default-product-original-image', () => {
   });
 
   it('produto do catálogo sem foto, nome desconhecido ou ramo desconhecido: sem original', () => {
-    expect(findDefaultCatalogImageUrl('comida_japonesa', 'Temaki Salmão')).toBeUndefined();
+    expect(findDefaultCatalogImageUrl('comida_japonesa', 'Hot Roll')).toBeUndefined();
     expect(findDefaultCatalogImageUrl('pizzaria', 'Pizza da casa')).toBeUndefined();
     expect(findDefaultCatalogImageUrl(undefined, 'Pizza Mussarela')).toBeUndefined();
     expect(findDefaultCatalogImageUrl('loja_x', 'Pizza Mussarela')).toBeUndefined();

@@ -395,6 +395,26 @@ describe('MercadoPagoWebhookController (specs/0170-integracao-mercado-pago)', ()
       expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ payment: { method: 'pix', status: 'aprovado' } }));
     });
 
+    // specs/0271 AC-3 — Pix gerado no PDV (pedido `operador-web`): o aviso confirma igual ao do app e, com Pix na
+    // confirmação automática da loja, o pedido vai para "Confirmado".
+    it('specs/0271 AC-3: Pix aprovado de pedido do PDV confirma o pagamento e leva o pedido a "Confirmado"', async () => {
+      MockedMercadoPagoClient.prototype.getOrder = jest.fn().mockResolvedValue({ id: 'ORD01ABC', status: 'processed', statusDetail: 'accredited', externalReference: 'o-1' });
+      const { orderRepository, paymentRepository, routes } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ paymentMethod: 'pix', source: 'operador-web', orderType: 'pickup' })) },
+        paymentRepository: {
+          findByOrderId: jest.fn().mockResolvedValue(pixPayment()),
+          markAsApprovedIfPending: jest.fn().mockResolvedValue(pixPayment({ status: 'aprovado' })),
+          markAsApproved: jest.fn().mockResolvedValue(pixPayment({ status: 'aprovado' })),
+        },
+        restaurantRepository: { findById: jest.fn().mockResolvedValue({ id: 'r-1', name: 'Prime Pizza', autoConfirmPaymentMethods: ['pix'] }) },
+      });
+
+      await routes['POST /webhooks/mercadopago'].at(-1)!(buildReq('ORD01ABC', { type: 'order' }), { json: jest.fn(), send: jest.fn() });
+
+      expect(paymentRepository.markAsApprovedIfPending).toHaveBeenCalledWith('o-1');
+      expect(orderRepository.updateStatus).toHaveBeenCalledWith('o-1', 'confirmado', 'r-1');
+    });
+
     it('S09 (specs/0249): Pix aprovado marca a linha de log "pagamento aprovado"', async () => {
       MockedMercadoPagoClient.prototype.getOrder = jest.fn().mockResolvedValue({ id: 'ORD01ABC', status: 'processed', externalReference: 'o-1' });
       const { routes } = setup({

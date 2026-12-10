@@ -1,5 +1,5 @@
 import type { Request, Response, Server } from 'restify';
-import { ConflictError, NotFoundError } from 'restify-errors';
+import { BadRequestError, ConflictError, NotFoundError } from 'restify-errors';
 
 import { BaseRouter } from '../../../shared/router/base.router';
 import { parseBody } from '../../../shared/http/validate';
@@ -8,6 +8,8 @@ import { toInclusiveEndDate } from '../../../shared/utils/inclusive-end-date';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
 import { requireOperatorRole } from '../../../shared/http/require-operator-role.middleware';
 import { IAccountPayableRepository } from '../domain/repositories/account-payable.repository.interface';
+import type { IAccountPayable } from '../domain/entities/account.entity';
+import type { ISupplierRepository } from '../../suppliers/domain/repositories/supplier.repository.interface';
 import { ICashRegisterRepository } from '../domain/repositories/cash-register.repository.interface';
 import { accountListQuerySchema, markAccountPayablePaidSchema, saveAccountPayableSchema } from './financeiro.schemas';
 import { AuditFieldSpec, diffFields, formatAuditValue, recordAudit } from '../../audit-log/domain/audit-recorder';
@@ -39,8 +41,24 @@ export class AccountsPayableController extends BaseRouter {
     private readonly accountPayableRepository: IAccountPayableRepository,
     private readonly cashRegisterRepository: ICashRegisterRepository,
     private readonly restaurantOperatorMiddleware: AsyncHandler,
+    /** specs/0273 — fornecedor opcional do título: valida que é do restaurante e devolve o nome na lista. */
+    private readonly supplierRepository?: ISupplierRepository,
   ) {
     super();
+  }
+
+  /** specs/0273 REQ-2 — `supplierName` em cada título com fornecedor (relatório e lista). */
+  private async withSupplierNames(restaurantId: string, accounts: IAccountPayable[]): Promise<Array<IAccountPayable & { supplierName?: string }>> {
+    if (!this.supplierRepository || !accounts.some((account) => account.supplierId)) return accounts;
+    const names = new Map((await this.supplierRepository.listByRestaurant(restaurantId)).map((supplier) => [supplier.id, supplier.name]));
+    return accounts.map((account) => (account.supplierId && names.has(account.supplierId) ? { ...account, supplierName: names.get(account.supplierId) } : account));
+  }
+
+  /** specs/0273 REQ-1 — só fornecedor deste restaurante. */
+  private async assertOwnSupplier(restaurantId: string, supplierId?: string): Promise<void> {
+    if (!supplierId || !this.supplierRepository) return;
+    const supplier = await this.supplierRepository.findById(supplierId);
+    if (!supplier || supplier.restaurantId !== restaurantId) throw new BadRequestError('Fornecedor não encontrado');
   }
 
   initializeRoutes(application: Server): void {
@@ -71,17 +89,18 @@ export class AccountsPayableController extends BaseRouter {
       };
       const pagination = resolvePagination(query);
       if (!pagination) {
-        res.json(200, await this.accountPayableRepository.listByRestaurant(req.restaurantId!, filters));
+        res.json(200, await this.withSupplierNames(req.restaurantId!, await this.accountPayableRepository.listByRestaurant(req.restaurantId!, filters)));
         return;
       }
       const { items, total } = await this.accountPayableRepository.listByRestaurantPage(req.restaurantId!, pagination, filters);
       res.header('X-Total-Count', String(total));
-      res.json(200, items);
+      res.json(200, await this.withSupplierNames(req.restaurantId!, items));
     });
 
     // AC-1
     application.post('/restaurants/me/accounts-payable', ...authenticated, async (req: Request, res: Response) => {
       const payload = parseBody(saveAccountPayableSchema, req.body);
+      await this.assertOwnSupplier(req.restaurantId!, payload.supplierId);
       const account = await this.accountPayableRepository.create(req.restaurantId!, payload);
       // specs/0241 REQ-1.
       recordAudit(req, {
@@ -99,6 +118,7 @@ export class AccountsPayableController extends BaseRouter {
       ...authenticated,
       async (req: Request, res: Response) => {
         const payload = parseBody(saveAccountPayableSchema, req.body);
+        await this.assertOwnSupplier(req.restaurantId!, payload.supplierId);
         const before = await this.findOwnedAccount(req.params.id, req.restaurantId!);
         const account = await this.accountPayableRepository.update(req.params.id, payload);
         // specs/0241 REQ-1/REQ-5 — só os campos que mudaram; sem mudança, sem registro.

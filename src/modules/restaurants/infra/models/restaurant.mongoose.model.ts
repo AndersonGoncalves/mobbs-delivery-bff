@@ -164,6 +164,8 @@ const restaurantSchema = new Schema(
     // specs/0033-ajustes-carrinho-enderecos-adicionais-pedidos-login REQ-1.
     deliveryFeeMode: { type: String, enum: ['fixed', 'byNeighborhood', 'free'], required: true, default: 'fixed' },
     deliveryFeeZones: { type: [deliveryFeeZoneSchema], default: [] },
+    // specs/0275 REQ-1 — ausente/null = bairro fora da tabela sem taxa.
+    deliveryFeeOtherNeighborhoodsCents: { type: Number },
     // specs/0249 S46.
     servedCities: { type: [String], default: [] },
     // specs/0032-ajustes-diversos-rating-taxa-entrega REQ-9.
@@ -183,6 +185,8 @@ const restaurantSchema = new Schema(
     // Pedido explícito do usuário — default desligado preserva o comportamento atual (sem
     // nenhuma restrição) de todo restaurante já existente.
     customerBlockingEnabled: { type: Boolean, required: true, default: false },
+    // specs/0262 REQ-1 — só restaurante que informa ter drive-thru vê o quadro em Atendimento de mesas.
+    driveThruEnabled: { type: Boolean, required: true, default: false },
     // specs/0139-impressao-automatica-bridge REQ-5/REQ-6 — default desligado preserva o
     // comportamento atual (sem bridge nenhum) de todo restaurante já existente.
     autoPrintEnabled: { type: Boolean, required: true, default: false },

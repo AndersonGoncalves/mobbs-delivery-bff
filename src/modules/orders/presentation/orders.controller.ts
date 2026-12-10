@@ -1,7 +1,7 @@
 import { isBillingBlocked } from '../../billing/domain/billing';
 import { randomUUID } from 'crypto';
 import { BillingBlockedError } from '../../../shared/http/billing-blocked.error';
-import { findDeliveryFeeZone } from '../../restaurants/domain/find-delivery-fee-zone';
+import { resolveNeighborhoodFeeCents } from '../../restaurants/domain/find-delivery-fee-zone';
 import type { Request, Response, Server } from 'restify';
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError, ServiceUnavailableError } from 'restify-errors';
 
@@ -27,6 +27,7 @@ import { IRestaurantRepository } from '../../restaurants/domain/repositories/res
 import { IOrder, IOrderItem, IPayment, OrderStatus } from '../domain/entities/order.entity';
 import { AsaasClient } from '../../payments-asaas/infra/asaas-client';
 import { MercadoPagoClient } from '../../payments-mercadopago/infra/mercado-pago-client';
+import { ORDER_PIX_EXPIRATION_MINUTES, OrderPixChargeService } from '../domain/services/order-pix-charge.service';
 import { IFoodAuthService } from '../../ifood-integration/infra/ifood-auth.service';
 import { IFoodClient } from '../../ifood-integration/infra/ifood-client';
 import { resolveIFoodCredentials } from '../../ifood-integration/domain/ifood-credentials';
@@ -98,6 +99,8 @@ export function describeOrderItemsForMercadoPago(order: Pick<IOrder, 'items'>): 
  */
 export class OrdersController extends BaseRouter {
   private readonly stockReservationService?: StockReservationService;
+  // specs/0271 T001 — Pix do Mercado Pago, o mesmo usado pelo PDV (`OperatorDraftsController`).
+  private readonly orderPixChargeService: OrderPixChargeService;
   // specs/0090-integracao-ifood — instâncias únicas (não por chamada): `ifoodAuthService`
   // aproveita o cache de token em memória entre requisições (mesmo raciocínio de
   // `WhatsAppConnectionService` guardar estado em memória); `ifoodClient` recebe o token por
@@ -171,6 +174,7 @@ export class OrdersController extends BaseRouter {
     if (rawMaterialRepository) {
       this.stockReservationService = new StockReservationService(productRepository, rawMaterialRepository, stockMovementRepository);
     }
+    this.orderPixChargeService = new OrderPixChargeService(customerRepository, paymentRepository);
   }
 
   initializeRoutes(application: Server): void {
@@ -377,7 +381,7 @@ export class OrdersController extends BaseRouter {
       // `attachPaymentDetails`) sem derrubar o pedido, que já foi criado; sem chave manual, o app
       // mostra erro (nunca "confirmado").
       if (pixViaMercadoPago) {
-        await this.tryChargeOrderPixViaMercadoPago(order, restaurant);
+        await this.orderPixChargeService.charge(order, restaurant);
       }
 
       // specs/0170-integracao-mercado-pago (REQ-2) — mesmo raciocínio de `tryChargeOrderPixViaAsaas`
@@ -872,6 +876,23 @@ export class OrdersController extends BaseRouter {
       },
     );
 
+    // specs/0271 REQ-2/D4 — "Ver Pix" do quadro: devolve o copia e cola do Mercado Pago enquanto o Pix está pendente
+    // (mesmas permissões do "Pix recebido"). 404 quando não há cobrança do Mercado Pago (Pix por fora) ou já foi pago.
+    application.get(
+      '/restaurants/me/orders/:id/pix',
+      ...paymentConfirmAuthenticated,
+      async (req: Request, res: Response) => {
+        const order = await this.findOwnedOrderForRestaurant(req.params.id, req.restaurantId!);
+        const payment = await this.paymentRepository.findByOrderId(order.id);
+        if (order.status === 'cancelado' || payment?.method !== 'pix' || payment.status !== 'pendente' || payment.provider !== 'mercadopago' || !payment.pixPayload) {
+          throw new NotFoundError('Este pedido não tem Pix do Mercado Pago pendente');
+        }
+        // O Pix é gerado logo depois de criar o pedido (app e PDV): o prazo conta da criação.
+        const expiresAt = new Date(new Date(order.createdAt).getTime() + ORDER_PIX_EXPIRATION_MINUTES * 60_000).toISOString();
+        res.json(200, { code: payment.pixPayload, expiresAt });
+      },
+    );
+
     // specs/0020-pix-no-app REQ-4/REQ-5/T005 — confirmação manual do Pix pelo operador (sem
     // gateway/webhook): só válida quando `Payment.method == 'pix'` e `status == 'pendente'`, e
     // nunca para pedido cancelado (specs/0226 REQ-B12)
@@ -1351,65 +1372,6 @@ export class OrdersController extends BaseRouter {
     const checkoutUrl = order.paymentMethod === 'creditCardOnline' && canRetryCard ? payment.checkoutUrl : undefined;
 
     return { ...order, payment: this.toPaymentSummary(payment), pixCode, checkoutUrl };
-  }
-
-  /** specs/0226 REQ-B1 — gera o Pix na conta Mercado Pago DO RESTAURANTE (API de Orders,
-   * decisão D1) e persiste o id da order e o copia e cola no `Payment` já criado. Validade de 30 min
-   * (decisão D3 — vencido, o pedido continua aguardando; o operador decide). Chave de idempotência
-   * fixa por pedido: reenvio não cria um segundo Pix. Qualquer falha (token vencido, rede, API fora)
-   * é logada e engolida — `attachPaymentDetails` cai na chave manual (D4). */
-  private async tryChargeOrderPixViaMercadoPago(order: IOrder, restaurant: IRestaurant): Promise<void> {
-    try {
-      const customer = await this.customerRepository.findById(order.customerId);
-      // specs/0226 REQ-B11 — o Mercado Pago exige `payer.email`, mas o cadastro só com nome e
-      // WhatsApp não tem e-mail (antes isso caía na chave manual: Pix automático nunca saía para
-      // esses clientes). Sem e-mail, vai um endereço técnico do nosso domínio, estável por cliente:
-      // o Pix é pago pelo QR, o e-mail só identifica o pagador.
-      const payerEmail = customer?.email?.trim() || `cliente-${order.customerId}@bsdelivery.com.br`;
-
-      const client = new MercadoPagoClient(environment.mercadoPago.clientId ?? '', environment.mercadoPago.clientSecret ?? '', environment.mercadoPago.baseUrl);
-      const pixOrder = await client.createPixOrder(restaurant.mercadoPagoAccessToken!, {
-        orderId: order.id,
-        amount: order.total,
-        payerEmail,
-        // No sandbox, cliente com primeiro nome "APRO" tem o Pix aprovado sozinho pelo Mercado Pago.
-        payerFirstName: customer?.name?.trim().split(/\s+/)[0] || undefined,
-        expirationTime: 'PT30M',
-        idempotencyKey: `pix-${order.id}`,
-      });
-
-      if (pixOrder.qrCode) {
-        await this.paymentRepository.setMercadoPagoPixDetails(order.id, { externalReference: pixOrder.id, pixPayload: pixOrder.qrCode });
-        return;
-      }
-      await this.resolvePixOrderWithoutCode(client, restaurant.mercadoPagoAccessToken!, order, pixOrder);
-    } catch (error) {
-      console.error(`[mercadopago] erro inesperado gerando o Pix do pedido ${order.id} — caindo na chave Pix manual:`, error);
-    }
-  }
-
-  /**
-   * specs/0226 T021 (achado do QA, 03/12/2026, pedido #41) — o Mercado Pago criou a order mas respondeu `processing`, sem
-   * o código Pix. Antes o id se perdia: o código nunca era buscado, cancelar o pedido não cancelava a order e o aviso
-   * dela era ignorado. Agora: guarda o id ANTES de esperar; busca o código por alguns segundos; se não vier, cancela a
-   * order e o pedido cai na chave manual (D4). Se o cancelamento falhar, o id fica guardado — a order pode ter sido paga
-   * e o aviso precisa encontrá-la.
-   */
-  private async resolvePixOrderWithoutCode(client: MercadoPagoClient, accessToken: string, order: IOrder, pixOrder: { id: string; status: string }): Promise<void> {
-    await this.paymentRepository.setMercadoPagoPixReference(order.id, pixOrder.id);
-    const qrCode = await client.waitForPixCode(accessToken, pixOrder.id);
-    if (qrCode) {
-      await this.paymentRepository.setMercadoPagoPixDetails(order.id, { externalReference: pixOrder.id, pixPayload: qrCode });
-      return;
-    }
-    console.error(`[mercadopago] order ${pixOrder.id} do pedido ${order.id} criada sem código Pix (status ${pixOrder.status}) — cancelando e caindo na chave Pix manual`);
-    try {
-      await client.cancelOrder(accessToken, pixOrder.id);
-    } catch (error) {
-      console.error(`[mercadopago] não foi possível cancelar a order ${pixOrder.id} do pedido ${order.id} — mantida vinculada ao pedido:`, error);
-      return;
-    }
-    await this.paymentRepository.clearMercadoPagoPixReference(order.id, pixOrder.id);
   }
 
   /** specs/0226 REQ-B13 — Pix ainda não pago num pedido cancelado deixa de ficar `pendente` para sempre.
@@ -1965,13 +1927,14 @@ export class OrdersController extends BaseRouter {
  * do cálculo de taxa (mesmo cuidado já aplicado a `computeOrderPricing`/`resolveInitialOrderStatus`).
  */
 export function resolveDeliveryFee(
-  restaurant: { deliveryFeeMode: string; deliveryFeeCents: number; deliveryFeeZones: { neighborhood: string; feeCents: number }[] },
+  restaurant: { deliveryFeeMode: string; deliveryFeeCents: number; deliveryFeeZones: { neighborhood: string; feeCents: number }[]; deliveryFeeOtherNeighborhoodsCents?: number },
   payload: { orderType: string; deliveryNeighborhood?: string },
 ): number {
   if (payload.orderType !== 'delivery' || restaurant.deliveryFeeMode === 'free') return 0;
   if (restaurant.deliveryFeeMode !== 'byNeighborhood') return restaurant.deliveryFeeCents;
-  const zone = findDeliveryFeeZone(restaurant.deliveryFeeZones, payload.deliveryNeighborhood);
-  if (!zone) throw new BadRequestError('Não há taxa de entrega cadastrada para este bairro');
+  // specs/0275 REQ-2 — bairro fora da tabela usa a "taxa dos demais bairros", quando configurada.
+  const feeCents = resolveNeighborhoodFeeCents(restaurant, payload.deliveryNeighborhood);
+  if (feeCents === undefined) throw new BadRequestError('Não há taxa de entrega cadastrada para este bairro');
   // A zona guarda a taxa em centavos (o web grava R$ x 100); o pedido e o app trabalham em reais.
-  return zone.feeCents / 100;
+  return feeCents / 100;
 }

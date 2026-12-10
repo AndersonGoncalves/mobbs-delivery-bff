@@ -130,6 +130,8 @@ export const restaurantProfileSchema = z
     // specs/0033-ajustes-carrinho-enderecos-adicionais-pedidos-login REQ-1.
     deliveryFeeMode: z.enum(['fixed', 'byNeighborhood', 'free']),
     deliveryFeeZones: z.array(deliveryFeeZoneSchema),
+    // specs/0275 REQ-1 — taxa dos demais bairros; `null` limpa (volta a recusar bairro fora da tabela).
+    deliveryFeeOtherNeighborhoodsCents: z.number().nonnegative().nullable(),
     // specs/0249 S46 — opcional: forms antigos não mandam e a lista gravada fica como está.
     servedCities: z.array(z.string().trim().min(1).max(80)).max(50).optional(),
     // specs/0032-ajustes-diversos-rating-taxa-entrega REQ-9 — mesmo padrão `.optional()` de
@@ -148,6 +150,8 @@ export const restaurantProfileSchema = z
     cashRegisterAutoCloseTime: z.string().regex(/^\d{2}:\d{2}$/),
     // Pedido explícito do usuário — liga/desliga global do bloqueio de clientes.
     customerBlockingEnabled: z.boolean(),
+    // specs/0262 REQ-1 — chave "Tenho Drive-Thru" da tela Mesas.
+    driveThruEnabled: z.boolean(),
     // specs/0139-impressao-automatica-bridge REQ-5 — a chave de API (`autoPrintApiKey`) não entra
     // aqui de propósito, só é gerada/trocada pela rota dedicada de regenerar.
     autoPrintEnabled: z.boolean(),

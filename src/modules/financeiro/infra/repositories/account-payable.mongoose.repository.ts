@@ -82,11 +82,14 @@ export class AccountPayableMongooseRepository implements IAccountPayableReposito
       {
         $set: {
           description: input.description,
-          supplierId: input.supplierId,
+          ...(input.supplierId ? { supplierId: input.supplierId } : {}),
           issueDate: new Date(input.issueDate),
           dueDate: new Date(input.dueDate),
           value: input.value,
         },
+        // specs/0273 REQ-1/REQ-3 — o campo é opcional: editar sem ele limpa o vínculo (o Mongoose
+        // descarta `undefined` dentro de `$set`, então sem o `$unset` o valor antigo ficava).
+        ...(input.supplierId ? {} : { $unset: { supplierId: 1 } }),
       },
       { new: true },
     ).lean<AccountPayableLeanDocument>();

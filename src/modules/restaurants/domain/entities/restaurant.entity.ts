@@ -219,6 +219,9 @@ export interface IRestaurant {
    * quando `deliveryFeeMode === 'byNeighborhood'`. Casa por texto do bairro (mesmo campo que
    * `ZipCodeResult.neighborhood` já devolve da ViaCEP no app), não por CEP exato/faixa numérica. */
   deliveryFeeZones: IDeliveryFeeZone[];
+  /** specs/0275 REQ-1 — taxa (centavos) para bairro fora de `deliveryFeeZones` no modo por bairro.
+   * Ausente = comportamento antigo: bairro fora da tabela não tem taxa e o pedido é recusado. */
+  deliveryFeeOtherNeighborhoodsCents?: number;
   /** specs/0249 S46 — cidades atendidas além da cidade da loja, com taxa fixa ou grátis (o app manda
    * a cidade do endereço e o BFF recusa fora delas). Vazio = só a cidade da loja. */
   servedCities?: string[];
@@ -348,6 +351,8 @@ export interface IRestaurant {
    * (`BlockedCustomer`, módulo `customer-blocking`); desligado (default) não bloqueia ninguém
    * mesmo com números cadastrados na lista — a lista e o liga/desliga são independentes. */
   customerBlockingEnabled: boolean;
+  /** specs/0262 REQ-1 — restaurante tem drive-thru (mostra o quadro "Drive-Thru" em Atendimento de mesas). Default desligado. */
+  driveThruEnabled: boolean;
   /** specs/0139-impressao-automatica-bridge REQ-5/REQ-6 — configuração do bridge local
    * (`mobbs-delivery-print`): liga/desliga, intervalo de consulta (segundos, 5-120, default 10) e
    * a chave de API que o bridge usa pra se autenticar (gerada sob demanda, nunca em branco depois

@@ -1,5 +1,5 @@
 import { isBillingBlocked } from '../../billing/domain/billing';
-import { findDeliveryFeeZone } from '../domain/find-delivery-fee-zone';
+import { resolveNeighborhoodFeeCents } from '../domain/find-delivery-fee-zone';
 import type { Request, Response, Server } from 'restify';
 import { ConflictError } from 'restify-errors';
 
@@ -73,8 +73,8 @@ export class RestaurantsController extends BaseRouter {
     application.get('/restaurants/:id/delivery-fee', async (req: Request, res: Response) => {
       const restaurant = await this.restaurantRepository.findById(req.params.id);
       this.render(restaurant);
-      const zone = findDeliveryFeeZone(restaurant!.deliveryFeeZones, String(req.query.neighborhood ?? ''));
-      res.json(200, { feeCents: zone?.feeCents ?? null });
+      // specs/0275 REQ-2 — bairro fora da tabela usa a "taxa dos demais bairros", quando configurada.
+      res.json(200, { feeCents: resolveNeighborhoodFeeCents(restaurant!, String(req.query.neighborhood ?? '')) ?? null });
     });
 
     const authenticated: AsyncHandler[] = [firebaseAuthMiddleware, this.restaurantOperatorMiddleware];

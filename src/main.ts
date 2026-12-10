@@ -86,6 +86,7 @@ import { s3Client } from './shared/storage/s3-client';
 import { OrderMongooseRepository } from './modules/orders/infra/repositories/order.mongoose.repository';
 import { StockReservationService } from './modules/orders/domain/services/stock-reservation.service';
 import { PaymentMongooseRepository } from './modules/orders/infra/repositories/payment.mongoose.repository';
+import { OrderPixChargeService } from './modules/orders/domain/services/order-pix-charge.service';
 import { OrdersController } from './modules/orders/presentation/orders.controller';
 import { PaymentWebhookController } from './modules/orders/presentation/payment-webhook.controller';
 import { AsaasOnboardingController } from './modules/payments-asaas/presentation/asaas-onboarding.controller';
@@ -645,6 +646,9 @@ server
       cashRegisterService,
       fiscalEmissionService,
       encomendaRepository,
+      // specs/0271 REQ-1 — Pix do Mercado Pago no PDV (delivery/retirada).
+      new OrderPixChargeService(customerRepository, paymentRepository),
+      platformConfigRepository,
     ),
     // specs/0250-encomendas REQ-1/REQ-7 — Dono/Gerente/Caixa; conversão leva ao rascunho do PDV.
     new EncomendasController(encomendaRepository, operatorDraftRepository, restaurantOperatorMiddleware),
@@ -795,8 +799,8 @@ server
     new CustomerBalanceController(customerBalanceService, restaurantRepository),
     new CustomerPaymentMethodsController(customerRepository, restaurantRepository, orderRepository, restaurantOperatorMiddleware),
     new WhatsAppConnectionController(whatsAppConnectionService, restaurantOperatorMiddleware),
-    new AccountsPayableController(accountPayableRepository, cashRegisterRepository, restaurantOperatorMiddleware),
-    new AccountsReceivableController(new AccountReceivableMongooseRepository(), cashRegisterRepository, restaurantOperatorMiddleware),
+    new AccountsPayableController(accountPayableRepository, cashRegisterRepository, restaurantOperatorMiddleware, new SupplierMongooseRepository()),
+    new AccountsReceivableController(new AccountReceivableMongooseRepository(), cashRegisterRepository, restaurantOperatorMiddleware, customerRepository),
     new CashRegisterController(cashRegisterRepository, orderRepository, cashRegisterService, restaurantOperatorMiddleware, restaurantOperatorRepository),
     new TableServiceController(
       new RestaurantTableMongooseRepository(),

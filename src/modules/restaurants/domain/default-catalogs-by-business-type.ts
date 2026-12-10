@@ -566,15 +566,17 @@ const SINGLE_BUSINESS_CATALOGS: Record<Exclude<BusinessType, 'restaurante'>, Def
       BEBIDAS_TEMPLATE,
     ],
   },
+  // specs/0266 REQ-1 (09/12/2026) — fotos próprias em `app-imagens/` (prod e hml, com miniatura); os 2 combinados
+  // usam hoje a mesma foto, mas cada um tem o seu arquivo. "Hot Roll" segue sem foto até o usuário mandar a dele.
   comida_japonesa: {
     categories: [
       {
         categoryName: 'Combinados',
         products: [
-          { name: 'Combinado 10 peças', description: 'Sushi e sashimi variados.', price: 35 },
-          { name: 'Combinado 20 peças', description: 'Sushi e sashimi variados.', price: 60 },
-          { name: 'Temaki Salmão', price: 25 },
-          { name: 'Yakisoba', description: 'Macarrão oriental com legumes e proteína à escolha.', price: 30 },
+          { name: 'Combinado 10 peças', description: 'Sushi e sashimi variados.', price: 35, imageUrl: appImageUrl('combinado-10-pecas.webp') },
+          { name: 'Combinado 20 peças', description: 'Sushi e sashimi variados.', price: 60, imageUrl: appImageUrl('combinado-20-pecas.webp') },
+          { name: 'Temaki Salmão', price: 25, imageUrl: appImageUrl('temaki-salmao.webp') },
+          { name: 'Yakisoba', description: 'Macarrão oriental com legumes e proteína à escolha.', price: 30, imageUrl: appImageUrl('yakisoba.webp') },
           { name: 'Hot Roll', description: 'Enroladinho empanado, recheio de salmão e cream cheese.', price: 28 },
         ],
       },
@@ -602,24 +604,26 @@ const SINGLE_BUSINESS_CATALOGS: Record<Exclude<BusinessType, 'restaurante'>, Def
   // numa loja real). Os copos continuam separados por tamanho (300/500/700 ml), então não há grupo "Tamanho do
   // copo" — seria duplicar a escolha. "Acompanhamentos" é 0..8 (min != max), nunca vira o seletor de
   // quantidade do app (min == max > 1).
+  // specs/0265 REQ-1 (09/12/2026) — fotos próprias em `app-imagens/` (prod e hml, com miniatura); os 3 copos de
+  // açaí e as 2 opções de sorvete em bolas usam hoje a mesma foto, mas cada produto tem o seu arquivo (troca um só).
   acai_sorveteria: {
     categories: [
       {
         categoryName: 'Açaí',
         products: [
-          { name: 'Açaí 300ml', price: 12, linkedAdditionalGroupTemplateNames: ACAI_CUP_TEMPLATE_NAMES },
-          { name: 'Açaí 500ml', price: 16, linkedAdditionalGroupTemplateNames: ACAI_CUP_TEMPLATE_NAMES },
-          { name: 'Açaí 700ml', price: 20, linkedAdditionalGroupTemplateNames: ACAI_CUP_TEMPLATE_NAMES },
+          { name: 'Açaí 300ml', price: 12, imageUrl: appImageUrl('acai-300ml.webp'), linkedAdditionalGroupTemplateNames: ACAI_CUP_TEMPLATE_NAMES },
+          { name: 'Açaí 500ml', price: 16, imageUrl: appImageUrl('acai-500ml.webp'), linkedAdditionalGroupTemplateNames: ACAI_CUP_TEMPLATE_NAMES },
+          { name: 'Açaí 700ml', price: 20, imageUrl: appImageUrl('acai-700ml.webp'), linkedAdditionalGroupTemplateNames: ACAI_CUP_TEMPLATE_NAMES },
         ],
       },
       {
         categoryName: 'Sorvetes',
         products: [
-          { name: 'Sorvete 1 bola', description: 'Uma bola do sabor que preferir, no copinho.', price: 7 },
-          { name: 'Sorvete 2 bolas', description: 'Duas bolas dos sabores que preferir, no copinho.', price: 12 },
-          { name: 'Casquinha', description: 'Sorvete na casquinha crocante.', price: 6 },
-          { name: 'Sundae', description: 'Sorvete com calda e cobertura.', price: 10 },
-          { name: 'Milkshake 300 ml', description: 'Sorvete batido com leite.', price: 14 },
+          { name: 'Sorvete 1 bola', description: 'Uma bola do sabor que preferir, no copinho.', price: 7, imageUrl: appImageUrl('sorvete-1-bola.webp') },
+          { name: 'Sorvete 2 bolas', description: 'Duas bolas dos sabores que preferir, no copinho.', price: 12, imageUrl: appImageUrl('sorvete-2-bolas.webp') },
+          { name: 'Casquinha', description: 'Sorvete na casquinha crocante.', price: 6, imageUrl: appImageUrl('casquinha.webp') },
+          { name: 'Sundae', description: 'Sorvete com calda e cobertura.', price: 10, imageUrl: appImageUrl('sundae.webp') },
+          { name: 'Milkshake 300 ml', description: 'Sorvete batido com leite.', price: 14, imageUrl: appImageUrl('milkshake-300ml.webp') },
         ],
       },
       ...extraCategories().filter((category) => category.categoryName !== 'Lanches'),
@@ -688,19 +692,20 @@ const SINGLE_BUSINESS_CATALOGS: Record<Exclude<BusinessType, 'restaurante'>, Def
       BEBIDAS_TEMPLATE,
     ],
   },
-  // Pedido explícito do usuário (10/11/2026) — 7º tipo de negócio. Sem foto real publicada em
-  // `app-imagens/` ainda (REQ-17 acima) — nasce sem `imageUrl`, igual hamburgueria/pastelaria
-  // antes de terem fotos próprias; some pro `defaultProductImageUrl` do restaurante até lá.
+  // Pedido explícito do usuário (10/11/2026) — 7º tipo de negócio.
+  // specs/0257 REQ-1/REQ-2 (09/12/2026) — fotos próprias em `app-imagens/marmita-*.webp` (prod e hml, com miniatura);
+  // "Vegetariana" com a descrição da foto (sem ovo) e "Sobrecoxa de Frango" nova.
   marmitaria: {
     categories: [
       {
         categoryName: 'Marmitas',
         products: [
-          { name: 'Marmita Frango Grelhado', description: 'Frango grelhado, arroz, feijão e salada.', price: 20 },
-          { name: 'Marmita Carne de Panela', description: 'Carne de panela, arroz, feijão e farofa.', price: 24 },
-          { name: 'Marmita Filé de Peixe', description: 'Filé de peixe grelhado, arroz e salada.', price: 26 },
-          { name: 'Marmita Fitness', description: 'Frango grelhado, arroz integral e legumes no vapor.', price: 22 },
-          { name: 'Marmita Vegetariana', description: 'Legumes grelhados, arroz, feijão e ovo.', price: 19 },
+          { name: 'Marmita Frango Grelhado', description: 'Frango grelhado, arroz, feijão e salada.', price: 20, imageUrl: appImageUrl('marmita-frango-grelhado.webp') },
+          { name: 'Marmita Carne de Panela', description: 'Carne de panela, arroz, feijão e farofa.', price: 24, imageUrl: appImageUrl('marmita-carne-de-panela.webp') },
+          { name: 'Marmita Filé de Peixe', description: 'Filé de peixe grelhado, arroz e salada.', price: 26, imageUrl: appImageUrl('marmita-file-de-peixe.webp') },
+          { name: 'Marmita Fitness', description: 'Frango grelhado, arroz integral e legumes no vapor.', price: 22, imageUrl: appImageUrl('marmita-fitness.webp') },
+          { name: 'Marmita Vegetariana', description: 'Tofu grelhado, arroz, legumes, grão-de-bico e salada.', price: 19, imageUrl: appImageUrl('marmita-vegetariana.webp') },
+          { name: 'Marmita Sobrecoxa de Frango', description: 'Arroz, feijão, macarrão e 2 sobrecoxas de frango.', price: 20, imageUrl: appImageUrl('marmita-sobrecoxa-frango.webp') },
         ],
       },
       ...extraCategories(),

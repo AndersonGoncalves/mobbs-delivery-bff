@@ -70,6 +70,8 @@ interface RestaurantLeanDocument {
   allowCustomerCancelOrder?: boolean;
   deliveryFeeMode?: DeliveryFeeMode;
   deliveryFeeZones?: IDeliveryFeeZone[];
+  // specs/0275 — `null` depois de limpar no formulário; normalizado pra `undefined` em `toEntity`.
+  deliveryFeeOtherNeighborhoodsCents?: number | null;
   servedCities?: string[];
   billing?: IRestaurantBilling;
   instagramUrl?: string;
@@ -112,6 +114,7 @@ interface RestaurantLeanDocument {
   cashRegisterAutoCloseMode?: CashRegisterMode;
   cashRegisterAutoCloseTime?: string;
   customerBlockingEnabled?: boolean;
+  driveThruEnabled?: boolean;
   autoPrintEnabled?: boolean;
   autoPrintIntervalSeconds?: number;
   autoPrintMaxAgeMinutes?: number;
@@ -201,6 +204,7 @@ function toEntity(doc: RestaurantLeanDocument): IRestaurant {
     allowCustomerCancelOrder: doc.allowCustomerCancelOrder ?? true,
     deliveryFeeMode: doc.deliveryFeeMode ?? 'fixed',
     deliveryFeeZones: doc.deliveryFeeZones ?? [],
+    deliveryFeeOtherNeighborhoodsCents: doc.deliveryFeeOtherNeighborhoodsCents ?? undefined,
     servedCities: doc.servedCities ?? [],
     billing: doc.billing ?? undefined,
     instagramUrl: doc.instagramUrl,
@@ -248,6 +252,7 @@ function toEntity(doc: RestaurantLeanDocument): IRestaurant {
     cashRegisterAutoCloseMode: doc.cashRegisterAutoCloseMode ?? 'manual',
     cashRegisterAutoCloseTime: doc.cashRegisterAutoCloseTime ?? '04:00',
     customerBlockingEnabled: doc.customerBlockingEnabled ?? false,
+    driveThruEnabled: doc.driveThruEnabled ?? false,
     autoPrintEnabled: doc.autoPrintEnabled ?? false,
     autoPrintIntervalSeconds: doc.autoPrintIntervalSeconds ?? 10,
     autoPrintMaxAgeMinutes: doc.autoPrintMaxAgeMinutes ?? 5,

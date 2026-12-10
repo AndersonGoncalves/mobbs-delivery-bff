@@ -20,6 +20,7 @@ interface NinetyNineFoodWebhookPayload {
 
 interface OrdersControllerLike {
   markDeliveredViaExternalCourier(orderId: string, restaurantId: string): Promise<void>;
+  markOutForDeliveryViaExternalCourier(orderId: string, restaurantId: string): Promise<void>;
 }
 
 /** specs/0130-integracao-99-entrega — `plan.md`, "Domain". `180 REASSIGNED` continua `aceito`
@@ -160,6 +161,13 @@ export class NinetyNineFoodWebhookController extends BaseRouter {
       courierName: data.rider_name ?? order.entregaDelivery.courierName,
       courierPhone: data.rider_phone ?? order.entregaDelivery.courierPhone,
     });
+
+    // specs/0270 REQ-1 — mesma regra da Uber (specs/0121 T013): entregador com o pedido (140/150 "a_caminho") ou
+    // entrega concluída (160) leva o pedido sozinho de "Em preparo" para "Saiu para entrega" (no-op em qualquer
+    // outro status). Vem antes do "entregue" abaixo, para que ele também valha se ninguém clicou em "Saiu para entrega".
+    if (status === 'a_caminho' || status === 'entregue') {
+      await this.ordersController.markOutForDeliveryViaExternalCourier(updated.id, updated.restaurantId);
+    }
 
     // REQ-5 — só tenta a transição de status quando a 99Food confirma "FINISH" (160); no-op
     // silencioso se o pedido não estiver num estado que permita ir pra "entregue" (ver docstring

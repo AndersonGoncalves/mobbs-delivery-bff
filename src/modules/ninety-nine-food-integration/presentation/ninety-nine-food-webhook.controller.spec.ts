@@ -40,7 +40,7 @@ describe('NinetyNineFoodWebhookController (specs/0122-integracao-99food REQ-1/RE
     customerRepository?: Partial<ICustomerRepository>;
     orderRepository?: Partial<IOrderRepository>;
     ninetyNineFoodAuthService?: Partial<NinetyNineFoodAuthService>;
-    ordersController?: { markDeliveredViaExternalCourier: jest.Mock };
+    ordersController?: { markDeliveredViaExternalCourier: jest.Mock; markOutForDeliveryViaExternalCourier?: jest.Mock };
   } = {}) {
     const restaurantRepository: Partial<IRestaurantRepository> = {
       findOldestPendingNinetyNineFoodAuthorization: jest.fn().mockResolvedValue(buildRestaurant()),
@@ -62,7 +62,11 @@ describe('NinetyNineFoodWebhookController (specs/0122-integracao-99food REQ-1/RE
       getAuthtokenForNewBinding: jest.fn().mockResolvedValue({ authToken: 'token-novo', tokenExpiresAt: '2026-11-05T00:00:00.000Z' }),
       ...overrides.ninetyNineFoodAuthService,
     };
-    const ordersController = overrides.ordersController ?? { markDeliveredViaExternalCourier: jest.fn().mockResolvedValue(undefined) };
+    const ordersController = {
+      markDeliveredViaExternalCourier: jest.fn().mockResolvedValue(undefined),
+      markOutForDeliveryViaExternalCourier: jest.fn().mockResolvedValue(undefined),
+      ...overrides.ordersController,
+    };
 
     const { application, routes } = buildApp();
     new NinetyNineFoodWebhookController(
@@ -246,6 +250,50 @@ describe('NinetyNineFoodWebhookController (specs/0122-integracao-99food REQ-1/RE
       await routes['POST /webhooks/99food'].at(-1)!(signedRequest(rawBody), { send });
 
       expect(orderRepository.updateEntregaDelivery).toHaveBeenCalledWith('order-1', expect.objectContaining({ status: 'a_caminho' }));
+      expect(ordersController.markDeliveredViaExternalCourier).not.toHaveBeenCalled();
+    });
+
+    // specs/0270 AC-1 — entregador com o pedido (140/150): "Saiu para entrega" sozinho, como na Uber.
+    it.each([140, 150])('specs/0270 AC-1: delivery_status %i leva o pedido para "Saiu para entrega"', async (deliveryStatus) => {
+      const { ordersController, routes } = setup({
+        orderRepository: { findByNinetyNineFoodOrderId: jest.fn().mockResolvedValue(buildOrderWithEntrega()) },
+      });
+      const rawBody = JSON.stringify({ app_id: '123', type: 'deliveryStatus', timestamp: 1, data: { order_id: 1, delivery_status: deliveryStatus } });
+
+      await routes['POST /webhooks/99food'].at(-1)!(signedRequest(rawBody), { send: jest.fn() });
+
+      expect(ordersController.markOutForDeliveryViaExternalCourier).toHaveBeenCalledWith('order-1', 'restaurant-1');
+      expect(ordersController.markDeliveredViaExternalCourier).not.toHaveBeenCalled();
+    });
+
+    // specs/0270 AC-2 — entrega concluída com o pedido ainda "Em preparo": passa por "Saiu para entrega" ANTES de
+    // "Entregue" (senão a transição para entregue era recusada e o pedido ficava parado em preparo).
+    it('specs/0270 AC-2: delivery_status 160 passa por "Saiu para entrega" antes de "Entregue"', async () => {
+      const calls: string[] = [];
+      const { routes } = setup({
+        orderRepository: { findByNinetyNineFoodOrderId: jest.fn().mockResolvedValue(buildOrderWithEntrega()) },
+        ordersController: {
+          markOutForDeliveryViaExternalCourier: jest.fn(async () => { calls.push('saiuParaEntrega'); }),
+          markDeliveredViaExternalCourier: jest.fn(async () => { calls.push('entregue'); }),
+        },
+      });
+      const rawBody = JSON.stringify({ app_id: '123', type: 'deliveryStatus', timestamp: 1, data: { order_id: 1, delivery_status: 160 } });
+
+      await routes['POST /webhooks/99food'].at(-1)!(signedRequest(rawBody), { send: jest.fn() });
+
+      expect(calls).toEqual(['saiuParaEntrega', 'entregue']);
+    });
+
+    // specs/0270 AC-3 — entregador só aceitou (120/130) ou entrega cancelada (170): o pedido não muda de etapa.
+    it.each([120, 130, 170])('specs/0270 AC-3: delivery_status %i não muda a etapa do pedido', async (deliveryStatus) => {
+      const { ordersController, routes } = setup({
+        orderRepository: { findByNinetyNineFoodOrderId: jest.fn().mockResolvedValue(buildOrderWithEntrega()) },
+      });
+      const rawBody = JSON.stringify({ app_id: '123', type: 'deliveryStatus', timestamp: 1, data: { order_id: 1, delivery_status: deliveryStatus } });
+
+      await routes['POST /webhooks/99food'].at(-1)!(signedRequest(rawBody), { send: jest.fn() });
+
+      expect(ordersController.markOutForDeliveryViaExternalCourier).not.toHaveBeenCalled();
       expect(ordersController.markDeliveredViaExternalCourier).not.toHaveBeenCalled();
     });
 
