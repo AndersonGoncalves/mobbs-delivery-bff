@@ -97,6 +97,8 @@ interface RestaurantLeanDocument {
   orderConfirmedWhatsAppTemplate?: string;
   notifyCustomerOnPixConfirmed?: boolean;
   pixConfirmedWhatsAppTemplate?: string;
+  notifyCustomerOnPixProofRequest?: boolean;
+  pixProofRequestWhatsAppTemplate?: string;
   notifyCustomerOnOrderCreated?: boolean;
   orderReceiptWhatsAppTemplate?: string;
   notifyCustomerOnOrderOutForDelivery?: boolean;
@@ -235,6 +237,8 @@ function toEntity(doc: RestaurantLeanDocument): IRestaurant {
     orderConfirmedWhatsAppTemplate: doc.orderConfirmedWhatsAppTemplate,
     notifyCustomerOnPixConfirmed: doc.notifyCustomerOnPixConfirmed ?? true,
     pixConfirmedWhatsAppTemplate: doc.pixConfirmedWhatsAppTemplate,
+    notifyCustomerOnPixProofRequest: doc.notifyCustomerOnPixProofRequest ?? true,
+    pixProofRequestWhatsAppTemplate: doc.pixProofRequestWhatsAppTemplate,
     notifyCustomerOnOrderCreated: doc.notifyCustomerOnOrderCreated ?? true,
     orderReceiptWhatsAppTemplate: doc.orderReceiptWhatsAppTemplate,
     notifyCustomerOnOrderOutForDelivery: doc.notifyCustomerOnOrderOutForDelivery ?? true,

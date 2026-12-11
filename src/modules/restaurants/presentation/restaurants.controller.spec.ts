@@ -777,6 +777,18 @@ describe('RestaurantsController', () => {
     });
 
     // specs/0069.
+    it('PUT /restaurants/me aceita e persiste notifyCustomerOnPixProofRequest/pixProofRequestWhatsAppTemplate (specs/0288)', async () => {
+      const patch = { notifyCustomerOnPixProofRequest: false, pixProofRequestWhatsAppTemplate: 'Mande o comprovante, {nomeCliente}!' };
+      const { repository, routes } = setup({ updateProfile: jest.fn().mockResolvedValue(buildRestaurant(patch)) });
+      const json = jest.fn();
+
+      await runAuthenticatedChain(routes['PUT /restaurants/me'], { body: patch }, { json });
+
+      expect(repository.updateProfile).toHaveBeenCalledWith('1', patch);
+      expect(json).toHaveBeenCalledWith(200, expect.objectContaining(patch));
+    });
+
+    // specs/0069.
     it('PUT /restaurants/me aceita e persiste notifyCustomerOnOrderCreated/orderReceiptWhatsAppTemplate', async () => {
       const patch = { notifyCustomerOnOrderCreated: false, orderReceiptWhatsAppTemplate: 'Recibo {numeroPedido}' };
       const { repository, routes } = setup({ updateProfile: jest.fn().mockResolvedValue(buildRestaurant(patch)) });
