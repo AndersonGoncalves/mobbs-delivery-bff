@@ -1199,6 +1199,29 @@ describe('OrdersController', () => {
     expect(json).toHaveBeenCalledWith(200, [expect.objectContaining({ id: 'o-1' })]);
   });
 
+  // specs/0292-pedidos-do-cliente-por-restaurante.
+  it('specs/0292 AC-1: GET /orders?restaurantId= lista só os pedidos do cliente naquele restaurante', async () => {
+    const findManyByCustomerAndRestaurant = jest.fn().mockResolvedValue([buildOrder({ id: 'o-pizzaria' })]);
+    const { orderRepository, routes } = setup({ orderRepository: { findManyByCustomerAndRestaurant } });
+    const json = jest.fn();
+
+    await runAuthenticatedChain(routes['GET /orders'], { user: { uid: 'customer-1' }, query: { restaurantId: 'r-1' } }, { json });
+
+    expect(findManyByCustomerAndRestaurant).toHaveBeenCalledWith('customer-1', 'r-1');
+    expect(orderRepository.findManyByCustomer).not.toHaveBeenCalled();
+    expect(json).toHaveBeenCalledWith(200, [expect.objectContaining({ id: 'o-pizzaria' })]);
+  });
+
+  it('specs/0292 AC-2: sem restaurantId (versão antiga do app), lista todos como antes', async () => {
+    const findManyByCustomerAndRestaurant = jest.fn();
+    const { orderRepository, routes } = setup({ orderRepository: { findManyByCustomerAndRestaurant } });
+
+    await runAuthenticatedChain(routes['GET /orders'], { user: { uid: 'customer-1' }, query: { restaurantId: ' ' } }, { json: jest.fn() });
+
+    expect(orderRepository.findManyByCustomer).toHaveBeenCalledWith('customer-1');
+    expect(findManyByCustomerAndRestaurant).not.toHaveBeenCalled();
+  });
+
   it('AC-2: GET /orders/:id retorna o detalhe de um pedido do próprio cliente', async () => {
     const { routes } = setup();
     const json = jest.fn();

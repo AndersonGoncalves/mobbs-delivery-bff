@@ -433,8 +433,14 @@ export class OrdersController extends BaseRouter {
     // REQ-1 (`specs/0006-acompanhamento-pedido`) — pedidos do próprio cliente, mais recente
     // primeiro (`OrderMongooseRepository.findManyByCustomer`); separar em andamento/histórico é
     // responsabilidade da apresentação (app), não do BFF.
+    // specs/0292-pedidos-do-cliente-por-restaurante — com `?restaurantId=`, só os pedidos do cliente
+    // NAQUELE restaurante (a aba Pedidos do app mostra só os da loja em que o cliente está). Sem o
+    // parâmetro, todos, como antes (versões antigas do app ainda abertas no navegador).
     application.get('/orders', firebaseAuthMiddleware, async (req: Request, res: Response) => {
-      const orders = await this.orderRepository.findManyByCustomer(req.user!.uid);
+      const restaurantId = typeof req.query?.restaurantId === 'string' && req.query.restaurantId.trim() ? req.query.restaurantId.trim() : undefined;
+      const orders = restaurantId
+        ? await this.orderRepository.findManyByCustomerAndRestaurant(req.user!.uid, restaurantId)
+        : await this.orderRepository.findManyByCustomer(req.user!.uid);
       res.json(200, orders);
     });
 
