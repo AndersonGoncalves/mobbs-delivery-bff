@@ -1138,7 +1138,18 @@ describe('CatalogController', () => {
       { json },
     );
 
-    expect(productRepository.listByRestaurant).toHaveBeenCalledWith('r-1', { name: 'piz', isAvailable: true });
+    expect(productRepository.listByRestaurant).toHaveBeenCalledWith('r-1', { name: 'piz', isAvailable: true, menu: undefined });
+  });
+
+  it('specs/0294 AC-2: GET /restaurants/me/products repassa o filtro de cardápio; valor inválido é recusado', async () => {
+    const { productRepository, routes } = setup();
+
+    await runOperatorChain(routes['GET /restaurants/me/products'], { restaurantId: 'r-1', query: { menu: 'salao' } }, { json: jest.fn() });
+
+    expect(productRepository.listByRestaurant).toHaveBeenCalledWith('r-1', { name: undefined, isAvailable: undefined, menu: 'salao' });
+    await expect(
+      runOperatorChain(routes['GET /restaurants/me/products'], { restaurantId: 'r-1', query: { menu: 'outro' } }, { json: jest.fn() }),
+    ).rejects.toMatchObject({ statusCode: 400 });
   });
 
   // Achado da auditoria pré-produção (31/10/2026) — "listas carregam tudo de uma vez;
@@ -1171,7 +1182,7 @@ describe('CatalogController', () => {
     expect(productRepository.listByRestaurant).not.toHaveBeenCalled();
     expect(productRepository.listByRestaurantPage).toHaveBeenCalledWith(
       'r-1',
-      { name: 'piz', isAvailable: undefined },
+      { name: 'piz', isAvailable: undefined, menu: undefined },
       { skip: 40, limit: 20 },
     );
     expect(header).toHaveBeenCalledWith('X-Total-Count', '142');
