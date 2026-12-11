@@ -119,7 +119,8 @@ export class TotemController extends BaseRouter {
         this.productRepository.listByRestaurant(req.restaurantId!),
       ]);
 
-      const visibleProducts = products.filter((product) => hasStock(product, stockControlEnabled));
+      // specs/0287 REQ-6 — o totem é o cliente no salão: segue "Cardápio do salão".
+      const visibleProducts = products.filter((product) => product.showInTableMenu !== false && hasStock(product, stockControlEnabled));
       const productsByCategory = new Map<string, typeof visibleProducts>();
       for (const product of visibleProducts) {
         const list = productsByCategory.get(product.menuCategoryId) ?? [];
@@ -292,7 +293,7 @@ export class TotemController extends BaseRouter {
       products.filter((product) => product !== null && product.restaurantId === restaurantId).map((product) => [product.id, product]),
     );
 
-    assertOrderItemsAvailable(items, productsById);
+    assertOrderItemsAvailable(items, productsById, 'salao');
 
     const mismatches = findOrderItemPriceMismatches(items, productsById);
     if (mismatches.length > 0) {

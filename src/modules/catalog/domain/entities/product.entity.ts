@@ -186,6 +186,12 @@ export interface IProduct {
   /** specs/0116-ajustes-cadastro-produto REQ-8/REQ-9 — "este item é bebida alcoólica"; quando
    * `true`, o app cliente mostra a etiqueta "+18" no card do cardápio e no detalhe do produto. */
   isAlcoholic: boolean;
+  /** specs/0287 REQ-1/REQ-6 — aparece nos cardápios do salão (QR Code de mesa, PDF do cardápio e totem);
+   * default `true`. Não afeta o app de delivery, PDV nem comanda/garçom. */
+  showInTableMenu: boolean;
+  /** specs/0287 REQ-4 — aparece no cardápio de delivery do app (cardápio, Destaques, Mais pedidos, Peça também);
+   * default `true`. Não afeta salão, PDV nem comanda/garçom. */
+  showInDeliveryMenu: boolean;
   /** specs/0116-ajustes-cadastro-produto REQ-10/REQ-11/REQ-12 — janela de horário do dia em que
    * o produto fica visível (`HH:mm`, mesmo formato de `IBusinessHours.openTime`/`closeTime`);
    * só vale quando os DOIS estão presentes (REQ-12: um só preenchido = sem restrição). Sem

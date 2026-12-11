@@ -61,6 +61,8 @@ function toProductLight(doc: ProductLightLeanDocument, promotionPercentageByProd
     // `.select()` abaixo de propósito — são só de retaguarda, não precisam trafegar pro app.
     activeDays: doc.activeDays,
     isAlcoholic: doc.isAlcoholic ?? false,
+    showInTableMenu: doc.showInTableMenu ?? true,
+    showInDeliveryMenu: doc.showInDeliveryMenu ?? true,
     scheduleStartTime: doc.scheduleStartTime,
     scheduleEndTime: doc.scheduleEndTime,
     // specs/0117-vitrine-manual-e-ajustes-formularios — "Mais pedido"/"Peça também" não dependem
@@ -93,7 +95,7 @@ export class MenuCategoryMongooseRepository implements IMenuCategoryRepository {
       ProductModel.find({ restaurantId })
         .select(
           'restaurantId menuCategoryId name description imageUrl price isAvailable isFeatured featuredOrder tracksStock stockQuantity minimumStockAlert additionalGroups ' +
-            'activeDays isAlcoholic scheduleStartTime scheduleEndTime',
+            'activeDays isAlcoholic scheduleStartTime scheduleEndTime showInTableMenu showInDeliveryMenu',
         )
         .lean<ProductLightLeanDocument[]>(),
       this.promotionRepository.findActiveByRestaurantId(restaurantId),

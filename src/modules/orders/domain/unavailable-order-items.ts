@@ -8,11 +8,15 @@ import { IOrderItem } from './entities/order.entity';
  * entrar na sacola. Só para pedido feito pelo próprio cliente (app e totem); `productsById` tem só
  * produtos do restaurante do pedido (ausente do mapa é tratado pela conferência de preço).
  */
-export function assertOrderItemsAvailable(items: IOrderItem[], productsById: Map<string, IProduct>): void {
+export function assertOrderItemsAvailable(items: IOrderItem[], productsById: Map<string, IProduct>, channel?: 'delivery' | 'salao'): void {
   const names = new Set<string>();
   for (const item of items) {
     const product = productsById.get(item.productId);
-    if (product?.isAvailable === false) names.add(product.name);
+    if (!product) continue;
+    // specs/0287 REQ-7 — app (delivery/retirada) respeita "Cardápio de delivery"; totem respeita "Cardápio do salão".
+    const hiddenInChannel =
+      (channel === 'delivery' && product.showInDeliveryMenu === false) || (channel === 'salao' && product.showInTableMenu === false);
+    if (product.isAvailable === false || hiddenInChannel) names.add(product.name);
   }
   if (names.size === 0) return;
   const list = [...names].join(', ');

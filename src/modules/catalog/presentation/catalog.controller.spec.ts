@@ -73,6 +73,8 @@ function buildProduct(overrides: Record<string, unknown> = {}) {
     featuredOrder: 0,
     availableAsAdditional: false,
     isAlcoholic: false,
+    showInTableMenu: true,
+    showInDeliveryMenu: true,
     isBestSeller: false,
     bestSellerOrder: 0,
     isSuggestedInCart: false,
@@ -1454,6 +1456,18 @@ describe('CatalogController', () => {
     ]);
   });
 
+  // specs/0287 AC-5 — Destaques/Mais pedidos/Peça também são só do app de delivery.
+  it('specs/0287 AC-5: Destaques não devolve produto fora do cardápio de delivery', async () => {
+    const visible = buildProduct({ id: 'p-1' });
+    const hidden = buildProduct({ id: 'p-2', showInDeliveryMenu: false });
+    const { routes } = setup({ productRepository: { getFeatured: jest.fn().mockResolvedValue([visible, hidden]) } });
+    const json = jest.fn();
+
+    await runAuthenticatedChain(routes['GET /restaurants/:id/featured-products'], { params: { id: 'r-1' } }, { json });
+
+    expect(json.mock.calls[0][1].map((product: { id: string }) => product.id)).toEqual(['p-1']);
+  });
+
   // specs/0033-ajustes-carrinho-enderecos-adicionais-pedidos-login — endpoint leve dedicado a
   // "Destaques", reaproveitado pela seção "Peça também" do Carrinho.
   it('GET /restaurants/:id/featured-products devolve os produtos em destaque já na ordem do repositório', async () => {
@@ -1634,6 +1648,24 @@ describe('CatalogController', () => {
       await routes['GET /restaurants/resolve/:slug/table-menu'][0]({ params: { slug: 'pizzaria-teste' } }, { json });
 
       expect(json.mock.calls[0][1].categories.map((category: { name: string }) => category.name)).toEqual(['Marmitas']);
+    });
+
+    it('specs/0287 AC-2: produto com "Mostrar no cardápio de mesa" desligado não aparece (e a categoria que fica vazia some)', async () => {
+      const mixed = {
+        id: 'c-1', restaurantId: 'r-1', name: 'Bolos', sortOrder: 0, isActive: true,
+        products: [buildProduct({ id: 'p-1', name: 'Bolo de cenoura', isAvailable: true }), buildProduct({ id: 'p-2', name: 'Kit delivery', isAvailable: true, showInTableMenu: false })],
+      };
+      const onlyHidden = { id: 'c-2', restaurantId: 'r-1', name: 'Combos delivery', sortOrder: 1, isActive: true, products: [buildProduct({ id: 'p-3', name: 'Combo', isAvailable: true, showInTableMenu: false })] };
+      const { routes } = setup({
+        menuCategoryRepository: { listByRestaurant: jest.fn().mockResolvedValue([mixed, onlyHidden]) },
+      });
+      const json = jest.fn();
+
+      await routes['GET /restaurants/resolve/:slug/table-menu'][0]({ params: { slug: 'pizzaria-teste' } }, { json });
+
+      const categories = json.mock.calls[0][1].categories as Array<{ name: string; products: Array<{ name: string }> }>;
+      expect(categories.map((category) => category.name)).toEqual(['Bolos']);
+      expect(categories[0].products.map((product) => product.name)).toEqual(['Bolo de cenoura']);
     });
 
     it('não expõe campos sensíveis (custo/estoque interno) do produto', async () => {

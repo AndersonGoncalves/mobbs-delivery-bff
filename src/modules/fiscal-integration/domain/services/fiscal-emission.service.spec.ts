@@ -45,6 +45,8 @@ function buildProduct(overrides: Partial<IProduct> = {}): IProduct {
     tracksStock: false,
     activeDays: [],
     isAlcoholic: false,
+    showInTableMenu: true,
+    showInDeliveryMenu: true,
     isBestSeller: false,
     bestSellerOrder: 0,
     isSuggestedInCart: false,

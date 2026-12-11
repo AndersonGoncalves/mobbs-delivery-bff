@@ -88,6 +88,9 @@ const productSchema = new Schema(
     unit: { type: String, enum: ['UN', 'KG', 'L', 'CX', 'PC', 'M'], required: true, default: 'UN' },
     activeDays: { type: [String], default: [] },
     isAlcoholic: { type: Boolean, required: true, default: false },
+    // specs/0287 REQ-1 — produto antigo sem o campo é lido como `true` (`?? true` nos repositórios).
+    showInTableMenu: { type: Boolean, required: true, default: true },
+    showInDeliveryMenu: { type: Boolean, required: true, default: true },
     scheduleStartTime: { type: String },
     scheduleEndTime: { type: String },
     // specs/0117-vitrine-manual-e-ajustes-formularios — mesmo padrão de isFeatured/featuredOrder.
