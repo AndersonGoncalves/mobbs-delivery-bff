@@ -529,6 +529,24 @@ describe('ProductMongooseRepository.listByRestaurantPage (achado de auditoria 20
 
     expect(findSpy).toHaveBeenCalledWith({ restaurantId: 'r-1', name: { $regex: 'Pizza', $options: 'i' }, isAvailable: true });
   });
+
+  // specs/0294-filtro-cardapio-lista-produtos.
+  it.each([
+    ['delivery', { showInDeliveryMenu: { $ne: false } }],
+    ['salao', { showInTableMenu: { $ne: false } }],
+  ] as const)('specs/0294 AC-1: filtro de cardápio "%s" (produto antigo sem o campo conta como ligado)', async (menu, expected) => {
+    const leanMock = jest.fn().mockResolvedValue([]);
+    const limitMock = jest.fn().mockReturnValue({ lean: leanMock });
+    const skipMock = jest.fn().mockReturnValue({ limit: limitMock });
+    const sortMock = jest.fn().mockReturnValue({ skip: skipMock });
+    const findSpy = jest.spyOn(ProductModel, 'find').mockReturnValue({ sort: sortMock } as never);
+    jest.spyOn(ProductModel, 'countDocuments').mockResolvedValue(0);
+    const repository = new ProductMongooseRepository({} as IPromotionRepository);
+
+    await repository.listByRestaurantPage('r-1', { isAvailable: true, menu }, { skip: 0, limit: 25 });
+
+    expect(findSpy).toHaveBeenCalledWith({ restaurantId: 'r-1', isAvailable: true, ...expected });
+  });
 });
 
 // specs/0207-dados-fiscais-cadastro REQ-9/AC-5 — produto gravado antes desta spec (sem `unit` no

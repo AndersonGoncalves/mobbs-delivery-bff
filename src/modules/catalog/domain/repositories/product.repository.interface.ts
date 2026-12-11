@@ -56,6 +56,9 @@ export interface IAffectedProduct {
 export interface IProductListFilters {
   name?: string;
   isAvailable?: boolean;
+  /** specs/0294-filtro-cardapio-lista-produtos — só os produtos daquele cardápio (switch ligado; produto antigo
+   * sem o campo conta como ligado). Ausente = todos. */
+  menu?: 'delivery' | 'salao';
 }
 
 export interface IProductRepository {

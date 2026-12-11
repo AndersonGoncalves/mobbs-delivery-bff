@@ -216,5 +216,7 @@ export const listProductsQuerySchema = z
   .object({
     name: z.string().min(1).optional(),
     isAvailable: z.enum(['true', 'false']).optional(),
+    // specs/0294-filtro-cardapio-lista-produtos.
+    menu: z.enum(['delivery', 'salao']).optional(),
   })
   .merge(paginationQuerySchema);

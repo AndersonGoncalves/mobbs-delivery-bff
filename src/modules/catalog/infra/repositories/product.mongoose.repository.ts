@@ -47,6 +47,9 @@ function buildListQuery(restaurantId: string, filters?: IProductListFilters): Re
   const query: Record<string, unknown> = { restaurantId };
   if (filters?.name) query.name = { $regex: escapeRegex(filters.name), $options: 'i' };
   if (filters?.isAvailable !== undefined) query.isAvailable = filters.isAvailable;
+  // specs/0294 — `$ne: false`: documento antigo sem o campo conta como ligado (mesmo default da leitura).
+  if (filters?.menu === 'delivery') query.showInDeliveryMenu = { $ne: false };
+  if (filters?.menu === 'salao') query.showInTableMenu = { $ne: false };
   return query;
 }
 

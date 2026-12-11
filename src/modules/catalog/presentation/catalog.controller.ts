@@ -350,7 +350,7 @@ export class CatalogController extends BaseRouter {
     // continua sendo só o array — contrato igual nos dois casos).
     application.get('/restaurants/me/products', ...catalogReadWithWaiterAuthenticated, async (req: Request, res: Response) => {
       const query = parseBody(listProductsQuerySchema, req.query ?? {});
-      const filters = { name: query.name, isAvailable: query.isAvailable === undefined ? undefined : query.isAvailable === 'true' };
+      const filters = { name: query.name, isAvailable: query.isAvailable === undefined ? undefined : query.isAvailable === 'true', menu: query.menu };
       const pagination = resolvePagination(query);
       if (!pagination) {
         res.json(200, await this.withOriginalImages(req.restaurantId!, await this.productRepository.listByRestaurant(req.restaurantId!, filters)));
