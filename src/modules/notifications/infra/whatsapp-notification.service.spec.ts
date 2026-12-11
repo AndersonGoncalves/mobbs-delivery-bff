@@ -32,7 +32,7 @@ describe('WhatsAppNotificationService', () => {
     overrides: {
       customer?: { id: string; name: string; phone?: string } | null;
       restaurant?:
-        | { id: string; name: string; slug: string; whatsappConnected: boolean; notifyCustomerOnOrderConfirmed?: boolean; orderConfirmedWhatsAppTemplate?: string; notifyCustomerOnPixConfirmed?: boolean; pixConfirmedWhatsAppTemplate?: string; notifyCustomerOnOrderCreated?: boolean; orderReceiptWhatsAppTemplate?: string; notifyCustomerOnOrderOutForDelivery?: boolean; orderOutForDeliveryWhatsAppTemplate?: string; notifyCustomerOnOrderPreparing?: boolean; orderPreparingWhatsAppTemplate?: string; notifyCustomerOnOrderCancelled?: boolean; orderCancelledWhatsAppTemplate?: string; notifyCustomerOnOrderDelivered?: boolean; orderDeliveredWhatsAppTemplate?: string; pixKey?: string }
+        | { id: string; name: string; slug: string; whatsappConnected: boolean; notifyCustomerOnOrderConfirmed?: boolean; orderConfirmedWhatsAppTemplate?: string; notifyCustomerOnPixConfirmed?: boolean; pixConfirmedWhatsAppTemplate?: string; notifyCustomerOnPixProofRequest?: boolean; pixProofRequestWhatsAppTemplate?: string; notifyCustomerOnOrderCreated?: boolean; orderReceiptWhatsAppTemplate?: string; notifyCustomerOnOrderOutForDelivery?: boolean; orderOutForDeliveryWhatsAppTemplate?: string; notifyCustomerOnOrderPreparing?: boolean; orderPreparingWhatsAppTemplate?: string; notifyCustomerOnOrderCancelled?: boolean; orderCancelledWhatsAppTemplate?: string; notifyCustomerOnOrderDelivered?: boolean; orderDeliveredWhatsAppTemplate?: string; pixKey?: string }
         | null;
       payment?: Partial<IPayment> | null;
     } = {},
@@ -195,7 +195,8 @@ describe('WhatsAppNotificationService', () => {
       await service.sendOrderReceipt(buildOrder({ paymentMethod: 'pix' }));
 
       const calls = (whatsAppConnectionService.sendMessage as jest.Mock).mock.calls as [string, string, string][];
-      expect(calls).toHaveLength(2);
+      // 3ª = pedido de comprovante (specs/0288), só na chave manual.
+      expect(calls).toHaveLength(3);
       expect(calls[0][2]).toContain('*Pedido #123*');
       expect(calls[1]).toEqual(['r-1', '11999999999', expect.stringMatching(/^000201.*br\.gov\.bcb\.pix.*[0-9A-F]{4}$/)]);
       // Só o código: uma linha, sem texto em volta (o BR Code em si pode ter espaços, ex.: nome do beneficiário).
@@ -230,7 +231,64 @@ describe('WhatsAppNotificationService', () => {
 
       await expect(service.sendOrderReceipt(buildOrder({ paymentMethod: 'pix' }))).resolves.toBeUndefined();
 
+      // recibo + código (falhou) + comprovante (specs/0288 — segue mesmo com a falha do código).
+      expect(whatsAppConnectionService.sendMessage).toHaveBeenCalledTimes(3);
+    });
+
+    // specs/0288-whatsapp-pedir-comprovante-pix.
+    const PROOF_TEXT =
+      '⚠️ Após pagar, envie o comprovante do Pix aqui nesta conversa. Seu pedido só será liberado depois da conferência do pagamento.';
+
+    it('specs/0288 AC-1: Pix pela chave manual manda o pedido de comprovante DEPOIS do código, com o texto padrão', async () => {
+      const { service, whatsAppConnectionService } = setup({
+        restaurant: { id: 'r-1', name: 'Prime Pizza', slug: 'primepizza', whatsappConnected: true, pixKey: '81507020325' },
+      });
+
+      await service.sendOrderReceipt(buildOrder({ paymentMethod: 'pix' }));
+
+      const calls = (whatsAppConnectionService.sendMessage as jest.Mock).mock.calls as [string, string, string][];
+      expect(calls).toHaveLength(3);
+      expect(calls[1][2]).toMatch(/^000201/);
+      expect(calls[2]).toEqual(['r-1', '11999999999', PROOF_TEXT]);
+    });
+
+    it('specs/0288 AC-2: Pix do Mercado Pago (cobrança do provedor) não pede comprovante', async () => {
+      const { service, whatsAppConnectionService } = setup({
+        restaurant: { id: 'r-1', name: 'Prime Pizza', slug: 'primepizza', whatsappConnected: true, pixKey: '81507020325' },
+        payment: { method: 'pix', status: 'pendente', provider: 'mercadopago', pixPayload: '00020101...copia-e-cola-mp' },
+      });
+
+      await service.sendOrderReceipt(buildOrder({ paymentMethod: 'pix' }));
+
       expect(whatsAppConnectionService.sendMessage).toHaveBeenCalledTimes(2);
+    });
+
+    it('specs/0288 AC-3: com o envio desligado, não pede comprovante', async () => {
+      const { service, whatsAppConnectionService } = setup({
+        restaurant: { id: 'r-1', name: 'Prime Pizza', slug: 'primepizza', whatsappConnected: true, pixKey: '81507020325', notifyCustomerOnPixProofRequest: false },
+      });
+
+      await service.sendOrderReceipt(buildOrder({ paymentMethod: 'pix' }));
+
+      expect(whatsAppConnectionService.sendMessage).toHaveBeenCalledTimes(2);
+    });
+
+    it('specs/0288 AC-4: usa o template do restaurante, com placeholders', async () => {
+      const { service, whatsAppConnectionService } = setup({
+        restaurant: {
+          id: 'r-1',
+          name: 'Prime Pizza',
+          slug: 'primepizza',
+          whatsappConnected: true,
+          pixKey: '81507020325',
+          pixProofRequestWhatsAppTemplate: 'Mande o comprovante do pedido #{numeroPedido}, {nomeCliente}!',
+        },
+      });
+
+      await service.sendOrderReceipt(buildOrder({ paymentMethod: 'pix' }));
+
+      const calls = (whatsAppConnectionService.sendMessage as jest.Mock).mock.calls as [string, string, string][];
+      expect(calls[2][2]).toBe('Mande o comprovante do pedido #123, Ana!');
     });
 
     it('specs/0073: recibo desligado não manda nem o recibo nem o código', async () => {

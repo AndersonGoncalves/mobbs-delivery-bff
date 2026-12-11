@@ -7,6 +7,7 @@ import { IRestaurantRepository } from '../../restaurants/domain/repositories/res
 import { IWhatsAppConnectionService } from '../../whatsapp-connection/domain/services/i-whatsapp-connection.service';
 import { buildOrderReceiptMessage } from '../domain/order-receipt-message-builder';
 import { buildPaymentConfirmedMessage } from '../domain/payment-confirmed-message-builder';
+import { buildPixProofRequestMessage } from '../domain/pix-proof-request-message-builder';
 import { buildOrderStatusMessage } from '../domain/order-status-message-templates';
 import { IWhatsAppNotificationService } from '../domain/services/i-whatsapp-notification.service';
 
@@ -37,14 +38,21 @@ export class WhatsAppNotificationService implements IWhatsAppNotificationService
    * quando existir, o mesmo que o app mostra (`GET /orders/:id`); senão, o da chave manual. Antes
    * mandava sempre o da chave manual, que não confirma sozinho. */
   private async resolvePixCode(restaurant: IRestaurant, order: IOrder): Promise<string | undefined> {
+    return (await this.resolvePix(restaurant, order))?.code;
+  }
+
+  /** Igual a `resolvePixCode`, mas diz também se o código é da chave manual (`manual: true`) —
+   * specs/0288: só esse precisa de comprovante, o do provedor confirma sozinho. */
+  private async resolvePix(restaurant: IRestaurant, order: IOrder): Promise<{ code: string; manual: boolean } | undefined> {
     if (order.paymentMethod !== 'pix') return undefined;
     try {
       const payment = await this.paymentRepository?.findByOrderId(order.id);
-      if (payment?.pixPayload) return payment.pixPayload;
+      if (payment?.pixPayload) return { code: payment.pixPayload, manual: false };
     } catch (error) {
       console.error(`[whatsapp] pedido ${order.id}: falha lendo o pagamento, usando a chave Pix manual:`, error);
     }
-    return buildOrderPixCode(restaurant, order);
+    const code = buildOrderPixCode(restaurant, order);
+    return code ? { code, manual: true } : undefined;
   }
 
   async sendOrderReceipt(order: IOrder, cardBrand?: string): Promise<void> {
@@ -61,7 +69,8 @@ export class WhatsAppNotificationService implements IWhatsAppNotificationService
       // specs/0069 — `=== false` (não `!`): documento antigo sem o campo conta como ligado.
       if (restaurant!.notifyCustomerOnOrderCreated === false) return;
 
-      const pixCode = await this.resolvePixCode(restaurant!, order);
+      const pix = await this.resolvePix(restaurant!, order);
+      const pixCode = pix?.code;
       const message = buildOrderReceiptMessage({
         restaurant: {
           slug: restaurant!.slug,
@@ -83,6 +92,25 @@ export class WhatsAppNotificationService implements IWhatsAppNotificationService
           await this.whatsAppConnectionService.sendMessage(restaurant!.id, customer!.phone!, pixCode);
         } catch (error) {
           console.error(`[whatsapp] falha ao enviar o Pix copia e cola do pedido ${order.id}:`, error);
+        }
+      }
+
+      // specs/0288 REQ-1 — Pix pela chave manual: 3ª mensagem pedindo o comprovante, DEPOIS do
+      // código (a última coisa que o cliente lê é o que fazer ao terminar de pagar). O Pix do
+      // provedor (Mercado Pago) confirma sozinho e não recebe esse aviso. `=== false`: documento
+      // antigo sem o campo conta como ligado. Falha aqui não desfaz as mensagens já enviadas.
+      if (pix?.manual && restaurant!.notifyCustomerOnPixProofRequest !== false) {
+        try {
+          const proofMessage = buildPixProofRequestMessage({
+            template: restaurant!.pixProofRequestWhatsAppTemplate,
+            order,
+            customerName: customer!.name,
+            customerPhone: customer!.phone,
+            restaurantSlug: restaurant!.slug,
+          });
+          await this.whatsAppConnectionService.sendMessage(restaurant!.id, customer!.phone!, proofMessage);
+        } catch (error) {
+          console.error(`[whatsapp] falha ao enviar o pedido de comprovante Pix do pedido ${order.id}:`, error);
         }
       }
     } catch (error) {

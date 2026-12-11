@@ -307,6 +307,11 @@ export interface IRestaurant {
   notifyCustomerOnPixConfirmed: boolean;
   /** specs/0064 — template dessa mensagem; `undefined` usa `DEFAULT_PIX_CONFIRMED_TEMPLATE`. */
   pixConfirmedWhatsAppTemplate?: string;
+  /** specs/0288-whatsapp-pedir-comprovante-pix — liga/desliga a mensagem pedindo o comprovante,
+   * enviada depois do copia e cola do Pix pela chave manual. */
+  notifyCustomerOnPixProofRequest: boolean;
+  /** specs/0288 — template dessa mensagem; `undefined` usa `DEFAULT_PIX_PROOF_REQUEST_TEMPLATE`. */
+  pixProofRequestWhatsAppTemplate?: string;
   /** specs/0069 — liga/desliga o recibo de WhatsApp enviado ao cliente quando ele faz o pedido. */
   notifyCustomerOnOrderCreated: boolean;
   /** specs/0069 — template do recibo; `undefined` usa `DEFAULT_ORDER_RECEIPT_TEMPLATE`. */

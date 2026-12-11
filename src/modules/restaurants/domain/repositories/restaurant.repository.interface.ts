@@ -53,6 +53,8 @@ export type RestaurantProfileUpdate = Partial<
     | 'orderConfirmedWhatsAppTemplate'
     | 'notifyCustomerOnPixConfirmed'
     | 'pixConfirmedWhatsAppTemplate'
+    | 'notifyCustomerOnPixProofRequest'
+    | 'pixProofRequestWhatsAppTemplate'
     | 'notifyCustomerOnOrderCreated'
     | 'orderReceiptWhatsAppTemplate'
     | 'notifyCustomerOnOrderOutForDelivery'

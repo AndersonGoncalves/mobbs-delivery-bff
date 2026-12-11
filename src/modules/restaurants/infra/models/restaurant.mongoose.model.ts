@@ -324,6 +324,9 @@ const restaurantSchema = new Schema(
     // specs/0064-notificacao-whatsapp-pix-confirmado.
     notifyCustomerOnPixConfirmed: { type: Boolean, required: true, default: true },
     pixConfirmedWhatsAppTemplate: { type: String },
+    // specs/0288-whatsapp-pedir-comprovante-pix.
+    notifyCustomerOnPixProofRequest: { type: Boolean, required: true, default: true },
+    pixProofRequestWhatsAppTemplate: { type: String },
     // specs/0069.
     notifyCustomerOnOrderCreated: { type: Boolean, required: true, default: true },
     orderReceiptWhatsAppTemplate: { type: String },
