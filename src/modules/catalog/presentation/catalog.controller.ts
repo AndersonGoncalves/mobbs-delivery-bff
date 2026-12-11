@@ -163,7 +163,8 @@ export class CatalogController extends BaseRouter {
       firebaseAuthMiddleware,
       async (req: Request, res: Response) => {
         const products = await this.productRepository.getBestSellers(req.params.id);
-        const filtered = await this.filterPublicProducts(req.params.id, products);
+        // specs/0287 REQ-5 — listas só do app de delivery: fora quem não aparece no cardápio de delivery.
+        const filtered = await this.filterPublicProducts(req.params.id, products.filter((product) => product.showInDeliveryMenu !== false));
         res.json(200, filtered.map((product) => ({ ...toPublicProduct(product), hasAdditionalGroups: product.additionalGroups.length > 0, hasPricedAdditionals: hasPricedAdditionals(product.additionalGroups) })));
       },
     );
@@ -177,7 +178,8 @@ export class CatalogController extends BaseRouter {
       firebaseAuthMiddleware,
       async (req: Request, res: Response) => {
         const products = await this.productRepository.getCartSuggestions(req.params.id);
-        const filtered = await this.filterPublicProducts(req.params.id, products);
+        // specs/0287 REQ-5 — listas só do app de delivery: fora quem não aparece no cardápio de delivery.
+        const filtered = await this.filterPublicProducts(req.params.id, products.filter((product) => product.showInDeliveryMenu !== false));
         res.json(200, filtered.map((product) => ({ ...toPublicProduct(product), hasAdditionalGroups: product.additionalGroups.length > 0, hasPricedAdditionals: hasPricedAdditionals(product.additionalGroups) })));
       },
     );
@@ -190,7 +192,8 @@ export class CatalogController extends BaseRouter {
       firebaseAuthMiddleware,
       async (req: Request, res: Response) => {
         const products = await this.productRepository.getFeatured(req.params.id);
-        const filtered = await this.filterPublicProducts(req.params.id, products);
+        // specs/0287 REQ-5 — listas só do app de delivery: fora quem não aparece no cardápio de delivery.
+        const filtered = await this.filterPublicProducts(req.params.id, products.filter((product) => product.showInDeliveryMenu !== false));
         res.json(200, filtered.map((product) => ({ ...toPublicProduct(product), hasAdditionalGroups: product.additionalGroups.length > 0, hasPricedAdditionals: hasPricedAdditionals(product.additionalGroups) })));
       },
     );
@@ -235,7 +238,8 @@ export class CatalogController extends BaseRouter {
           id: category.id,
           name: category.name,
           products: category.products
-            .filter((product) => product.isAvailable)
+            // specs/0287 REQ-2 — produto marcado para não aparecer no cardápio de mesa fica de fora.
+            .filter((product) => product.isAvailable && product.showInTableMenu !== false)
             .map(({ id, name, description, price, imageUrl }) => ({ id, name, description, price, imageUrl })),
         }))
         // specs/0256 REQ-2 — categoria sem nenhum produto disponível não aparece no cardápio da mesa.

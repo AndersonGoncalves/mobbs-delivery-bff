@@ -188,6 +188,25 @@ describe('TotemController (specs/0155-app-totem-autoatendimento)', () => {
       expect(body[0].products[0].additionalGroups).toEqual(products[0].additionalGroups);
     });
 
+    // specs/0287 AC-7 — o totem segue "Cardápio do salão".
+    it('specs/0287 AC-7: esconde produto fora do cardápio do salão', async () => {
+      const categories = [{ id: 'cat-1', name: 'Pizzas', isActive: true, sortOrder: 0 }];
+      const products = [
+        { id: 'p-1', menuCategoryId: 'cat-1', name: 'No salão', price: 25, isAvailable: true, additionalGroups: [] },
+        { id: 'p-2', menuCategoryId: 'cat-1', name: 'Só delivery', price: 25, isAvailable: true, additionalGroups: [], showInTableMenu: false },
+      ];
+      const { routes } = buildController({
+        menuCategoryRepository: { listByRestaurant: jest.fn().mockResolvedValue(categories) },
+        productRepository: { listByRestaurant: jest.fn().mockResolvedValue(products) },
+      });
+      const json = jest.fn();
+
+      await runTotemChain(routes['GET /restaurants/me/totem/menu-categories'], { restaurantId: 'r-1' }, { json });
+
+      const [, body] = json.mock.calls[0];
+      expect(body[0].products.map((product: { name: string }) => product.name)).toEqual(['No salão']);
+    });
+
     it('esconde produto sem saldo quando o restaurante tem controle de estoque ligado', async () => {
       const categories = [{ id: 'cat-1', name: 'Pizzas', isActive: true, sortOrder: 0 }];
       const products = [

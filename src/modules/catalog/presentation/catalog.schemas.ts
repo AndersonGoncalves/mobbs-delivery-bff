@@ -175,6 +175,10 @@ const productSchemaShape = {
   unit: z.enum(['UN', 'KG', 'L', 'CX', 'PC', 'M']).default('UN'),
   activeDays: z.array(dayOfWeekSchema).optional(),
   isAlcoholic: z.boolean().default(false),
+  // specs/0287 REQ-1 — cardápio do salão (QR Code, PDF e totem).
+  showInTableMenu: z.boolean().default(true),
+  // specs/0287 REQ-4 — cardápio de delivery do app.
+  showInDeliveryMenu: z.boolean().default(true),
   scheduleStartTime: z.string().regex(/^\d{2}:\d{2}$/).optional(),
   scheduleEndTime: z.string().regex(/^\d{2}:\d{2}$/).optional(),
   // specs/0117-vitrine-manual-e-ajustes-formularios REQ-1/REQ-2.

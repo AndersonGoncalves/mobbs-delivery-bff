@@ -22,4 +22,16 @@ describe('assertOrderItemsAvailable (QA B13)', () => {
       'Estes produtos não estão mais disponíveis: Produto a, Produto c. Remova do pedido para continuar.',
     );
   });
+
+  // specs/0287 AC-6 — app respeita "Cardápio de delivery"; totem respeita "Cardápio do salão".
+  it('specs/0287 AC-6: recusa no canal em que o produto está escondido, e só nele', () => {
+    const hidden = new Map([
+      ['d', { id: 'd', name: 'Só salão', isAvailable: true, showInDeliveryMenu: false, showInTableMenu: true } as IProduct],
+      ['s', { id: 's', name: 'Só delivery', isAvailable: true, showInDeliveryMenu: true, showInTableMenu: false } as IProduct],
+    ]);
+    expect(() => assertOrderItemsAvailable([item('d')], hidden, 'delivery')).toThrow('Só salão não está mais disponível. Remova do pedido para continuar.');
+    expect(() => assertOrderItemsAvailable([item('d')], hidden, 'salao')).not.toThrow();
+    expect(() => assertOrderItemsAvailable([item('s')], hidden, 'salao')).toThrow('Só delivery não está mais disponível. Remova do pedido para continuar.');
+    expect(() => assertOrderItemsAvailable([item('s')], hidden, 'delivery')).not.toThrow();
+  });
 });

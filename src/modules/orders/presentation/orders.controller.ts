@@ -1075,7 +1075,7 @@ export class OrdersController extends BaseRouter {
       products.filter((product) => product !== null && product.restaurantId === restaurantId).map((product) => [product.id, product]),
     );
 
-    assertOrderItemsAvailable(items, productsById);
+    assertOrderItemsAvailable(items, productsById, 'delivery');
 
     const mismatches = findOrderItemPriceMismatches(items, productsById);
     if (mismatches.length > 0) {

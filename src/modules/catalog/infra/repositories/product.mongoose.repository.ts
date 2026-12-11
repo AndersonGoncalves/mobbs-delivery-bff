@@ -83,6 +83,8 @@ function toEntity(doc: ProductLeanDocument): IProduct {
     unit: doc.unit ?? 'UN',
     activeDays: doc.activeDays,
     isAlcoholic: doc.isAlcoholic ?? false,
+    showInTableMenu: doc.showInTableMenu ?? true,
+    showInDeliveryMenu: doc.showInDeliveryMenu ?? true,
     scheduleStartTime: doc.scheduleStartTime,
     scheduleEndTime: doc.scheduleEndTime,
     // specs/0117-vitrine-manual-e-ajustes-formularios.

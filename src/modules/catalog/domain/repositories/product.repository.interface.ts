@@ -31,6 +31,10 @@ export type NewProductInput = {
   unit?: ProductCommercialUnit;
   activeDays?: DayOfWeek[];
   isAlcoholic?: boolean;
+  /** specs/0287 REQ-1 — default `true` quando ausente. */
+  showInTableMenu?: boolean;
+  /** specs/0287 REQ-4 — default `true` quando ausente. */
+  showInDeliveryMenu?: boolean;
   scheduleStartTime?: string;
   scheduleEndTime?: string;
   /** specs/0117-vitrine-manual-e-ajustes-formularios — ver comentários dos mesmos campos em `IProduct`. */

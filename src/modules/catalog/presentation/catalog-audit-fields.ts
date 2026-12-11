@@ -23,6 +23,8 @@ export const PRODUCT_AUDIT_FIELDS: Record<string, AuditFieldSpec> = {
   unit: 'Unidade',
   activeDays: 'Dias ativos',
   isAlcoholic: 'Bebida alcoólica',
+  showInTableMenu: 'Cardápio do salão',
+  showInDeliveryMenu: 'Cardápio de delivery',
   scheduleStartTime: 'Horário inicial',
   scheduleEndTime: 'Horário final',
   kitchenStation: 'Praça de preparo',
