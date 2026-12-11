@@ -106,6 +106,11 @@ const restaurantSchema = new Schema(
     loyaltyRewardValue: { type: Number },
     // specs/0192-ajustes-banner-fidelidade-pix-asaas REQ-4.
     loyaltyMinOrderValue: { type: Number },
+    // specs/0290-cashback-fidelidade-por-produto-categoria.
+    cashbackProductIds: { type: [String], default: undefined },
+    cashbackCategoryIds: { type: [String], default: undefined },
+    loyaltyProductIds: { type: [String], default: undefined },
+    loyaltyCategoryIds: { type: [String], default: undefined },
     deliveryFeeCents: { type: Number, required: true, default: 0 },
     shareMessage: { type: String },
     // specs/0094-mensagem-boas-vindas-home — sem default: ausente/vazio = nenhum card na home.

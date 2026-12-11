@@ -136,6 +136,11 @@ function buildRestaurant(
     loyaltyRewardValue: number;
     // specs/0192-ajustes-banner-fidelidade-pix-asaas.
     loyaltyMinOrderValue: number;
+    // specs/0290-cashback-fidelidade-por-produto-categoria.
+    cashbackProductIds: string[];
+    cashbackCategoryIds: string[];
+    loyaltyProductIds: string[];
+    loyaltyCategoryIds: string[];
     // specs/0090-integracao-ifood.
     ifoodMerchantId: string;
     ifoodClientId: string;
@@ -1192,6 +1197,29 @@ describe('OrdersController', () => {
 
     expect(orderRepository.findManyByCustomer).toHaveBeenCalledWith('customer-1');
     expect(json).toHaveBeenCalledWith(200, [expect.objectContaining({ id: 'o-1' })]);
+  });
+
+  // specs/0292-pedidos-do-cliente-por-restaurante.
+  it('specs/0292 AC-1: GET /orders?restaurantId= lista só os pedidos do cliente naquele restaurante', async () => {
+    const findManyByCustomerAndRestaurant = jest.fn().mockResolvedValue([buildOrder({ id: 'o-pizzaria' })]);
+    const { orderRepository, routes } = setup({ orderRepository: { findManyByCustomerAndRestaurant } });
+    const json = jest.fn();
+
+    await runAuthenticatedChain(routes['GET /orders'], { user: { uid: 'customer-1' }, query: { restaurantId: 'r-1' } }, { json });
+
+    expect(findManyByCustomerAndRestaurant).toHaveBeenCalledWith('customer-1', 'r-1');
+    expect(orderRepository.findManyByCustomer).not.toHaveBeenCalled();
+    expect(json).toHaveBeenCalledWith(200, [expect.objectContaining({ id: 'o-pizzaria' })]);
+  });
+
+  it('specs/0292 AC-2: sem restaurantId (versão antiga do app), lista todos como antes', async () => {
+    const findManyByCustomerAndRestaurant = jest.fn();
+    const { orderRepository, routes } = setup({ orderRepository: { findManyByCustomerAndRestaurant } });
+
+    await runAuthenticatedChain(routes['GET /orders'], { user: { uid: 'customer-1' }, query: { restaurantId: ' ' } }, { json: jest.fn() });
+
+    expect(orderRepository.findManyByCustomer).toHaveBeenCalledWith('customer-1');
+    expect(findManyByCustomerAndRestaurant).not.toHaveBeenCalled();
   });
 
   it('AC-2: GET /orders/:id retorna o detalhe de um pedido do próprio cliente', async () => {
@@ -3902,6 +3930,77 @@ describe('OrdersController', () => {
         await Promise.resolve();
 
         await expect(customerBalanceRepository.getOrCreate('customer-1', 'r-1')).resolves.toMatchObject({ loyaltyStampCount: 3 });
+      });
+    });
+
+    describe('specs/0290-cashback-fidelidade-por-produto-categoria', () => {
+      // Pedido: pizza (p-1, cat-pizzas) R$ 25 + bolo (p-2, cat-bolos) 2 × R$ 10; taxa R$ 5; total R$ 50.
+      const twoItemsOrder = (overrides: Record<string, unknown> = {}) =>
+        buildOrder({
+          status: 'entregue',
+          items: [buildItem(), { id: 'i-2', productId: 'p-2', productName: 'Bolo', quantity: 2, unitPrice: 10, selections: [] }],
+          subtotal: 45,
+          deliveryFee: 5,
+          total: 50,
+          ...overrides,
+        } as never);
+      const catalog = {
+        findManyByIds: jest.fn().mockResolvedValue([
+          { id: 'p-1', restaurantId: 'r-1', menuCategoryId: 'cat-pizzas', price: 25, additionalGroups: [] },
+          { id: 'p-2', restaurantId: 'r-1', menuCategoryId: 'cat-bolos', price: 10, additionalGroups: [] },
+        ]),
+      };
+
+      async function deliver(restaurant: Record<string, unknown>, order: ReturnType<typeof twoItemsOrder>, balance = {}) {
+        const customerBalanceRepository = buildFakeCustomerBalanceRepository(balance);
+        const { routes } = setup({
+          customerBalanceRepository,
+          productRepository: catalog,
+          restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant(restaurant)) },
+          orderRepository: {
+            findById: jest.fn().mockResolvedValue(buildOrder({ status: 'saiuParaEntrega' })),
+            updateStatus: jest.fn().mockResolvedValue(order),
+          },
+        });
+        await runOperatorChain(
+          routes['PATCH /restaurants/me/orders/:id/status'],
+          { restaurantId: 'r-1', params: { id: 'o-1' }, body: { status: 'entregue' } },
+          { json: jest.fn() },
+        );
+        await Promise.resolve();
+        await Promise.resolve();
+        return customerBalanceRepository.getOrCreate('customer-1', 'r-1');
+      }
+
+      it('AC-2: cashback só na categoria Bolos — 10% de R$ 20, sem a pizza nem a taxa', async () => {
+        await expect(deliver({ cashbackPercent: 10, cashbackCategoryIds: ['cat-bolos'] }, twoItemsOrder())).resolves.toMatchObject({ balance: 2 });
+      });
+
+      it('AC-4: cupom abatido proporcionalmente — desconto de R$ 9 em R$ 45 (fator 0,8) → 10% de R$ 16', async () => {
+        await expect(
+          deliver({ cashbackPercent: 10, cashbackProductIds: ['p-2'] }, twoItemsOrder({ discount: 9, total: 41 })),
+        ).resolves.toMatchObject({ balance: 1.6 });
+      });
+
+      it('AC-5: fidelidade só na categoria Bolos — pedido sem bolo não ganha carimbo', async () => {
+        const onlyPizza = twoItemsOrder({ items: [buildItem()], subtotal: 25, total: 30 });
+        await expect(deliver({ loyaltyGoalOrders: 5, loyaltyCategoryIds: ['cat-bolos'] }, onlyPizza, { loyaltyStampCount: 2 })).resolves.toMatchObject({
+          loyaltyStampCount: 2,
+        });
+      });
+
+      it('AC-6: fidelidade restrita — mínimo medido só sobre os itens participantes', async () => {
+        // Pedido de R$ 50, mas os bolos somam R$ 20: abaixo do mínimo de R$ 30 → sem carimbo.
+        await expect(
+          deliver({ loyaltyGoalOrders: 5, loyaltyCategoryIds: ['cat-bolos'], loyaltyMinOrderValue: 30 }, twoItemsOrder(), { loyaltyStampCount: 2 }),
+        ).resolves.toMatchObject({ loyaltyStampCount: 2 });
+        await expect(
+          deliver({ loyaltyGoalOrders: 5, loyaltyCategoryIds: ['cat-bolos'], loyaltyMinOrderValue: 20 }, twoItemsOrder(), { loyaltyStampCount: 2 }),
+        ).resolves.toMatchObject({ loyaltyStampCount: 3 });
+      });
+
+      it('AC-1: sem escolha, cashback sobre o total como antes', async () => {
+        await expect(deliver({ cashbackPercent: 10, cashbackCategoryIds: [], cashbackProductIds: [] }, twoItemsOrder())).resolves.toMatchObject({ balance: 5 });
       });
     });
 

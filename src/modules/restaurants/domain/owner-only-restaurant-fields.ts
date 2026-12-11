@@ -13,6 +13,10 @@ export const OWNER_ONLY_RESTAURANT_FIELDS = [
   'loyaltyGoalOrders',
   'loyaltyRewardValue',
   'loyaltyMinOrderValue',
+  'cashbackProductIds',
+  'cashbackCategoryIds',
+  'loyaltyProductIds',
+  'loyaltyCategoryIds',
   'pixKey',
   'pixKeyType',
   'pixBeneficiaryName',
@@ -26,6 +30,8 @@ const DIGITS_ONLY_FIELDS: ReadonlySet<string> = new Set(['document', 'phone']);
 function normalize(field: string, value: unknown): unknown {
   if (value === undefined || value === null || value === '') return null;
   if (DIGITS_ONLY_FIELDS.has(field)) return String(value).replace(/\D/g, '');
+  // specs/0290 — listas de produtos/categorias comparadas pelo conteúdo (sem ordem); vazia = ausente.
+  if (Array.isArray(value)) return value.length === 0 ? null : [...value].map(String).sort().join('|');
   return value;
 }
 

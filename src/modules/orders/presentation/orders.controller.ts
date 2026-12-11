@@ -1,3 +1,4 @@
+import { computeRewardBase, hasRewardScope } from '../../customer-balance/domain/reward-scope';
 import { isBillingBlocked } from '../../billing/domain/billing';
 import { randomUUID } from 'crypto';
 import { BillingBlockedError } from '../../../shared/http/billing-blocked.error';
@@ -432,8 +433,14 @@ export class OrdersController extends BaseRouter {
     // REQ-1 (`specs/0006-acompanhamento-pedido`) — pedidos do próprio cliente, mais recente
     // primeiro (`OrderMongooseRepository.findManyByCustomer`); separar em andamento/histórico é
     // responsabilidade da apresentação (app), não do BFF.
+    // specs/0292-pedidos-do-cliente-por-restaurante — com `?restaurantId=`, só os pedidos do cliente
+    // NAQUELE restaurante (a aba Pedidos do app mostra só os da loja em que o cliente está). Sem o
+    // parâmetro, todos, como antes (versões antigas do app ainda abertas no navegador).
     application.get('/orders', firebaseAuthMiddleware, async (req: Request, res: Response) => {
-      const orders = await this.orderRepository.findManyByCustomer(req.user!.uid);
+      const restaurantId = typeof req.query?.restaurantId === 'string' && req.query.restaurantId.trim() ? req.query.restaurantId.trim() : undefined;
+      const orders = restaurantId
+        ? await this.orderRepository.findManyByCustomerAndRestaurant(req.user!.uid, restaurantId)
+        : await this.orderRepository.findManyByCustomer(req.user!.uid);
       res.json(200, orders);
     });
 
@@ -1149,21 +1156,34 @@ export class OrdersController extends BaseRouter {
     if (status === 'entregue' && updated.orderType !== 'table' && this.customerBalanceService) {
       try {
         const restaurant = await this.restaurantRepository.findById(updated.restaurantId);
+        // specs/0290-cashback-fidelidade-por-produto-categoria — sem produtos/categorias escolhidos,
+        // a base é `updated.total`, como antes (já líquido do cashback resgatado no mesmo pedido —
+        // `total = subtotal + deliveryFee - discount - cashbackUsed`, specs/0131 REQ-2). Com escolha,
+        // é o valor dos itens participantes, sem taxa de entrega e com desconto/cashback usado
+        // abatidos proporcionalmente; a categoria de cada produto é a de agora.
+        const cashbackScope = { productIds: restaurant?.cashbackProductIds, categoryIds: restaurant?.cashbackCategoryIds };
+        const loyaltyScope = { productIds: restaurant?.loyaltyProductIds, categoryIds: restaurant?.loyaltyCategoryIds };
+        const needsCategories =
+          (!!restaurant?.cashbackPercent && hasRewardScope(cashbackScope)) || (!!restaurant?.loyaltyGoalOrders && hasRewardScope(loyaltyScope));
+        const categoryByProductId = new Map<string, string>();
+        if (needsCategories) {
+          const products = await this.productRepository.findManyByIds([...new Set(updated.items.map((item) => item.productId))]);
+          for (const product of products) categoryByProductId.set(product.id, product.menuCategoryId);
+        }
+        const rewardBase = computeRewardBase(updated, cashbackScope, loyaltyScope, categoryByProductId);
         if (restaurant?.cashbackPercent) {
-          // `updated.total` já é líquido do cashback resgatado no mesmo pedido (`total =
-          // subtotal + deliveryFee - discount - cashbackUsed`) — "sem contar o cashback já
-          // resgatado nesse mesmo pedido" (REQ-2) cai de graça da própria definição de `total`.
-          const cashbackAmount = Math.round((restaurant.cashbackPercent / 100) * updated.total * 100) / 100;
+          const cashbackAmount = Math.round((restaurant.cashbackPercent / 100) * rewardBase.cashbackBase * 100) / 100;
           if (cashbackAmount > 0) {
             await this.customerBalanceService.creditCashback(updated.customerId, updated.restaurantId, cashbackAmount, updated.id);
           }
         }
-        // specs/0192-ajustes-banner-fidelidade-pix-asaas REQ-5/REQ-6 — mesma base de
-        // `updated.total` usada acima pro cashback percentual (já líquida do cashback
-        // resgatado no mesmo pedido); pedido abaixo do mínimo configurado não gera carimbo
-        // nenhum (nem avança nem retrocede o contador atual). Sem mínimo configurado
-        // (ausente/0), `?? 0` preserva o comportamento de antes desta spec: todo pedido conta.
-        const meetsLoyaltyMinOrderValue = updated.total >= (restaurant?.loyaltyMinOrderValue ?? 0);
+        // specs/0192-ajustes-banner-fidelidade-pix-asaas REQ-5/REQ-6 — pedido abaixo do mínimo
+        // configurado não gera carimbo nenhum (nem avança nem retrocede o contador atual). Sem mínimo
+        // configurado (ausente/0), `?? 0` preserva o comportamento de antes: todo pedido conta.
+        // specs/0290 — com produtos/categorias escolhidos, o mínimo é medido sobre os itens
+        // participantes, e pedido sem nenhum item participante não conta.
+        const meetsLoyaltyMinOrderValue =
+          rewardBase.loyaltyHasParticipatingItem && rewardBase.loyaltyBase >= (restaurant?.loyaltyMinOrderValue ?? 0);
         if (restaurant?.loyaltyGoalOrders && meetsLoyaltyMinOrderValue) {
           const stampCount = await this.customerBalanceService.incrementLoyaltyStamp(updated.customerId, updated.restaurantId);
           if (stampCount >= restaurant.loyaltyGoalOrders) {

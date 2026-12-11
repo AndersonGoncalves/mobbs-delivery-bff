@@ -796,7 +796,7 @@ server
       customerBalanceService,
       customerRepository,
     ),
-    new CustomerBalanceController(customerBalanceService, restaurantRepository),
+    new CustomerBalanceController(customerBalanceService, restaurantRepository, productRepository, new MenuCategoryMongooseRepository(promotionRepository)),
     new CustomerPaymentMethodsController(customerRepository, restaurantRepository, orderRepository, restaurantOperatorMiddleware),
     new WhatsAppConnectionController(whatsAppConnectionService, restaurantOperatorMiddleware),
     new AccountsPayableController(accountPayableRepository, cashRegisterRepository, restaurantOperatorMiddleware, new SupplierMongooseRepository()),
