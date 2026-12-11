@@ -47,6 +47,10 @@ interface RestaurantLeanDocument {
   loyaltyGoalOrders?: number;
   loyaltyRewardValue?: number;
   loyaltyMinOrderValue?: number;
+  cashbackProductIds?: string[];
+  cashbackCategoryIds?: string[];
+  loyaltyProductIds?: string[];
+  loyaltyCategoryIds?: string[];
   deliveryFeeCents?: number;
   shareMessage?: string;
   welcomeMessage?: string;
@@ -183,6 +187,10 @@ function toEntity(doc: RestaurantLeanDocument): IRestaurant {
     loyaltyGoalOrders: doc.loyaltyGoalOrders,
     loyaltyRewardValue: doc.loyaltyRewardValue,
     loyaltyMinOrderValue: doc.loyaltyMinOrderValue,
+    cashbackProductIds: doc.cashbackProductIds ?? [],
+    cashbackCategoryIds: doc.cashbackCategoryIds ?? [],
+    loyaltyProductIds: doc.loyaltyProductIds ?? [],
+    loyaltyCategoryIds: doc.loyaltyCategoryIds ?? [],
     deliveryFeeCents: doc.deliveryFeeCents ?? 0,
     shareMessage: doc.shareMessage ?? buildDefaultShareMessage(doc.name),
     welcomeMessage: doc.welcomeMessage,

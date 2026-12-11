@@ -91,6 +91,11 @@ export const restaurantProfileSchema = z
     loyaltyRewardValue: z.number().nonnegative().optional(),
     // specs/0192-ajustes-banner-fidelidade-pix-asaas REQ-4 — ausência/`0` = sem piso.
     loyaltyMinOrderValue: z.number().nonnegative().optional(),
+    // specs/0290-cashback-fidelidade-por-produto-categoria — vazias = todos os produtos.
+    cashbackProductIds: z.array(z.string().min(1)).optional(),
+    cashbackCategoryIds: z.array(z.string().min(1)).optional(),
+    loyaltyProductIds: z.array(z.string().min(1)).optional(),
+    loyaltyCategoryIds: z.array(z.string().min(1)).optional(),
     // specs/0033-ajustes-carrinho-enderecos-adicionais-pedidos-login REQ-1 — só usado de verdade
     // quando deliveryFeeMode === 'fixed', mas sempre aceito/gravado (mesmo raciocínio de
     // deliveryFeeZones, que também persiste mesmo fora do modo byNeighborhood).

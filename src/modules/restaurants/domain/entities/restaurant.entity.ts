@@ -123,6 +123,14 @@ export interface IRestaurant {
    * comportamento de antes desta spec). Não é o mesmo campo que `minimumOrderValue` acima (esse é
    * o pedido mínimo pra fazer checkout no restaurante inteiro, sem relação com fidelidade). */
   loyaltyMinOrderValue?: number;
+  /** specs/0290-cashback-fidelidade-por-produto-categoria — produtos e categorias que geram cashback
+   * (o item participa se o produto OU a categoria dele estiver escolhido). As duas vazias/ausentes =
+   * todos os produtos, como antes desta spec. */
+  cashbackProductIds?: string[];
+  cashbackCategoryIds?: string[];
+  /** specs/0290 — idem para o programa de fidelidade (seleção independente da do cashback). */
+  loyaltyProductIds?: string[];
+  loyaltyCategoryIds?: string[];
   /**
    * specs/0004-carrinho — taxa de entrega fixa nesta v1 (docs/architecture/data-model.md,
    * `deliveryFeeCents`; sem cálculo por distância). Default 0. Editável pela retaguarda (campo
