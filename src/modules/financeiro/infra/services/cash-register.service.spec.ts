@@ -64,6 +64,7 @@ describe('CashRegisterService (specs/0014-financeiro REQ-5, specs/0118-controle-
       }),
       listMovements: jest.fn().mockResolvedValue([]),
       listMovementsByOrder: jest.fn().mockResolvedValue([]),
+      findClosedSessionsBetween: jest.fn().mockResolvedValue([]),
       getCalculatedBalance: jest.fn().mockResolvedValue(100),
       getExpectedCash: jest.fn().mockResolvedValue(100),
       ...overrides.cashRegisterRepository,
@@ -812,6 +813,101 @@ describe('CashRegisterService (specs/0014-financeiro REQ-5, specs/0118-controle-
       expect(cashRegisterRepository.addMovement).toHaveBeenCalledWith('cr-1', expect.objectContaining({
         type: 'entrada', amount: 20, paymentMethod: 'creditCardOnline', orderId: 'o-entregue',
       }));
+    });
+
+    describe('specs/0276 REQ-2: venda paga antes da entrega sem nenhum caixa aberto entra no próximo caixa', () => {
+      const previousSession = buildSession({ id: 'cr-anterior', status: 'fechado', openedAt: '2026-09-08T10:00:00.000Z', closedAt: '2026-09-08T14:00:00.000Z' });
+      const pixWithoutSession = buildDeliveredOrder({
+        id: 'o-7', orderNumber: 7, status: 'entregue', paymentMethod: 'pix', total: 30,
+        statusHistory: [{ status: 'confirmado', changedAt: '2026-09-08T18:00:00.000Z' }, { status: 'entregue', changedAt: '2026-09-09T09:00:00.000Z' }],
+      });
+      // Período da sessão (a partir de 08:00 do dia 09) não tem nada; o intervalo sem caixa tem o Pix.
+      const paidBeforeDelivery = jest.fn((_restaurantId: string, from: Date) =>
+        Promise.resolve((from < new Date('2026-09-09T08:00:00.000Z') ? [pixWithoutSession] : []) as never));
+
+      it('AC-2: lança no caixa aberto, com o horário da abertura', async () => {
+        const { cashRegisterRepository, service } = setup({
+          cashRegisterRepository: { findClosedSessionsBetween: jest.fn().mockResolvedValue([previousSession]) },
+          orderRepository: { findPaidBeforeDeliverySalesBetween: paidBeforeDelivery },
+        });
+
+        await service.syncOpenSession('r-1');
+
+        expect(cashRegisterRepository.findClosedSessionsBetween).toHaveBeenCalledWith('r-1', new Date('2026-09-02T08:00:00.000Z'), new Date('2026-09-09T08:00:00.000Z'));
+        expect(paidBeforeDelivery).toHaveBeenCalledWith('r-1', new Date('2026-09-08T14:00:00.000Z'), new Date('2026-09-09T08:00:00.000Z'));
+        expect(cashRegisterRepository.addMovement).toHaveBeenCalledTimes(1);
+        expect(cashRegisterRepository.addMovement).toHaveBeenCalledWith('cr-1', expect.objectContaining({
+          type: 'entrada', amount: 30, orderId: 'o-7', paymentMethod: 'pix', description: 'Venda #7 (Pix)',
+          createdAt: new Date('2026-09-09T08:00:00.000Z'),
+        }));
+      });
+
+      it('AC-3: não lança de novo se o pedido já tem lançamento em algum caixa', async () => {
+        const { cashRegisterRepository, service } = setup({
+          cashRegisterRepository: {
+            findClosedSessionsBetween: jest.fn().mockResolvedValue([previousSession]),
+            listMovementsByOrder: jest.fn().mockResolvedValue([
+              { id: 'mv-x', cashRegisterSessionId: 'cr-anterior', type: 'entrada', amount: 30, description: 'Venda #7 (Pix)', orderId: 'o-7', createdAt: '2026-09-08T18:00:00.000Z' },
+            ]),
+          },
+          orderRepository: { findPaidBeforeDeliverySalesBetween: paidBeforeDelivery },
+        });
+
+        await service.syncOpenSession('r-1');
+
+        expect(cashRegisterRepository.addMovement).not.toHaveBeenCalled();
+      });
+
+      it('AC-3: ignora pedido cancelado e pedido confirmado dentro do caixa anterior', async () => {
+        const insidePrevious = buildDeliveredOrder({
+          id: 'o-8', orderNumber: 8, paymentMethod: 'pix', total: 40,
+          statusHistory: [{ status: 'confirmado', changedAt: '2026-09-08T12:00:00.000Z' }, { status: 'confirmado', changedAt: '2026-09-08T19:00:00.000Z' }],
+        });
+        const cancelled = buildDeliveredOrder({ ...pixWithoutSession, id: 'o-9', orderNumber: 9, status: 'cancelado' });
+        const { cashRegisterRepository, service } = setup({
+          cashRegisterRepository: { findClosedSessionsBetween: jest.fn().mockResolvedValue([previousSession]) },
+          orderRepository: {
+            findPaidBeforeDeliverySalesBetween: jest.fn((_restaurantId: string, from: Date) =>
+              Promise.resolve((from < new Date('2026-09-09T08:00:00.000Z') ? [insidePrevious, cancelled] : []) as never)),
+          },
+        });
+
+        await service.syncOpenSession('r-1');
+
+        expect(cashRegisterRepository.addMovement).not.toHaveBeenCalled();
+      });
+
+      it('AC-4: o resumo do caixa conta a venda recuperada em totalSales, deliverySales e no Pix', async () => {
+        const { service } = setup({
+          cashRegisterRepository: {
+            listMovements: jest.fn().mockResolvedValue([
+              { id: 'mv-7', cashRegisterSessionId: 'cr-1', type: 'entrada', amount: 30, description: 'Venda #7 (Pix)', orderId: 'o-7', paymentMethod: 'pix', createdAt: '2026-09-09T08:00:00.000Z' },
+            ]),
+          },
+        });
+
+        const summary = await service.getClosingSummary('cr-1');
+
+        expect(summary.totalSales).toBe(30);
+        expect(summary.deliverySales).toBe(30);
+        expect(summary.balanceByPaymentMethod.pix).toBe(30);
+      });
+    });
+
+    it('specs/0276 REQ-3/AC-5: cartão online do 99Food entra como "99Food (online)", não "Cartão (online)"', async () => {
+      const { cashRegisterRepository, service } = setup({
+        orderRepository: {
+          findReceivedSalesBetween: jest.fn().mockResolvedValue([
+            buildDeliveredOrder({ id: 'o-99', orderNumber: 2, paymentMethod: 'creditCardOnline', source: '99food', total: 183.99 }),
+          ]),
+        },
+      });
+
+      await service.syncOpenSession('r-1');
+      await service.addAutomaticEntry({ restaurantId: 'r-1', orderId: 'o-if', orderNumber: 3, amount: 10, paymentMethod: 'creditCardOnline', source: 'ifood' });
+
+      expect(cashRegisterRepository.addMovement).toHaveBeenCalledWith('cr-1', expect.objectContaining({ description: 'Venda #2 (99Food (online))' }));
+      expect(cashRegisterRepository.addMovement).toHaveBeenCalledWith('cr-1', expect.objectContaining({ description: 'Venda #3 (iFood (online))' }));
     });
 
     it('caixa pendente ainda aberto sincroniza pagamentos de antes E depois da virada do dia', async () => {

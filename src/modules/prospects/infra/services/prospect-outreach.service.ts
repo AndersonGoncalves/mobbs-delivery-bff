@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 
 import { IPlatformWhatsAppConnectionService } from '../../../whatsapp-connection/domain/services/i-platform-whatsapp-connection.service';
 import { buildProspectOutreachMessage } from '../../domain/build-prospect-outreach-message';
+import { isNotOnWhatsAppError } from '../../domain/is-not-on-whatsapp-error';
 import { IProspectRepository } from '../../domain/repositories/prospect.repository.interface';
 import { IProspectOutreachService, ProspectBatch, ProspectBatchRefusedError } from '../../domain/services/i-prospect-outreach.service';
 
@@ -126,12 +127,9 @@ export class ProspectOutreachService implements IProspectOutreachService {
     } catch (error) {
       // 0124 REQ-8 — falha individual nunca propaga: não pode travar o envio dos demais.
       console.error(`[prospects] falha ao enviar mensagem de abordagem pro prospect ${prospectId}:`, error);
-      batch.failures.push({
-        prospectId,
-        establishmentName,
-        phone,
-        error: error instanceof Error ? error.message : 'Falha ao enviar',
-      });
+      const errorMessage = error instanceof Error ? error.message : 'Falha ao enviar';
+      batch.failures.push({ prospectId, establishmentName, phone, error: errorMessage });
+      await this.recordFailure(prospectId, errorMessage);
       return false;
     }
 
@@ -143,6 +141,16 @@ export class ProspectOutreachService implements IProspectOutreachService {
       console.error(`[prospects] mensagem enviada, mas não marcada no prospect ${prospectId}:`, error);
     }
     return true;
+  }
+
+  /** specs/0278-prospeccao-filtro-erros REQ-1 — a falha fica no prospect (antes só existia no resumo do lote), pra
+   * tela tirá-lo de "Não enviados". Erro aqui só é logado: nunca interrompe o lote. */
+  private async recordFailure(prospectId: string, errorMessage: string): Promise<void> {
+    try {
+      await this.prospectRepository.markContactFailed(prospectId, new Date().toISOString(), errorMessage, isNotOnWhatsAppError(errorMessage));
+    } catch (error) {
+      console.error(`[prospects] falha no envio não registrada no prospect ${prospectId}:`, error);
+    }
   }
 
   private async send(phone: string, text: string, imageUrl?: string): Promise<void> {

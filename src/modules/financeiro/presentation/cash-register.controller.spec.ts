@@ -43,6 +43,16 @@ function buildSession(overrides: Record<string, unknown> = {}) {
   };
 }
 
+/** specs/0276 REQ-1 — mesa 75 (com `paymentId`), delivery 50 − estorno 10 = 40, manual fora. */
+function buildSalesMovements() {
+  return [
+    buildMovement({ id: 'mv-1', orderId: 'o-1', amount: 50 }),
+    buildMovement({ id: 'mv-2', orderId: 'o-2', paymentId: 'p-1', amount: 75, description: 'Mesa/balcão #2 (Pix)' }),
+    buildMovement({ id: 'mv-3', orderId: 'o-3', type: 'saida', amount: 10, description: 'Estorno - Venda #3 (Pix)' }),
+    buildMovement({ id: 'mv-4', amount: 20, description: 'Suprimento' }),
+  ];
+}
+
 function buildMovement(overrides: Record<string, unknown> = {}) {
   return {
     id: 'mv-1',
@@ -300,7 +310,7 @@ describe('CashRegisterController', () => {
 
   it('0176: consulta e fecha caixa pendente individualmente, sem alterar outros caixas', async () => {
     const previous = buildSession({ id: 'yesterday', openedAt: '2026-09-08T11:00:00Z' });
-    const { routes, cashRegisterRepository, cashRegisterService, orderRepository } = setup({
+    const { routes, cashRegisterRepository, cashRegisterService } = setup({
       cashRegisterRepository: {
         findById: jest.fn().mockResolvedValue(previous),
         findPendingSessions: jest.fn().mockResolvedValue([previous, buildSession()]),
@@ -312,7 +322,7 @@ describe('CashRegisterController', () => {
     expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ session: expect.objectContaining(previous), pendingSessions: expect.any(Array) }));
     // Pedido explícito do usuário (follow-up, achado real 06/11/2026) — caixa pendente ainda
     // aberto soma até "agora" (sem teto de meia-noite), ver `cashRegisterPeriodEnd`.
-    expect(orderRepository.getTableSalesBetween).toHaveBeenCalledWith('r-1', new Date(previous.openedAt), new Date('2026-09-09T12:00:00Z'));
+    expect(cashRegisterRepository.listMovements).toHaveBeenCalledWith('yesterday');
     await runOperatorChain(routes['POST /restaurants/me/cash-register/:id/close'], {
       restaurantId: 'r-1', params: { id: 'yesterday' }, body: { countedValue: 150 }, user: { uid: 'operator' }, operatorId: 'operator',
     }, { json });
@@ -378,7 +388,10 @@ describe('CashRegisterController', () => {
 
   it('GET /restaurants/me/cash-register/open devolve a sessão aberta com movimentos, saldo calculado e saldo por forma de pagamento (REQ-9)', async () => {
     const { orderRepository, cashRegisterService, routes } = setup({
-      cashRegisterRepository: { findOpenSessionByRestaurant: jest.fn().mockResolvedValue(buildSession()) },
+      cashRegisterRepository: {
+        findOpenSessionByRestaurant: jest.fn().mockResolvedValue(buildSession()),
+        listMovements: jest.fn().mockResolvedValue(buildSalesMovements()),
+      },
       cashRegisterService: { getBalanceByPaymentMethod: jest.fn().mockResolvedValue({ pix: 100, cash: 30 }) },
     });
     const json = jest.fn();
@@ -393,14 +406,15 @@ describe('CashRegisterController', () => {
       // seletor "Caixa para conferência" (web) perde as sessões fechadas de hoje assim que uma
       // nova sessão é aberta.
       todayClosedSessions: [],
-      movements: [expect.objectContaining({ id: 'mv-1' })],
+      movements: buildSalesMovements(),
       calculatedBalance: 150,
       tableSales: 75,
       deliverySales: 40,
       balanceByPaymentMethod: { pix: 100, cash: 30 },
     });
-    expect(orderRepository.getTableSalesBetween).toHaveBeenCalledWith('r-1', new Date('2026-09-09T08:00:00.000Z'), expect.any(Date));
-    expect(orderRepository.getDeliverySalesBetween).toHaveBeenCalledWith('r-1', new Date('2026-09-09T08:00:00.000Z'), expect.any(Date));
+    // specs/0276 REQ-1/AC-1 — pelos lançamentos, não mais pelos pedidos entregues no período.
+    expect(orderRepository.getTableSalesBetween).not.toHaveBeenCalled();
+    expect(orderRepository.getDeliverySalesBetween).not.toHaveBeenCalled();
     expect(cashRegisterService.getBalanceByPaymentMethod).toHaveBeenCalledWith('cr-1');
   });
 
@@ -584,6 +598,7 @@ describe('CashRegisterController', () => {
   it('AC-7: POST .../:id/close mostra a diferença entre o saldo calculado e o valor contado', async () => {
     const { cashRegisterRepository, orderRepository, routes } = setup({
       cashRegisterRepository: {
+        listMovements: jest.fn().mockResolvedValue(buildSalesMovements()),
         close: jest.fn().mockResolvedValue({
           session: buildSession({ status: 'fechado', closingBalance: 140 }),
           calculatedBalance: 150,
@@ -604,8 +619,10 @@ describe('CashRegisterController', () => {
       200,
       expect.objectContaining({ calculatedBalance: 150, difference: -10, tableSales: 75, deliverySales: 40, session: expect.objectContaining({ status: 'fechado' }) }),
     );
-    expect(orderRepository.getTableSalesBetween).toHaveBeenCalledWith('r-1', new Date('2026-09-09T08:00:00.000Z'), expect.any(Date));
-    expect(orderRepository.getDeliverySalesBetween).toHaveBeenCalledWith('r-1', new Date('2026-09-09T08:00:00.000Z'), expect.any(Date));
+    // specs/0276 REQ-1/AC-1 — achado real: o diálogo do fechamento mostrava R$ 435,99 (pedidos entregues)
+    // contra R$ 183,99 da tela (lançamentos); agora o fechamento usa a mesma fonte da tela.
+    expect(orderRepository.getTableSalesBetween).not.toHaveBeenCalled();
+    expect(orderRepository.getDeliverySalesBetween).not.toHaveBeenCalled();
   });
 
   it('POST .../:id/close rejeita fechar uma sessão já fechada', async () => {

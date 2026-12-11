@@ -25,6 +25,7 @@ describe('ProspectOutreachService (specs/0124-campanha-whatsapp-prospects)', () 
     const prospectRepository: Partial<IProspectRepository> = {
       findById: jest.fn().mockImplementation((id: string) => Promise.resolve(prospects[id] ?? null)),
       markContacted: jest.fn().mockResolvedValue(undefined),
+      markContactFailed: jest.fn().mockResolvedValue(undefined),
     };
     const platformWhatsAppConnectionService: Partial<IPlatformWhatsAppConnectionService> = {
       getConnectionStatus: jest.fn().mockResolvedValue(true),
@@ -142,6 +143,46 @@ describe('ProspectOutreachService (specs/0124-campanha-whatsapp-prospects)', () 
 
     expect(batch.sent).toBe(1);
     expect(prospectRepository.markContacted).toHaveBeenCalledWith('p-1', expect.any(String));
+  });
+
+  describe('specs/0278-prospeccao-filtro-erros', () => {
+    it('AC-1: a falha fica gravada no prospect, com o motivo', async () => {
+      const { run, prospectRepository, platformWhatsAppConnectionService } = setup();
+      (platformWhatsAppConnectionService.sendMessage as jest.Mock)
+        .mockRejectedValueOnce(new Error('O WhatsApp não respondeu; a mensagem pode ter sido enviada. Confira antes de reenviar.'))
+        .mockResolvedValueOnce(undefined);
+
+      await run(['p-1', 'p-2'], 'Olá');
+
+      expect(prospectRepository.markContactFailed).toHaveBeenCalledTimes(1);
+      expect(prospectRepository.markContactFailed).toHaveBeenCalledWith(
+        'p-1', expect.any(String), 'O WhatsApp não respondeu; a mensagem pode ter sido enviada. Confira antes de reenviar.', false,
+      );
+      expect(prospectRepository.markContacted).toHaveBeenCalledWith('p-2', expect.any(String));
+    });
+
+    it('AC-4: "não está registrado no WhatsApp" marca o prospect como sem WhatsApp', async () => {
+      const { run, prospectRepository, platformWhatsAppConnectionService } = setup();
+      (platformWhatsAppConnectionService.sendMessage as jest.Mock)
+        .mockRejectedValueOnce(new Error('O número 5588981951554 não está registrado no WhatsApp'));
+
+      await run(['p-1'], 'Olá');
+
+      expect(prospectRepository.markContactFailed).toHaveBeenCalledWith(
+        'p-1', expect.any(String), 'O número 5588981951554 não está registrado no WhatsApp', true,
+      );
+    });
+
+    it('falha ao gravar o erro não interrompe o lote', async () => {
+      const { run, prospectRepository, platformWhatsAppConnectionService } = setup();
+      (platformWhatsAppConnectionService.sendMessage as jest.Mock).mockRejectedValueOnce(new Error('falhou'));
+      (prospectRepository.markContactFailed as jest.Mock).mockRejectedValueOnce(new Error('banco fora'));
+
+      const batch = await run(['p-1', 'p-2'], 'Olá');
+
+      expect(batch.sent).toBe(1);
+      expect(batch.failures).toHaveLength(1);
+    });
   });
 
   describe('lote em segundo plano (specs/0247)', () => {
