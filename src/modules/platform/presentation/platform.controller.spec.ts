@@ -34,6 +34,7 @@ function setup(options: { restaurants: IRestaurant[]; ordersByRestaurant?: Recor
     listAll: jest.fn().mockResolvedValue(options.restaurants),
     // Achado de auditoria (2026-10-31) — só usado quando a requisição manda page/pageSize.
     listAllPage: jest.fn().mockResolvedValue({ items: options.restaurants, total: options.restaurants.length }),
+    listAddressLocations: jest.fn().mockResolvedValue([]),
     findById: jest.fn().mockImplementation(async (id: string) => options.restaurants.find((r) => r.id === id) ?? null),
     updateBilling: jest.fn().mockImplementation(async (id: string, billing: unknown) => buildRestaurant({ id, billing: billing as IRestaurant['billing'] })),
   };
@@ -151,11 +152,31 @@ describe('PlatformController (specs/0106)', () => {
     await run(routes['GET /platform/restaurants'], { query: { page: '2', pageSize: '25', search: 'burg' } }, { json, header });
 
     expect(restaurantRepository.listAll).not.toHaveBeenCalled();
-    expect(restaurantRepository.listAllPage).toHaveBeenCalledWith({ skip: 25, limit: 25 }, 'burg');
+    expect(restaurantRepository.listAllPage).toHaveBeenCalledWith({ skip: 25, limit: 25 }, 'burg', undefined);
     expect(header).toHaveBeenCalledWith('X-Total-Count', '523');
     const rows = json.mock.calls[0][1];
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ id: 'r-2' });
+  });
+
+  it('specs/0301 AC-2: states/cities (separados por vírgula) viram o filtro de endereço do listAllPage', async () => {
+    const { restaurantRepository, routes } = setup({ restaurants: [] });
+    const json = jest.fn();
+    const header = jest.fn();
+
+    await run(routes['GET /platform/restaurants'], { query: { page: '1', pageSize: '25', states: 'CE,Ceará', cities: 'Russas, russas' } }, { json, header });
+
+    expect(restaurantRepository.listAllPage).toHaveBeenCalledWith({ skip: 0, limit: 25 }, undefined, { states: ['CE', 'Ceará'], cities: ['Russas', 'russas'] });
+  });
+
+  it('specs/0301 AC-3: GET /platform/restaurants/locations devolve os pares estado/cidade do repositório', async () => {
+    const { restaurantRepository, routes } = setup({ restaurants: [] });
+    restaurantRepository.listAddressLocations = jest.fn().mockResolvedValue([{ state: 'CE', city: 'Russas' }]);
+    const json = jest.fn();
+
+    await run(routes['GET /platform/restaurants/locations'], {}, { json });
+
+    expect(json).toHaveBeenCalledWith(200, [{ state: 'CE', city: 'Russas' }]);
   });
 
   it('achado de auditoria (2026-10-31): sem page/pageSize, GET continua devolvendo a lista inteira (sem header de total)', async () => {

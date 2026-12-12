@@ -18,6 +18,8 @@ import {
 } from '../../domain/entities/restaurant.entity';
 import {
   IRestaurantRepository,
+  IRestaurantLocation,
+  IRestaurantLocationFilter,
   OpeningConfirmationStep,
   RestaurantProfileUpdate,
 } from '../../domain/repositories/restaurant.repository.interface';
@@ -343,15 +345,34 @@ export class RestaurantMongooseRepository implements IRestaurantRepository {
 
   // Achado de auditoria pré-produção (31/10/2026) — "'Restaurantes da plataforma' não pagina
   // nem filtra": método NOVO, separado de `listAll` acima de propósito (que continua intacto).
-  async listAllPage(pagination: { skip: number; limit: number }, search?: string): Promise<{ items: IRestaurant[]; total: number }> {
-    const query: Record<string, unknown> = search
-      ? { $or: [{ name: { $regex: escapeRegex(search), $options: 'i' } }, { slug: { $regex: escapeRegex(search), $options: 'i' } }] }
-      : {};
+  async listAllPage(
+    pagination: { skip: number; limit: number },
+    search?: string,
+    location?: IRestaurantLocationFilter,
+  ): Promise<{ items: IRestaurant[]; total: number }> {
+    const conditions: Record<string, unknown>[] = [];
+    if (search) {
+      conditions.push({ $or: [{ name: { $regex: escapeRegex(search), $options: 'i' } }, { slug: { $regex: escapeRegex(search), $options: 'i' } }] });
+    }
+    // specs/0301 REQ-2 — região/estado/cidade, já traduzidos pela retaguarda nas grafias gravadas.
+    if (location?.states?.length) conditions.push({ 'address.state': { $in: location.states } });
+    if (location?.cities?.length) conditions.push({ 'address.city': { $in: location.cities } });
+    const query: Record<string, unknown> = conditions.length === 0 ? {} : conditions.length === 1 ? conditions[0] : { $and: conditions };
     const [docs, total] = await Promise.all([
       RestaurantModel.find(query).sort({ name: 1 }).skip(pagination.skip).limit(pagination.limit).lean<RestaurantLeanDocument[]>(),
       RestaurantModel.countDocuments(query),
     ]);
     return { items: docs.map(toEntity), total };
+  }
+
+  async listAddressLocations(): Promise<IRestaurantLocation[]> {
+    const groups = await RestaurantModel.aggregate<{ _id: { state?: string; city?: string } }>([
+      { $match: { 'address.state': { $nin: [null, ''] } } },
+      { $group: { _id: { state: '$address.state', city: '$address.city' } } },
+    ]);
+    return groups
+      .filter((group) => typeof group._id.state === 'string' && group._id.state.trim() !== '')
+      .map((group) => ({ state: group._id.state as string, city: typeof group._id.city === 'string' ? group._id.city : '' }));
   }
 
   async findBySlug(slug: string): Promise<IRestaurant | null> {

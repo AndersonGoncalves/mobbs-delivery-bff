@@ -140,7 +140,16 @@ export interface IRestaurantRepository {
    * nem filtra": método NOVO, separado de `listAll` de propósito (que continua intacto) — só o
    * painel da plataforma usa este aqui. `search` filtra por nome OU slug, parcial, case-insensitive.
    */
-  listAllPage(pagination: { skip: number; limit: number }, search?: string): Promise<{ items: IRestaurant[]; total: number }>;
+  listAllPage(
+    pagination: { skip: number; limit: number },
+    search?: string,
+    location?: IRestaurantLocationFilter,
+  ): Promise<{ items: IRestaurant[]; total: number }>;
+  /**
+   * specs/0301 REQ-3 — pares estado/cidade (como gravados em `address`) que têm restaurante, pras opções do filtro
+   * de região/estado/cidade do painel da plataforma. Sem endereço, o restaurante não aparece aqui.
+   */
+  listAddressLocations(): Promise<IRestaurantLocation[]>;
   /** specs/0043-programa-indicacao REQ-3 — resolve o restaurante indicador pelo código do link `?ref=`. */
   findByReferralCode(code: string): Promise<IRestaurant | null>;
   findById(id: string): Promise<IRestaurant | null>;
@@ -361,4 +370,20 @@ export interface IRestaurantRepository {
   /** specs/0212-integracao-keeta — webhook `1303` (revogação total da marca pelo lojista):
    * desconecta todos os restaurantes vinculados a este `brandId`. */
   disconnectAllByKeetaBrandId(brandId: string): Promise<void>;
+}
+
+/** specs/0301 — um par estado/cidade do endereço do restaurante, exatamente como gravado. */
+export interface IRestaurantLocation {
+  state: string;
+  city: string;
+}
+
+/**
+ * specs/0301 REQ-2 — filtro do painel da plataforma: valores de `address.state`/`address.city` exatamente como
+ * gravados (a retaguarda já traduz região/UF/cidade escolhidas pras grafias existentes, vindas de
+ * `listAddressLocations`). Lista vazia/omitida = sem filtro.
+ */
+export interface IRestaurantLocationFilter {
+  states?: string[];
+  cities?: string[];
 }
