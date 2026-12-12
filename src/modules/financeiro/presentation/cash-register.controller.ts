@@ -99,6 +99,8 @@ export class CashRegisterController extends BaseRouter {
       >();
       let unassignedOrderCount = 0;
       let unassignedDeliveryFees = 0;
+      // specs/0302 REQ-2 — os pedidos sem motoboy, listados no aviso (mesmo formato de `waiter-payouts`).
+      const unassignedOrders: { orderId: string; orderNumber: number; deliveredAt: string; deliveryFee: number }[] = [];
 
       for (const order of orders) {
         const deliveredAt = order.statusHistory.find((entry) => entry.status === 'entregue')?.changedAt;
@@ -106,6 +108,7 @@ export class CashRegisterController extends BaseRouter {
         if (!order.deliveryMotoboy) {
           unassignedOrderCount += 1;
           unassignedDeliveryFees += order.deliveryFee;
+          unassignedOrders.push({ orderId: order.id, orderNumber: order.orderNumber, deliveredAt, deliveryFee: order.deliveryFee });
           continue;
         }
         const motoboyId = order.deliveryMotoboy.id;
@@ -130,6 +133,7 @@ export class CashRegisterController extends BaseRouter {
         motoboys,
         unassignedOrderCount,
         unassignedDeliveryFees,
+        unassignedOrders,
       });
     });
 

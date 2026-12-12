@@ -185,6 +185,8 @@ describe('CashRegisterController', () => {
       motoboys: [expect.objectContaining({ motoboyId: 'm-1', motoboyName: 'Carlos', orderCount: 2, totalDue: 20 })],
       unassignedOrderCount: 1,
       unassignedDeliveryFees: 5,
+      // specs/0302 AC-2 — o pedido sem motoboy vem listado.
+      unassignedOrders: [expect.objectContaining({ orderId: 'o-3', orderNumber: 3, deliveryFee: 5, deliveredAt: expect.any(String) })],
     }));
   });
 
