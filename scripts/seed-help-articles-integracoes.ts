@@ -18,6 +18,7 @@ dotenv.config({ path: '.env' });
 
 import { HelpArticleModel } from '../src/modules/help/infra/help-article.mongoose.model';
 import type { NewHelpArticle } from '../src/modules/help/domain/help-article';
+import { legacySlug } from './help-article-v2';
 
 const IMAGE_BASE = 'https://mobbs-delivery-images.s3.us-east-1.amazonaws.com/platform/help/retaguarda/integracoes';
 
@@ -36,6 +37,7 @@ function article(itemOrder: number, itemLabel: string, linkTo: string, imageKey:
     itemOrder,
     linkTo,
     title: itemLabel,
+    slug: legacySlug(MODULE_KEY, itemLabel),
     steps: steps.map((text, index) => (index === 1 ? { text, imageUrl: `${IMAGE_BASE}/${imageKey}.png` } : { text })),
   };
 }
