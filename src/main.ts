@@ -823,7 +823,7 @@ server
     new PurchaseOrdersController(purchaseOrderRepository, receivePurchaseOrderService, restaurantOperatorMiddleware, rawMaterialRepository, productRepository, new SupplierMongooseRepository()),
     new CouponsController(couponRepository, orderRepository, restaurantOperatorMiddleware),
     new CampaignsController(campaignRepository, campaignOptOutRepository, campaignDispatchService, restaurantOperatorMiddleware),
-    new PromotionsController(promotionRepository, restaurantOperatorMiddleware),
+    new PromotionsController(promotionRepository, restaurantOperatorMiddleware, productRepository),
     new RatingsController(new RatingMongooseRepository(), orderRepository, restaurantRepository, restaurantOperatorMiddleware, customerRepository),
     new PresenceController(new PresenceMongooseRepository(), restaurantRepository, restaurantOperatorMiddleware),
     new UploadsController(restaurantOperatorMiddleware),

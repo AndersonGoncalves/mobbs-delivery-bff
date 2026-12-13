@@ -1,5 +1,5 @@
 import type { Request, Response, Server } from 'restify';
-import { NotFoundError } from 'restify-errors';
+import { ConflictError, NotFoundError } from 'restify-errors';
 
 import { BaseRouter } from '../../../shared/router/base.router';
 import { parseBody } from '../../../shared/http/validate';
@@ -36,7 +36,7 @@ type AsyncHandler = (req: Request, res: Response) => Promise<void>;
 /** specs/0241 — rótulos do registro de atividades (valores em reais; `discountValue` é % ou R$ conforme o tipo). */
 const COUPON_AUDIT_FIELDS: Record<string, AuditFieldSpec> = {
   code: 'Código',
-  discountType: 'Tipo de desconto',
+  discountType: { label: 'Tipo de desconto', values: { percentual: 'Percentual (%)', fixo: 'Valor fixo (R$)' } },
   discountValue: 'Valor do desconto',
   minOrderValue: { label: 'Pedido mínimo', format: 'money' },
   validFrom: 'Válido a partir de',
@@ -91,6 +91,21 @@ export class CouponsController extends BaseRouter {
         onlyIfChanged: true,
       });
       res.json(200, coupon);
+    });
+
+    // specs/0306 REQ-5/REQ-6 — só cupom nunca usado pode ser excluído; o usado continua existindo (os pedidos e o
+    // limite por cliente contam pelo código) e deve ser desativado.
+    application.del('/restaurants/me/coupons/:id', ...authenticated, async (req: Request, res: Response) => {
+      const existing = await this.findOwnedCoupon(req.params.id, req.restaurantId!);
+      const deleted = existing.usageCount === 0 && await this.couponRepository.deleteIfUnused(existing.id);
+      if (!deleted) {
+        throw new ConflictError('Este cupom já foi usado em pedidos e não pode ser excluído. Desative-o para que não seja mais aceito.');
+      }
+      recordAudit(req, {
+        area: 'marketing', action: 'coupon.deleted', description: `Excluiu o cupom "${existing.code}"`,
+        target: { type: 'coupon', id: existing.id, label: existing.code },
+      });
+      res.send(204);
     });
 
     // REQ-2/REQ-3/REQ-6 — feedback de UX antes de "Revisar pedido"; **não** incrementa

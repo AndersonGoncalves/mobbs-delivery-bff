@@ -1,6 +1,7 @@
 import type { Request } from 'restify';
 
 import { configureAuditRecorder, diffFields, formatAuditValue, recordAudit } from './audit-recorder';
+import { RESTAURANT_AUDIT_FIELDS } from '../../restaurants/presentation/restaurant-audit-fields';
 import { AUDIT_EVENT_RETENTION_SECONDS } from '../infra/models/audit-event.mongoose.model';
 
 // specs/0241 — núcleo do registro de atividades.
@@ -78,5 +79,26 @@ describe('audit-recorder (specs/0241)', () => {
 describe('retenção do registro de atividades', () => {
   it('REQ-6: os registros expiram em 60 dias', () => {
     expect(AUDIT_EVENT_RETENTION_SECONDS).toBe(60 * 24 * 60 * 60);
+  });
+});
+
+describe('specs/0306 REQ-3 — valores fixos com o texto da tela', () => {
+  it('AC-3: fechamento do caixa manual → automático sai como na tela', () => {
+    const changes = diffFields({ cashRegisterAutoCloseMode: 'manual' }, { cashRegisterAutoCloseMode: 'automatic' }, RESTAURANT_AUDIT_FIELDS);
+    expect(changes).toEqual([
+      { field: 'cashRegisterAutoCloseMode', label: 'Fechamento do caixa', from: 'Fechar manualmente', to: 'Fechar automaticamente' },
+    ]);
+  });
+
+  it('listas traduzem cada item; valor fora do mapa sai como está', () => {
+    const changes = diffFields(
+      { acceptedPaymentMethods: ['pix'], orderTypes: ['delivery'] },
+      { acceptedPaymentMethods: ['pix', 'cash', 'novoMetodo'], orderTypes: ['delivery', 'pickup'] },
+      RESTAURANT_AUDIT_FIELDS,
+    );
+    expect(changes.map((change) => [change.from, change.to])).toEqual([
+      ['Pix', 'Pix, Dinheiro, novoMetodo'],
+      ['Entrega', 'Entrega, Retirada'],
+    ]);
   });
 });

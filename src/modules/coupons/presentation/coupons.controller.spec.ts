@@ -10,7 +10,7 @@ type FakeRequest = Partial<Pick<Request, 'params' | 'body'>> & {
   user?: { uid: string; email?: string };
   restaurantId?: string;
 };
-type FakeResponse = Pick<Response, 'json'>;
+type FakeResponse = Partial<Pick<Response, 'json' | 'send'>>;
 type RouteHandler = (req: FakeRequest, res: FakeResponse) => Promise<void>;
 
 function buildFakeApplication() {
@@ -24,6 +24,9 @@ function buildFakeApplication() {
     },
     put: (path: string, ...handlers: RouteHandler[]) => {
       routes[`PUT ${path}`] = handlers;
+    },
+    del: (path: string, ...handlers: RouteHandler[]) => {
+      routes[`DELETE ${path}`] = handlers;
     },
   };
   return { application: application as unknown as Server, routes };
@@ -82,6 +85,7 @@ describe('CouponsController (specs/0022-cupons-desconto)', () => {
       findByCode: jest.fn().mockResolvedValue(buildCoupon()),
       create: jest.fn().mockImplementation(async (restaurantId, input) => buildCoupon({ restaurantId, ...input, usageCount: 0 })),
       update: jest.fn().mockImplementation(async (id, input) => buildCoupon({ id, ...input })),
+      deleteIfUnused: jest.fn().mockResolvedValue(true),
       ...overrides.couponRepository,
     };
     const orderRepository: Partial<IOrderRepository> = {
@@ -274,6 +278,49 @@ describe('CouponsController (specs/0022-cupons-desconto)', () => {
         { json: jest.fn() },
       );
       expect(auditCreate).toHaveBeenCalledWith(expect.objectContaining({ area: 'marketing', action: 'coupon.created', description: expect.stringMatching(/^Criou o cupom "/) }));
+    });
+  });
+
+  describe('specs/0306 — excluir cupom', () => {
+    it('AC-5: cupom nunca usado é excluído (204)', async () => {
+      const { couponRepository, routes } = setup({ couponRepository: { findById: jest.fn().mockResolvedValue(buildCoupon({ usageCount: 0 })) } });
+      const send = jest.fn();
+
+      await runOperatorChain(routes['DELETE /restaurants/me/coupons/:id'], { restaurantId: 'r-1', params: { id: 'c-1' } }, { send });
+
+      expect(couponRepository.deleteIfUnused).toHaveBeenCalledWith('c-1');
+      expect(send).toHaveBeenCalledWith(204);
+    });
+
+    it('AC-6: cupom já usado responde 409 pedindo para desativar, sem excluir', async () => {
+      const { couponRepository, routes } = setup({ couponRepository: { findById: jest.fn().mockResolvedValue(buildCoupon({ usageCount: 2 })) } });
+
+      await expect(
+        runOperatorChain(routes['DELETE /restaurants/me/coupons/:id'], { restaurantId: 'r-1', params: { id: 'c-1' } }, { send: jest.fn() }),
+      ).rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining('Desative-o') });
+      expect(couponRepository.deleteIfUnused).not.toHaveBeenCalled();
+    });
+
+    it('AC-6: usado entre a leitura e a exclusão (filtro atômico falha) também responde 409', async () => {
+      const { routes } = setup({
+        couponRepository: {
+          findById: jest.fn().mockResolvedValue(buildCoupon({ usageCount: 0 })),
+          deleteIfUnused: jest.fn().mockResolvedValue(false),
+        },
+      });
+
+      await expect(
+        runOperatorChain(routes['DELETE /restaurants/me/coupons/:id'], { restaurantId: 'r-1', params: { id: 'c-1' } }, { send: jest.fn() }),
+      ).rejects.toMatchObject({ statusCode: 409 });
+    });
+
+    it('cupom de outro restaurante responde 404', async () => {
+      const { couponRepository, routes } = setup();
+
+      await expect(
+        runOperatorChain(routes['DELETE /restaurants/me/coupons/:id'], { restaurantId: 'r-outro', params: { id: 'c-1' } }, { send: jest.fn() }),
+      ).rejects.toMatchObject({ statusCode: 404 });
+      expect(couponRepository.deleteIfUnused).not.toHaveBeenCalled();
     });
   });
 });

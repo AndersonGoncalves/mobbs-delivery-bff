@@ -10,68 +10,127 @@ import mongoose from 'mongoose';
 dotenv.config({ path: '.env' });
 
 import { HelpArticleModel } from '../src/modules/help/infra/help-article.mongoose.model';
-import type { NewHelpArticle } from '../src/modules/help/domain/help-article';
-import { legacySlug } from './help-article-v2';
-
-const IMAGE_BASE = 'https://mobbs-delivery-images.s3.us-east-1.amazonaws.com/platform/help/retaguarda/acessorios';
+import { articleV2 } from './help-article-v2';
+import { helpVideos } from './help-videos';
 
 const MODULE_KEY = 'acessorios';
 const MODULE_LABEL = 'Acessórios';
 const MODULE_ORDER = 9;
 
-function article(itemOrder: number, itemLabel: string, linkTo: string, imageKey: string, steps: string[]): NewHelpArticle & { _id: string } {
-  return {
-    _id: `help-retaguarda-${MODULE_KEY}-${imageKey}`,
-    audience: 'retaguarda',
-    moduleKey: MODULE_KEY,
-    moduleLabel: MODULE_LABEL,
-    moduleOrder: MODULE_ORDER,
-    itemLabel,
-    itemOrder,
-    linkTo,
-    title: itemLabel,
-    slug: legacySlug(MODULE_KEY, itemLabel),
-    steps: steps.map((text, index) => (index === 1 ? { text, imageUrl: `${IMAGE_BASE}/${imageKey}.png` } : { text })),
-  };
-}
-
 const ARTICLES = [
-  article(1, 'Cardápio', '/menu/pdf', 'cardapio-pdf', [
-    'Abra Acessórios > Cardápio.',
-    'O PDF do cardápio completo (com fotos, preços e QR code pra pedir pelo app) é gerado automaticamente ao abrir a página — não precisa clicar em nada.',
-    'Use os botões do próprio visualizador de PDF (baixar, imprimir, girar) pra salvar ou imprimir o cardápio — eles já vêm prontos no visualizador do navegador.',
-    'No celular (ou num navegador sem leitor de PDF embutido), a página mostra os botões ABRIR PDF e BAIXAR PDF em vez do visualizador embutido.',
-  ]),
-  article(2, 'QR Code do app', '/settings/qr-code', 'qr-code-app', [
-    'Abra Acessórios > QR Code do app.',
-    'Esse QR code leva direto pro cardápio online do seu restaurante (pedido de delivery/retirada) — use em panfletos, cartões, vitrine.',
-    'Toque em IMPRIMIR QR CODE pra abrir uma folha pronta pra impressão, ou em SALVAR IMAGEM QR CODE pra baixar o PNG e usar em outras artes.',
-    'O link por baixo do QR code também pode ser copiado e compartilhado direto (WhatsApp, redes sociais).',
-  ]),
-  article(3, 'QR Code de mesa', '/settings/table-qr-code', 'qr-code-mesa', [
-    'Abra Acessórios > QR Code de mesa.',
-    'Diferente do QR Code do app (delivery/retirada), este abre o cardápio de mesa — pra colar fisicamente em cada mesa, sem exigir login nem o app instalado.',
-    'Toque em IMPRIMIR QR CODE ou SALVAR IMAGEM QR CODE do mesmo jeito do QR Code do app.',
-    'Um único QR code de mesa serve pra todas as mesas do salão — o cliente escolhe a mesa dele ao abrir o cardápio.',
-  ]),
-  article(4, 'Ímã de geladeira', '/fridge-magnet', 'ima-geladeira', [
-    'Abra Acessórios > Ímã de geladeira.',
-    'Toque em PROCURAR IMAGEM pra trocar o fundo (opcional), ajuste a "Descrição do ímã de geladeira" e a cor do texto — a prévia à direita atualiza sozinha.',
-    'O QR code, o link do cardápio e o WhatsApp do restaurante (se cadastrado) entram automaticamente na arte, sem precisar digitar de novo.',
-    'Toque em SALVAR IMAGEM DO ÍMÃ pra baixar o PNG pronto pra gráfica, ou em IMPRIMIR pra imprimir direto.',
-  ]),
-  article(5, 'Automação Instagram', '/settings/instagram-automation', 'automacao-instagram', [
-    'Abra Acessórios > Automação Instagram — exige uma conta Instagram comercial vinculada à Página do restaurante no Facebook.',
-    'Toque em AUTORIZAR NO FACEBOOK: uma nova aba abre pra você autorizar a conexão com sua conta comercial.',
-    'Depois de autorizado, use + AGENDAR POSTAGEM pra programar uma imagem, legenda e data/hora de publicação — a tabela de "Agendamentos" mostra Agendado/Publicado/Falhou pra cada uma.',
-    'Um agendamento ainda "Agendado" pode ser cancelado pelo ícone de lixeira na linha dele; passou pra "Publicado" ou "Falhou", não dá mais pra desfazer.',
-  ]),
-  article(6, 'Sugestão de Impressoras', '/printer-suggestions', 'sugestao-impressoras', [
-    'Abra Acessórios > Sugestão de Impressoras.',
-    'Veja modelos de impressora térmica testados por outros restaurantes da plataforma, separados por "Computador" e "Celular".',
-    'Toque em "Clique aqui para comprar" ao lado do modelo desejado pra abrir a página de compra (Mercado Livre) em outra aba.',
-    'Essa lista é só uma sugestão — qualquer impressora térmica 80mm (computador) ou Bluetooth (celular) compatível também funciona com o bridge de Impressão Automática.',
-  ]),
+  // specs/0244 (bloco D, 12/12/2026) — versão 2 (capturas da loja de demonstração em v2/acessorios, slug e vídeo 20).
+  articleV2({
+    id: `help-retaguarda-${MODULE_KEY}-cardapio-pdf`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
+    itemOrder: 1, itemLabel: 'Cardápio', linkTo: '/menu/pdf', title: 'Cardápio em PDF',
+    slug: 'cardapio-em-pdf', videos: helpVideos(20),
+    para: 'Gera o cardápio em PDF, pronto para imprimir ou mandar para o cliente. Ele sai sempre com o cardápio atual.',
+    quem: ['Dono, gerente, financeiro e garçom.'],
+    passos: [
+      { t: 'No menu, abra Acessórios > Cardápio. O PDF é gerado sozinho, sem clicar em nada.' },
+      { t: 'No computador, o PDF abre na própria tela. Use os botões do leitor de PDF para baixar ou imprimir.' },
+      { t: 'No celular, aparece "Cardápio em PDF pronto". Clique em "Abrir PDF" ou em "Baixar PDF".', img: 'cardapio-pdf' },
+      { t: 'O PDF traz o nome da loja, o endereço, o WhatsApp, o QR code do app e os produtos de cada categoria, com foto, descrição e preço.', img: 'cardapio-pdf-pagina' },
+    ],
+    dicas: ['Mudou um preço ou um produto? Abra a tela de novo e baixe outro PDF.', 'O endereço e o WhatsApp vêm de Restaurante > Perfil.'],
+    avisos: [
+      'Só entram categorias ativas e produtos disponíveis com "Cardápio do salão (QR Code, PDF e totem)" ligado no cadastro do produto.',
+      '"Não foi possível gerar o PDF do cardápio.": atualize a página.',
+    ],
+    relacao: ['Cardápio > Cardápio: a ordem das categorias do PDF.', 'Cardápio > Produtos: aba "Disponibilidade", em "Em quais cardápios aparece".'],
+  }),
+  articleV2({
+    id: `help-retaguarda-${MODULE_KEY}-qr-code-app`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
+    itemOrder: 2, itemLabel: 'QR Code do app', linkTo: '/settings/qr-code', title: 'QR Code do app',
+    slug: 'qr-code-do-app', videos: helpVideos(20),
+    para: 'O QR code que abre o cardápio da sua loja no celular do cliente, para pedidos de entrega e de retirada no balcão.',
+    quem: ['Dono, gerente, financeiro e garçom.'],
+    passos: [
+      { t: 'No menu, abra Acessórios > QR Code do app.' },
+      { t: 'Clique em "Imprimir QR Code" para imprimir, ou em "Salvar imagem QR Code" para baixar a imagem e usar em outras artes.', img: 'qr-code-app' },
+      { t: 'Embaixo do QR code está o link da loja. Ele também pode ser mandado no WhatsApp e nas redes sociais.' },
+    ],
+    dicas: ['Cole o QR code no balcão, na embalagem, no panfleto e nas redes sociais.'],
+    avisos: ['"Não foi possível gerar o QR code.": atualize a página.', 'Este QR code é para entrega e retirada. Para as mesas, use Acessórios > QR Code de mesa.', 'Trocar o código da loja (em Restaurante > Onboarding) muda o link, e os QR codes já impressos param de funcionar.'],
+    relacao: ['Ímã de geladeira: usa o mesmo QR code numa arte pronta.', 'Restaurante > Onboarding: o link e o código da loja.'],
+  }),
+  // specs/0244 (bloco G, 12/12/2026) — versão 2 (captura em v2/acessorios, slug público e vídeo 31). Corrige a versão
+  // antiga: a página do QR de mesa (`PublicTableMenuPage`) só mostra o cardápio; o cliente não escolhe mesa nem faz pedido.
+  articleV2({
+    id: `help-retaguarda-${MODULE_KEY}-qr-code-mesa`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
+    itemOrder: 3, itemLabel: 'QR Code de mesa', linkTo: '/settings/table-qr-code', title: 'QR Code de mesa',
+    slug: 'qr-code-de-mesa', videos: helpVideos(31),
+    para: 'O QR code que abre o cardápio da loja no celular do cliente, para ele consultar na mesa. Não precisa de login nem do app.',
+    quem: ['Dono, gerente, financeiro e garçom.'],
+    passos: [
+      { t: 'No menu, abra Acessórios > QR Code de mesa.' },
+      { t: 'Clique em "Imprimir QR Code" para imprimir, ou em "Salvar imagem QR Code" para baixar a imagem. Cole perto das mesas.', img: 'qr-code-mesa' },
+      { t: 'Embaixo do QR code está o link do cardápio de mesa.' },
+    ],
+    dicas: ['Um QR code só serve para todas as mesas.'],
+    avisos: [
+      'Por este QR code o cliente só vê o cardápio. Ele não faz pedido: o pedido é lançado pelo garçom no Atendimento de mesas.',
+      'Este QR code é para as mesas. Para entrega e retirada, use Acessórios > QR Code do app.',
+      '"Não foi possível gerar o QR code.": atualize a página.',
+    ],
+    relacao: ['Pedido > Atendimento de mesas: onde o garçom lança os pedidos.', 'Restaurante > Mesas: o cadastro das mesas.'],
+  }),
+  articleV2({
+    id: `help-retaguarda-${MODULE_KEY}-ima-geladeira`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
+    itemOrder: 4, itemLabel: 'Ímã de geladeira', linkTo: '/fridge-magnet', title: 'Ímã de geladeira',
+    slug: 'ima-de-geladeira', videos: helpVideos(20),
+    para: 'Monta a arte de um ímã de geladeira com o QR code do cardápio, para imprimir e entregar junto com o pedido.',
+    quem: ['Dono, gerente, financeiro e garçom.'],
+    passos: [
+      { t: 'No menu, abra Acessórios > Ímã de geladeira.' },
+      { t: 'Em "Imagem de fundo", clique em "Procurar imagem" e escolha a imagem. Para tirar, clique em "Remover imagem".' },
+      { t: 'Escreva a "Descrição do ímã de geladeira" e escolha a "Cor dos textos do ímã de geladeira". Confira tudo na "Prévia".', img: 'ima-geladeira' },
+      { t: 'Clique em "Salvar imagem do ímã" para baixar a arte, ou em "Imprimir".' },
+    ],
+    dicas: ['O nome da loja, o QR code, o link e o WhatsApp entram sozinhos. O WhatsApp vem do telefone em Restaurante > Perfil.', 'Leve a imagem baixada para a gráfica.'],
+    avisos: [
+      'A arte do ímã não fica salva no sistema. Guarde a imagem que você baixou.',
+      '"Permita a abertura da janela de impressão.": o navegador bloqueou a janela. Libere as janelas (pop-ups) deste site e clique em "Imprimir" de novo.',
+    ],
+    relacao: ['QR Code do app: o mesmo QR code, sem a arte.'],
+  }),
+  // specs/0244 (13/12/2026) — versão 2 (captura em v2/acessorios e slug público; sem vídeo).
+  articleV2({
+    id: `help-retaguarda-${MODULE_KEY}-automacao-instagram`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
+    itemOrder: 5, itemLabel: 'Automação Instagram', linkTo: '/settings/instagram-automation', title: 'Automação Instagram (postagens agendadas)',
+    slug: 'automacao-instagram',
+    para: 'Agenda postagens no Instagram da loja. Você escolhe a imagem, o texto e o horário, e a postagem sai sozinha na hora marcada.',
+    quem: ['Dono e gerente.'],
+    passos: [
+      { t: 'Antes, a loja precisa ter uma conta comercial no Instagram, ligada à Página da loja no Facebook.' },
+      { t: 'No menu, abra Acessórios > Automação Instagram e clique em "Autorizar no Facebook". A autorização abre em outra aba: entre com a conta do Facebook da loja e autorize.', img: 'automacao-instagram' },
+      { t: 'Na outra aba aparece "Conta vinculada com sucesso!". Feche essa aba e atualize a tela. Aparece "Instagram conectado como @" e o nome da conta.' },
+      { t: 'Em "Agendamentos", clique em "+ Agendar Postagem". Escolha a "Data da postagem", clique em "Selecionar imagem", escreva o "Texto da postagem" e clique em "Criar Agendamento".' },
+      { t: 'A lista mostra cada postagem com a "Situação": "Agendado", "Publicado" ou "Falhou".' },
+      { t: 'Para cancelar uma postagem ainda "Agendado", clique na lixeira da linha e em "Cancelar agendamento".' },
+    ],
+    dicas: ['O texto da postagem aceita até 2.200 letras.', 'Passe o mouse em "Falhou" para ver o motivo.'],
+    avisos: [
+      '"O navegador bloqueou a nova aba.": libere as janelas (pop-ups) deste site e clique em "Autorizar no Facebook" de novo.',
+      '"A conexão com o Instagram está indisponível no momento.": fale com o suporte.',
+      'Postagem "Publicado" ou "Falhou" não pode mais ser cancelada.',
+      '"Desvincular" tira a conta: as postagens ainda agendadas vão falhar.',
+    ],
+    relacao: ['Ajuda > Suporte: se precisar de ajuda para ligar o Instagram à Página do Facebook.'],
+  }),
+  articleV2({
+    id: `help-retaguarda-${MODULE_KEY}-sugestao-impressoras`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
+    itemOrder: 6, itemLabel: 'Sugestão de Impressoras', linkTo: '/printer-suggestions', title: 'Sugestão de Impressoras',
+    slug: 'sugestao-de-impressoras',
+    para: 'Mostra modelos de impressora térmica usados por outras lojas, com o link para comprar.',
+    quem: ['Dono, gerente, financeiro e garçom.'],
+    passos: [
+      { t: 'No menu, abra Acessórios > Sugestão de Impressoras. Os modelos aparecem em dois grupos: "Impressoras Térmicas (Computador)" e "Impressoras Térmicas (Celular)".', img: 'sugestao-de-impressoras' },
+      { t: 'Clique em "Clique aqui para comprar", ao lado do modelo. A página de compra abre em outra aba.' },
+    ],
+    dicas: ['A impressora de computador é a usada pela Impressão Automática.'],
+    avisos: ['A lista é só uma sugestão. Outros modelos de impressora térmica também podem funcionar.'],
+    relacao: ['Aplicativos > Impressão Automática: imprime os pedidos sozinho no computador ligado à impressora.'],
+  }),
 ];
 
 async function main(): Promise<void> {

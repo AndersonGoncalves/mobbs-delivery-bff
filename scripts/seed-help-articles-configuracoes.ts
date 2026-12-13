@@ -11,31 +11,12 @@ import mongoose from 'mongoose';
 dotenv.config({ path: '.env' });
 
 import { HelpArticleModel } from '../src/modules/help/infra/help-article.mongoose.model';
-import type { NewHelpArticle } from '../src/modules/help/domain/help-article';
-import { articleV2, legacySlug } from './help-article-v2';
+import { articleV2 } from './help-article-v2';
 import { helpVideos } from './help-videos';
-
-const IMAGE_BASE = 'https://mobbs-delivery-images.s3.us-east-1.amazonaws.com/platform/help/retaguarda/configuracoes';
 
 const MODULE_KEY = 'configuracoes';
 const MODULE_LABEL = 'Configurações';
 const MODULE_ORDER = 12;
-
-function article(itemOrder: number, itemLabel: string, linkTo: string, imageKey: string, steps: string[]): NewHelpArticle & { _id: string } {
-  return {
-    _id: `help-retaguarda-${MODULE_KEY}-${imageKey}`,
-    audience: 'retaguarda',
-    moduleKey: MODULE_KEY,
-    moduleLabel: MODULE_LABEL,
-    moduleOrder: MODULE_ORDER,
-    itemLabel,
-    itemOrder,
-    linkTo,
-    title: itemLabel,
-    slug: legacySlug(MODULE_KEY, itemLabel),
-    steps: steps.map((text, index) => (index === 1 ? { text, imageUrl: `${IMAGE_BASE}/${imageKey}.png` } : { text })),
-  };
-}
 
 const ARTICLES = [
   // specs/0244 — versão 2 (texto simples, capturas reais de hml em v2/configuracoes, slug público e vídeo da specs/0303).
@@ -72,12 +53,33 @@ const ARTICLES = [
       'Pedido > Atendimento de mesas: onde o limite e o couvert aparecem.',
     ],
   }),
-  article(2, 'Alarme de pedidos', '/settings/order-alarm', 'alarme-pedidos', [
-    'Abra Configurações > Alarme de pedidos.',
-    'Ligue "Tocar alarme quando chegar pedido", escolha o som e ajuste o volume — um pedido novo do app (delivery/retirada) aguardando confirmação toca esse alarme em qualquer página da retaguarda, enquanto ela estiver aberta.',
-    'Ligue "Repetir enquanto houver pedido aguardando confirmação" pra o alarme não parar sozinho até alguém confirmar o pedido — útil pra não deixar um pedido esquecido.',
-    'Essa preferência vale só para este navegador/computador (não é salva no servidor) — em outro computador, configure de novo; e o navegador só libera o som depois de alguém tocar em qualquer lugar da página (proteção padrão contra autoplay).',
-  ]),
+  articleV2({
+    id: `help-retaguarda-${MODULE_KEY}-alarme-pedidos`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
+    itemOrder: 2, itemLabel: 'Alarme de pedidos', linkTo: '/settings/order-alarm', title: 'Alarme de pedido novo',
+    slug: 'alarme-de-pedidos', videos: helpVideos(22),
+    para: 'Toca um som quando chega um pedido novo do app (delivery ou retirada) esperando confirmação, em qualquer página da retaguarda. Assim ninguém deixa um pedido parado.',
+    quem: ['Dono, gerente e financeiro.'],
+    passos: [
+      { t: 'No menu, abra Configurações > Alarme de pedidos. Não existe botão "Salvar": cada ajuste vale na hora.', img: 'alarme-pedidos' },
+      { t: 'Ligue "Tocar alarme quando chegar pedido".' },
+      { t: 'Em "Som do alarme", escolha entre Sino, Campainha, Alerta rápido, Sirene e Acorde suave. Ajuste o "Volume" e toque em "Testar som" para ouvir.' },
+      { t: 'Ligue "Repetir enquanto houver pedido aguardando confirmação" para o som continuar até alguém confirmar o pedido. Desligado, ele toca uma vez a cada pedido novo.' },
+      { t: 'Quando chega um pedido, além do som aparece o aviso "Pedido novo #N" no alto da tela, à direita. O botão "Abrir" leva para Pedido > Pedidos do app. O aviso aparece mesmo com o som desligado e some sozinho depois de alguns segundos.' },
+    ],
+    dicas: [
+      'Deixe a retaguarda aberta no computador do balcão, com o volume do computador ligado.',
+      'O número em vermelho no menu "Pedido" mostra quantos pedidos estão esperando confirmação.',
+    ],
+    avisos: [
+      'O ajuste vale só para este navegador e este computador. Em outro computador, ligue o alarme de novo.',
+      'Não tocou: o navegador só libera o som depois de alguém clicar em qualquer lugar da página. Clique uma vez na tela ao abrir a retaguarda.',
+      'Com a retaguarda fechada, não toca.',
+    ],
+    relacao: [
+      'Pedido > Pedidos do app: onde o pedido novo é confirmado.',
+      'Configurações > Geral: outros ajustes da loja.',
+    ],
+  }),
 ];
 
 async function main(): Promise<void> {

@@ -24,33 +24,12 @@ import mongoose from 'mongoose';
 dotenv.config({ path: '.env' });
 
 import { HelpArticleModel } from '../src/modules/help/infra/help-article.mongoose.model';
-import type { NewHelpArticle, HelpArticleStep } from '../src/modules/help/domain/help-article';
-import { articleV2, legacySlug } from './help-article-v2';
+import { articleV2 } from './help-article-v2';
 import { helpVideos } from './help-videos';
-
-const IMAGE_BASE = 'https://mobbs-delivery-images.s3.us-east-1.amazonaws.com/platform/help/retaguarda/restaurante';
 
 const MODULE_KEY = 'restaurante';
 const MODULE_LABEL = 'Restaurante';
 const MODULE_ORDER = 1;
-
-/** Cada passo decide por conta própria se leva imagem — ver cabeçalho de `seed-help-articles-cardapio.ts`. */
-function article(itemOrder: number, itemLabel: string, linkTo: string, articleImageKey: string, steps: ([string] | [string, string])[]): NewHelpArticle & { _id: string } {
-  const mapped: HelpArticleStep[] = steps.map(([text, imageKey]) => (imageKey ? { text, imageUrl: `${IMAGE_BASE}/${imageKey}.png` } : { text }));
-  return {
-    _id: `help-retaguarda-${MODULE_KEY}-${articleImageKey}`,
-    audience: 'retaguarda',
-    moduleKey: MODULE_KEY,
-    moduleLabel: MODULE_LABEL,
-    moduleOrder: MODULE_ORDER,
-    itemLabel,
-    itemOrder,
-    linkTo,
-    title: itemLabel,
-    slug: legacySlug(MODULE_KEY, itemLabel),
-    steps: mapped,
-  };
-}
 
 const ARTICLES = [
   // specs/0244 — versão 2 (texto simples, capturas reais de hml em v2/restaurante, slug público e vídeo da specs/0303).
@@ -106,12 +85,30 @@ const ARTICLES = [
     ],
     relacao: ['Horário de funcionamento: define quando a loja aparece aberta no app.', 'Configurações > Geral: estoque nas vendas, abertura do caixa e pedido mínimo ficam lá.'],
   }),
-  article(3, 'Formas de Pagamento', '/settings/payment-methods', 'payment-methods', [
-    ['Abra Restaurante > Formas de Pagamento.'],
-    ['Na coluna "Aceita no app", marque as formas que o cliente pode escolher no checkout: Dinheiro, Pix, Cartão de Débito/Crédito na maquininha, ou Cartão de Crédito Online (quando houver um gateway configurado em Integrações).', 'payment-methods'],
-    ['Na coluna "Confirma pedido automaticamente", marque as formas em que o pedido pago já entra direto na fila de preparo (impressão automática), sem o operador precisar tocar em "Confirmar" manualmente.'],
-    ['Toque em SALVAR.'],
-  ]),
+  articleV2({
+    id: `help-retaguarda-${MODULE_KEY}-payment-methods`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
+    itemOrder: 3, itemLabel: 'Formas de Pagamento', linkTo: '/settings/payment-methods', title: 'Formas de pagamento',
+    slug: 'formas-de-pagamento', videos: helpVideos(6, 7),
+    para: 'Aqui você escolhe como o cliente pode pagar no app e quais pedidos já entram confirmados, sem ninguém precisar clicar em "Confirmar".',
+    quem: ['Dono e gerente.'],
+    passos: [
+      { t: 'No menu, abra Restaurante > Formas de Pagamento.' },
+      { t: 'Na coluna "Aceita no app", marque as formas que o cliente pode escolher ao fechar o pedido: Dinheiro, PIX, Cartão de Débito Maquininha e Cartão de Crédito Maquininha.', img: 'pagamento-tabela' },
+      { t: 'Na coluna "Confirma pedido automaticamente", marque as formas em que o pedido já entra confirmado e vai para a impressão sozinho. Essa coluna só libera para a forma que está marcada em "Aceita no app".' },
+      { t: 'Clique em "Salvar". Aparece o aviso verde "Salvo".' },
+    ],
+    dicas: [
+      'Maquininha: o motoboy leva a máquina na entrega, ou o cliente paga no balcão na retirada.',
+      'Para o Pix, cadastre também a chave em Restaurante > Chave Pix. Com ela o app gera o Pix copia e cola de cada pedido.',
+      '"Cartão de Crédito Online" é o cartão pago dentro do app. Ele precisa do Mercado Pago conectado em Integrações.',
+      'Desmarcou "Aceita no app"? O "Confirma pedido automaticamente" daquela forma é desmarcado junto.',
+    ],
+    avisos: [
+      '"Não foi possível salvar — tente novamente.": confira a internet e clique em "Salvar" de novo.',
+      'Mudou as marcações e não salvou? Nada muda no app. Sempre termine em "Salvar".',
+    ],
+    relacao: ['Chave Pix: a chave que recebe o dinheiro do Pix.', 'Integrações > Mercado Pago: libera o cartão de crédito online.'],
+  }),
   articleV2({
     id: `help-retaguarda-${MODULE_KEY}-business-hours`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
     itemOrder: 4, itemLabel: 'Horário de funcionamento', linkTo: '/settings/business-hours', title: 'Horário de funcionamento',
@@ -131,32 +128,115 @@ const ARTICLES = [
     avisos: ['"Horário de fechamento não pode ser anterior ao de abertura.": corrija o "Fecha às" daquele dia.'],
     relacao: ['Perfil: a chave da loja mostra se você está dentro ou fora do horário.', 'Home: o passo "Confirmar horário" leva para esta tela.'],
   }),
-  article(5, 'Entrega', '/settings/delivery', 'delivery', [
-    ['Abra Restaurante > Entrega.'],
-    ['Em "Modalidades de pedido", marque Entrega e/ou Retirada — só o que for marcado aparece pro cliente escolher no checkout.', 'delivery'],
-    ['Preencha o tempo estimado (mínimo e máximo, em minutos) de entrega e de retirada — esse tempo aparece pro cliente acompanhar o pedido.'],
-    ['Em "Cálculo da taxa de entrega", escolha como a taxa é cobrada: valor fixo pra qualquer endereço, grátis, ou "Tabela por bairro".'],
-    ['Se escolher "Tabela por bairro", role até "Taxa de entrega por bairro" e cadastre cada bairro com sua taxa (R$) — bairros sem valor cadastrado ficam sem taxa calculável, o que pode travar o checkout do cliente.'],
-  ]),
-  article(6, 'Chave Pix', '/settings/pix', 'pix', [
-    ['Abra Restaurante > Chave Pix.'],
-    ['Preencha "Chave Pix" com a chave que recebe o dinheiro (pode ser CPF, CNPJ, e-mail, telefone ou chave aleatória) e escolha o "Tipo da chave" correspondente.', 'pix'],
-    ['Preencha "Nome do beneficiário" exatamente como aparece na conta bancária dona da chave — é esse nome que aparece pro cliente conferir antes de pagar.'],
-    ['Toque em SALVAR. A partir daí, todo pedido passa a gerar um Pix copia-e-cola automático — e o recibo de WhatsApp envia o código numa mensagem separada, só com ele, pra copiar com um toque.'],
-  ]),
-  article(7, 'Notificações', '/settings/notifications', 'notifications', [
-    ['Abra Restaurante > Notificações.'],
-    ['Em "Conexão do WhatsApp", toque em CONECTAR WHATSAPP e escaneie o QR code com o WhatsApp do celular do restaurante — sem essa conexão, nenhuma mensagem automática é enviada (o aviso "WhatsApp desconectado" some assim que conectar).', 'notifications'],
-    ['Em "Mensagens por WhatsApp", cada tipo de mensagem (recibo do pedido, pedido confirmado, saiu pra entrega, etc.) tem o próprio liga/desliga — desative só o que não quiser enviar.'],
-    ['Edite o texto de cada mensagem no campo abaixo dela; os textos entre chaves (ex. {nomeCliente}, {numeroPedido}) são preenchidos automaticamente pelo sistema — não apague as chaves, só o texto ao redor.'],
-  ]),
-  article(8, 'App do cliente', '/settings/app', 'app', [
-    ['Abra Restaurante > App do cliente.'],
-    ['Em "Identidade visual", toque em ENVIAR LOGO para subir a logo da loja (recomendado: até 1024×1024px).', 'app'],
-    ['Escolha a "Cor primária do app" entre as opções prontas ou digite um código de cor — é a cor usada em botões e destaques no app do cliente.'],
-    ['Ajuste também a "Cor do texto/ícone sobre a cor primária" e a "Cor do card de boas-vindas" para manter contraste e legibilidade.'],
-    ['Role a página até o final e toque em Salvar.'],
-  ]),
+  articleV2({
+    id: `help-retaguarda-${MODULE_KEY}-delivery`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
+    itemOrder: 5, itemLabel: 'Entrega', linkTo: '/settings/delivery', title: 'Entrega, retirada e taxa de entrega',
+    slug: 'entrega', videos: helpVideos(8, 9),
+    para: 'Aqui você define se a loja faz entrega, retirada ou as duas, o tempo de espera, quanto cobra de taxa e quais cidades atende.',
+    quem: ['Dono e gerente.'],
+    passos: [
+      { t: 'No menu, abra Restaurante > Entrega.' },
+      { t: 'Em "Modalidades de pedido", marque Entrega, Retirada ou as duas. Só o que estiver marcado aparece para o cliente.', img: 'entrega-modalidades' },
+      { t: 'Preencha o tempo de entrega e o tempo de retirada, mínimo e máximo, em minutos. O cliente vê esse tempo no app.' },
+      { t: 'Em "Cálculo da taxa de entrega", escolha "Sem taxa de entrega (grátis)", "Valor fixo" (o mesmo valor para todo endereço) ou "Tabela por bairro".', img: 'entrega-calculo' },
+      { t: 'Com "Valor fixo", digite o valor em "Valor da taxa de entrega (R$)".' },
+      { t: 'Com "Tabela por bairro", vá até "Taxa de entrega por bairro". Clique em "Adicionar bairro" e preencha o bairro e a taxa. Repita para cada bairro. A lixeira remove a linha.', img: 'entrega-bairros' },
+      { t: 'Em "Taxa para os demais bairros (R$)", digite quanto cobrar de um bairro que não está na tabela. Deixe vazio se a loja não entrega fora dos bairros da tabela.' },
+      { t: 'Em "Cidades atendidas", a cidade da loja já entra sozinha. Para atender outra cidade, digite o nome em "Cidade" e clique em "Adicionar". O "x" remove a cidade.', img: 'entrega-cidades' },
+      { t: 'Clique em "Salvar". Aparece o aviso verde "Salvo".' },
+    ],
+    dicas: [
+      'Escreva o bairro do jeito que o cliente conhece. Exemplo: Bela Vista.',
+      'Pedido de outra cidade só é aceito se a cidade estiver em "Cidades atendidas".',
+      'Só faz retirada? Desmarque "Entrega". A taxa não é cobrada na retirada.',
+    ],
+    avisos: [
+      '"Escolha pelo menos uma modalidade (entrega ou retirada)": marque Entrega ou Retirada antes de salvar.',
+      'Tabela por bairro com "Taxa para os demais bairros" vazia: o cliente de um bairro fora da tabela não consegue fechar o pedido.',
+      'O card "Taxa de entrega por bairro" fica travado se o cálculo não for "Tabela por bairro".',
+    ],
+    relacao: ['Perfil: o endereço da loja define a cidade atendida.', 'Formas de Pagamento: como o cliente paga a entrega.'],
+  }),
+  articleV2({
+    id: `help-retaguarda-${MODULE_KEY}-pix`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
+    itemOrder: 6, itemLabel: 'Chave Pix', linkTo: '/settings/pix', title: 'Chave Pix',
+    slug: 'chave-pix', videos: helpVideos(6),
+    para: 'Aqui você cadastra a chave Pix que recebe o dinheiro dos pedidos. Com ela, o app gera o Pix copia e cola de cada pedido.',
+    quem: ['Só o dono.'],
+    passos: [
+      { t: 'No menu, abra Restaurante > Chave Pix.' },
+      { t: 'Em "Chave Pix", digite a chave que recebe o dinheiro.', img: 'pix-formulario' },
+      { t: 'Em "Tipo da chave", escolha Telefone, CPF, CNPJ, E-mail ou Chave aleatória, igual à chave digitada.', img: 'pix-tipos' },
+      { t: 'Em "Nome do beneficiário", digite o nome igual ao da conta do banco. O cliente confere esse nome antes de pagar.' },
+      { t: 'Clique em "Salvar". Aparece o aviso verde "Salvo".' },
+    ],
+    dicas: [
+      'O recibo do pedido no WhatsApp manda o Pix copia e cola numa mensagem separada, só com o código, para o cliente copiar com um toque.',
+      'Lembre de marcar o PIX em Restaurante > Formas de Pagamento.',
+      'Teste a chave fazendo um Pix de valor pequeno para ela.',
+    ],
+    avisos: [
+      'Chave errada manda o dinheiro para outra conta. Confira cada número antes de salvar.',
+      'Tipo da chave diferente da chave digitada: o Pix do cliente pode não funcionar.',
+    ],
+    relacao: ['Formas de Pagamento: liga o PIX no app.', 'Notificações: o recibo de WhatsApp que leva o Pix copia e cola.'],
+  }),
+  // specs/0244 (13/12/2026) — versão 2 (captura em v2/restaurante, slug público e vídeo 11 da specs/0303).
+  articleV2({
+    id: `help-retaguarda-${MODULE_KEY}-notifications`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
+    itemOrder: 7, itemLabel: 'Notificações', linkTo: '/settings/notifications', title: 'Notificações: WhatsApp da loja e mensagens automáticas',
+    slug: 'notificacoes', videos: helpVideos(11),
+    para: 'Conecta o WhatsApp da loja e define as mensagens automáticas que o cliente recebe: recibo do pedido, pedido confirmado, em preparo, saiu para entrega, entregue, cancelado e outras.',
+    quem: ['Dono e gerente.'],
+    passos: [
+      { t: 'No menu, abra Restaurante > Notificações. Em "Conexão do WhatsApp", clique em "Conectar WhatsApp". Aparece um QR code.' },
+      { t: 'No celular da loja, abra o WhatsApp, toque em "Aparelhos conectados" e em "Conectar um aparelho", e leia o código. A tela atualiza sozinha e mostra "WhatsApp conectado".', img: 'notificacoes' },
+      { t: 'Em "Mensagens por WhatsApp", cada mensagem tem o seu botão "Ativada"/"Desativada". Ele salva na hora.' },
+      { t: 'Para mudar um texto, edite o campo da mensagem. As palavras entre chaves, como {nomeCliente} e {numeroPedido}, são trocadas pelos dados de cada pedido. A "Prévia" mostra como o cliente vai receber.' },
+      { t: 'No fim da página, clique em "Salvar". Aparece "Salvo".' },
+    ],
+    dicas: [
+      '"Pedir comprovante do Pix" sai logo depois do recibo, só quando o pagamento é pela chave Pix da loja. O Pix pelo Mercado Pago se confirma sozinho.',
+      '"Avisar restaurante de pedido novo" preenche a mensagem do botão "WhatsApp" no acompanhamento do pedido, no app do cliente.',
+      'Em "Pedido cancelado", {motivoCancelamento} mostra o motivo informado ao cancelar.',
+    ],
+    avisos: [
+      'Sem o WhatsApp conectado, nenhuma mensagem automática é enviada. A Home mostra o aviso "WhatsApp desconectado".',
+      'Não apague as chaves dos textos, só o texto em volta delas.',
+      '"Desconectar" para todas as mensagens até conectar de novo.',
+    ],
+    relacao: ['Chave Pix: a chave usada no recibo com Pix copia e cola.', 'Pedido > Campanhas: mensagens em massa pelo mesmo WhatsApp.'],
+  }),
+  articleV2({
+    id: `help-retaguarda-${MODULE_KEY}-app`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
+    itemOrder: 8, itemLabel: 'App do cliente', linkTo: '/settings/app', title: 'App do cliente: logo, cores e banners',
+    slug: 'app-do-cliente', videos: helpVideos(12),
+    para: 'Aqui você deixa o app da loja com a sua cara: logo, cores, tema, mensagens, vitrines do cardápio e banners.',
+    quem: ['Dono e gerente.'],
+    passos: [
+      { t: 'No menu, abra Restaurante > App do cliente.' },
+      { t: 'Em "Identidade visual", clique em "Enviar logo" e escolha a imagem da marca. Depois escolha a "Cor primária do app", a cor dos botões e destaques.', img: 'app-logo-cor' },
+      { t: 'Em "Tema do app do cliente", veja a prévia e escolha "Fundo branco" ou "Fundo colorido". Em "Mensagem de boas-vindas", escreva o texto do card que aparece no início do app.', img: 'app-tema-mensagens' },
+      { t: 'Em "Vitrine do cardápio", ligue "Mostrar destaques", "Mostrar mais pedidos" e "Sugestões no carrinho (\'Peça também\')".', img: 'app-vitrine' },
+      { t: 'Para os banners, ligue "Mostrar banners" e clique em "Adicionar banner". Clique em "Enviar imagem" e, em "Destino ao tocar", escolha para onde o cliente vai: um produto, uma categoria, um link externo, Destaques, Mais pedidos ou Nenhum.', img: 'app-banners' },
+      { t: 'Clique em "Salvar", no fim da página. Aparece o aviso verde "Salvo".' },
+      { t: 'Abra o link da sua loja para conferir. A cor, a logo, a mensagem e o banner já aparecem para o cliente.', img: 'app-resultado' },
+    ],
+    dicas: [
+      'Logo: imagem quadrada, até 1024×1024px. Banner: imagem bem larga, até 1200×400px.',
+      'Os produtos de cada vitrine são marcados no cadastro do produto, em Cardápio > Produtos.',
+      'Com vários banners, use as setas para mudar a ordem. A lixeira remove o banner.',
+      '"Mensagem de compartilhamento" vai junto com o link quando o cliente compartilha a loja. Ela já vem pronta.',
+      'Produto sem foto? Use "Enviar imagem padrão de produto" para mostrar uma imagem da loja no lugar.',
+    ],
+    avisos: [
+      'Mudou e não salvou? Nada muda no app. Sempre termine em "Salvar".',
+      'Vitrine ligada sem nenhum produto marcado não aparece no app.',
+      '"Não foi possível enviar a imagem. Tente novamente.": confira a internet e envie de novo.',
+      '"Sua assinatura está com pendência…": regularize em Financeiro > Planos e assinatura para enviar imagens.',
+    ],
+    relacao: ['Onboarding: o link e o QR code da loja.', 'Cardápio > Destaques, Mais pedidos e Peça também: a ordem dos produtos em cada vitrine.'],
+  }),
   articleV2({
     id: `help-retaguarda-${MODULE_KEY}-operators`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
     itemOrder: 9, itemLabel: 'Operadores', linkTo: '/settings/operators', title: 'Operadores (sua equipe)',
@@ -197,12 +277,28 @@ const ARTICLES = [
     ],
     relacao: ['Garçons e Motoboys: mostram quem tem esses papéis.', 'O "Acesso total" tira os cadeados do menu do gerente.'],
   }),
-  article(10, 'Mesas', '/tables', 'tables', [
-    ['Abra Restaurante > Mesas — o cadastro das mesas físicas do salão, usado depois em Pedido > Atendimento de mesas.', 'tables'],
-    ['Toque em NOVA pra cadastrar uma mesa: dê um nome (ex. "Mesa 1") e, se quiser, a capacidade de lugares (só informativo, não bloqueia lançar mais pedidos numa mesa "cheia").'],
-    ['Use FAIXAS pra cadastrar várias mesas de uma vez (ex. Mesa 1 a Mesa 10, de uma só tacada) em vez de criar uma por uma — útil ao configurar o salão inteiro pela primeira vez.'],
-    ['Cada mesa cadastrada aqui aparece em Pedido > Atendimento de mesas, com o status Livre/Ocupada atualizado automaticamente conforme os pedidos são abertos e fechados — não precisa marcar esse status manualmente.'],
-  ]),
+  // specs/0244 (bloco G, 12/12/2026) — versão 2 (capturas em v2/restaurante, slug público e vídeo 31 da specs/0303).
+  articleV2({
+    id: `help-retaguarda-${MODULE_KEY}-tables`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
+    itemOrder: 10, itemLabel: 'Mesas', linkTo: '/tables', title: 'Mesas',
+    slug: 'mesas', videos: helpVideos(31),
+    para: 'É o cadastro das mesas do salão. As mesas cadastradas aqui aparecem em Pedido > Atendimento de mesas.',
+    quem: ['Dono e gerente.'],
+    passos: [
+      { t: 'No menu, abra Restaurante > Mesas. A lista mostra cada mesa, a capacidade e o status ("Livre" ou "Ocupada").', img: 'mesas-lista' },
+      { t: 'Para criar várias mesas de uma vez, clique em "Faixas". Em "De" e "Até", digite a faixa (por exemplo, de 1 até 10) e clique em "Criar".', img: 'mesas-faixas' },
+      { t: 'Para criar uma mesa só, clique no botão de mais (+). Digite o "Número ou nome" e, se quiser, a "Capacidade (opcional)", e clique em "Salvar".', img: 'mesas-nova' },
+      { t: 'Para alterar ou excluir, use o menu de três pontinhos da mesa.' },
+      { t: 'Se a loja atende no carro, ligue "Tenho Drive-Thru", no alto da página. O Drive-Thru aparece no Atendimento de mesas.' },
+    ],
+    dicas: [
+      'O status "Livre" ou "Ocupada" muda sozinho quando a mesa é aberta ou fechada no atendimento.',
+      'A capacidade é só informativa.',
+      'O limite de consumo por mesa e os dias com música ao vivo (couvert) ficam em Configurações > Geral.',
+    ],
+    avisos: ['Mesa ocupada não pode ser alterada nem excluída. Feche o atendimento antes.', '"Não foi possível excluir a mesa.": atualize a página e tente de novo.'],
+    relacao: ['Pedido > Atendimento de mesas: onde as mesas são usadas.', 'Acessórios > QR Code de mesa: o cardápio para o cliente consultar na mesa.'],
+  }),
   articleV2({
     id: `help-retaguarda-${MODULE_KEY}-waiters`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
     itemOrder: 11, itemLabel: 'Garçons', linkTo: '/waiters', title: 'Garçons',
