@@ -71,6 +71,7 @@ const companySchema = new Schema({
   phone: { type: String, default: '' },
   email: { type: String, default: '' },
   instagramUrl: { type: String, default: '' },
+  facebookUrl: { type: String, default: '' },
   termsUrl: { type: String, default: '' },
   privacyUrl: { type: String, default: '' },
   backgroundColor: { type: String, default: '' },
