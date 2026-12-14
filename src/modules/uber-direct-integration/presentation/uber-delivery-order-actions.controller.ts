@@ -5,6 +5,7 @@ import { BaseRouter } from '../../../shared/router/base.router';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
 import { requireOperatorRole } from '../../../shared/http/require-operator-role.middleware';
 import { IOrderRepository } from '../../orders/domain/repositories/order.repository.interface';
+import { isLalamoveDeliveryActive } from '../../orders/domain/entities/order.entity';
 import { IUberDeliveryConfigRepository } from '../domain/repositories/uber-delivery-config.repository.interface';
 import { UberDeliveryDispatchService } from '../domain/services/uber-delivery-dispatch.service';
 import { UberDirectApiError } from '../infra/uber-direct-client';
@@ -61,6 +62,8 @@ export class UberDeliveryOrderActionsController extends BaseRouter {
       }
       if (order.deliveryMotoboy) throw new ConflictError('Pedido já tem motoboy próprio atribuído');
       if (order.uberDelivery) throw new ConflictError('Pedido já tem uma entrega Uber despachada');
+      // specs/0307 REQ-4 — uma forma de entrega ativa por pedido.
+      if (isLalamoveDeliveryActive(order.lalamoveDelivery)) throw new ConflictError('Pedido já tem uma entrega Lalamove despachada');
 
       const config = await this.uberDeliveryConfigRepository.findByRestaurantId(req.restaurantId!);
       if (!config) throw new BadRequestError('Configuração Uber Entregas não encontrada — configure em Integrações > Uber Entregas antes de despachar');

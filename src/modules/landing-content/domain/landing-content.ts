@@ -100,6 +100,7 @@ export interface LandingCompany {
   phone: string;
   email: string;
   instagramUrl: string;
+  facebookUrl: string;
   termsUrl: string;
   privacyUrl: string;
   /** Cor do rodapé (`#RRGGBB`); vazio = padrão da página. */
@@ -166,6 +167,7 @@ export const EMPTY_LANDING_COMPANY: Readonly<LandingCompany> = {
   phone: '',
   email: '',
   instagramUrl: '',
+  facebookUrl: '',
   termsUrl: '',
   privacyUrl: '',
   backgroundColor: '',

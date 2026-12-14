@@ -94,6 +94,7 @@ const companySchema = z.object({
   phone: z.string().trim().max(32).default(''),
   email: z.union([z.literal(''), z.string().trim().max(254).email('E-mail inválido')]).default(''),
   instagramUrl: optionalHttpsUrl,
+  facebookUrl: optionalHttpsUrl,
   termsUrl: optionalHttpsUrl,
   privacyUrl: optionalHttpsUrl,
   backgroundColor: optionalColor,

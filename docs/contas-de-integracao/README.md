@@ -12,6 +12,8 @@ arquivo aqui cobre exatamente isso, pra uma integração:
 - [Mercado Pago](./mercado-pago.md)
   - [Mercado Pago — homologação e produção (estado, passos e pendências)](./mercado-pago-hml-producao.md)
 - [99Food](./99food.md)
+- [Lalamove](./lalamove.md) — entregador avulso, conta própria do restaurante (`specs/0307`)
+- Rappi — ver [`../RAPPI.md`](../RAPPI.md) (`specs/0308`; depende do cadastro da BsDelivery como integradora)
 - [Asaas (Pix dos pedidos)](./asaas.md) — **desativado nos pedidos desde 24/11/2026**; o Asaas fica só com a mensalidade da plataforma
 - [Inventário de contas e credenciais da homologação](./inventario-homologacao.md) — o que existe, de quem é, onde está a credencial e o que revogar no fim do teste do QA
 
@@ -26,6 +28,8 @@ arquivo aqui cobre exatamente isso, pra uma integração:
 | FocusNFe (fiscal) | ⏳ ainda não testado de ponta a ponta (precisa de CNPJ e certificado A1) |
 | Asaas | ✅ só na mensalidade da plataforma (anual, mensal, atraso, carência, bloqueio, estornos) — não usado nos pedidos |
 | Keeta | ⏳ sem sandbox aberto; não testado |
+| Lalamove | ⏳ implementada (14/12/2026), escondida pelo switch; roteiro no sandbox pendente |
+| Rappi | ⏳ implementada (14/12/2026), escondida pelo switch; sem credencial de integradora ainda |
 | E-mail (Amazon SES) | ✅ aviso de login testado em hml; produção aguarda a liberação da AWS |
 
 Roteiro pronto para mandar ao QA: `mobbs-delivery-app/docs/process/roteiro-qa-funcionalidades.md` (o sistema

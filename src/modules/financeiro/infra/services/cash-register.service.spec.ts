@@ -910,6 +910,15 @@ describe('CashRegisterService (specs/0014-financeiro REQ-5, specs/0118-controle-
       expect(cashRegisterRepository.addMovement).toHaveBeenCalledWith('cr-1', expect.objectContaining({ description: 'Venda #3 (iFood (online))' }));
     });
 
+    // specs/0308-integracao-rappi REQ-11.
+    it('specs/0308 REQ-11: cartão online da Rappi entra como "Rappi (online)"', async () => {
+      const { cashRegisterRepository, service } = setup();
+
+      await service.addAutomaticEntry({ restaurantId: 'r-1', orderId: 'o-rp', orderNumber: 4, amount: 10, paymentMethod: 'creditCardOnline', source: 'rappi' });
+
+      expect(cashRegisterRepository.addMovement).toHaveBeenCalledWith('cr-1', expect.objectContaining({ description: 'Venda #4 (Rappi (online))' }));
+    });
+
     it('caixa pendente ainda aberto sincroniza pagamentos de antes E depois da virada do dia', async () => {
       const { service, orderRepository, cashRegisterRepository } = setup({
         cashRegisterRepository: { findById: jest.fn().mockResolvedValue(buildSession({ openedAt: '2026-09-08T11:00:00Z' })) },

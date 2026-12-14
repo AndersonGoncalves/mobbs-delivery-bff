@@ -53,6 +53,11 @@ export class PlatformConfigController extends BaseRouter {
         ninetyNineFoodIntegrationIsNew: isNew(snapshot.ninetyNineFoodIntegrationEnabled, snapshot.ninetyNineFoodIntegrationEnabledAt),
         keetaIntegrationEnabled: snapshot.keetaIntegrationEnabled,
         keetaIntegrationIsNew: isNew(snapshot.keetaIntegrationEnabled, snapshot.keetaIntegrationEnabledAt),
+        // specs/0307 REQ-12 e specs/0308 REQ-13 — mesma mecânica do Keeta (menu escondido + tag "Novo").
+        lalamoveIntegrationEnabled: snapshot.lalamoveIntegrationEnabled,
+        lalamoveIntegrationIsNew: isNew(snapshot.lalamoveIntegrationEnabled, snapshot.lalamoveIntegrationEnabledAt),
+        rappiIntegrationEnabled: snapshot.rappiIntegrationEnabled,
+        rappiIntegrationIsNew: isNew(snapshot.rappiIntegrationEnabled, snapshot.rappiIntegrationEnabledAt),
         kdsAppEnabled: snapshot.kdsAppEnabled,
         kdsAppIsNew: isNew(snapshot.kdsAppEnabled, snapshot.kdsAppEnabledAt),
         comandaAppEnabled: snapshot.comandaAppEnabled,

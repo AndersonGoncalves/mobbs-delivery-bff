@@ -165,6 +165,9 @@ interface RestaurantLeanDocument {
   keetaTokenExpiresAt?: string;
   keetaConnectedAt?: string;
   keetaAuthorizationState?: string;
+  rappiStoreId?: string;
+  rappiStoreName?: string;
+  rappiConnectedAt?: string;
 }
 
 const ALL_PAYMENT_METHODS: PaymentMethod[] = ['creditCard', 'debitCard', 'pix', 'cash'];
@@ -309,6 +312,9 @@ function toEntity(doc: RestaurantLeanDocument): IRestaurant {
     keetaTokenExpiresAt: doc.keetaTokenExpiresAt,
     keetaConnectedAt: doc.keetaConnectedAt,
     keetaAuthorizationState: doc.keetaAuthorizationState,
+    rappiStoreId: doc.rappiStoreId,
+    rappiStoreName: doc.rappiStoreName,
+    rappiConnectedAt: doc.rappiConnectedAt,
   };
 }
 
@@ -857,6 +863,44 @@ export class RestaurantMongooseRepository implements IRestaurantRepository {
         },
       },
     );
+  }
+
+  // specs/0308-integracao-rappi REQ-2 — vínculo por Store ID, ver docstrings na interface.
+  async saveRappiBinding(id: string, data: { storeId: string; storeName?: string }): Promise<IRestaurant> {
+    const existing = await RestaurantModel.findById(id).lean<RestaurantLeanDocument>();
+    const sameStore = existing?.rappiStoreId === data.storeId;
+    const doc = await RestaurantModel.findByIdAndUpdate(
+      id,
+      {
+        $set: {
+          rappiStoreId: data.storeId,
+          rappiConnectedAt: sameStore && existing?.rappiConnectedAt ? existing.rappiConnectedAt : new Date().toISOString(),
+          ...(data.storeName ? { rappiStoreName: data.storeName } : {}),
+        },
+        ...(data.storeName ? {} : { $unset: { rappiStoreName: 1 } }),
+      },
+      { new: true },
+    ).lean<RestaurantLeanDocument>();
+    return toEntity(doc as RestaurantLeanDocument);
+  }
+
+  async disconnectRappi(id: string): Promise<IRestaurant> {
+    const doc = await RestaurantModel.findByIdAndUpdate(
+      id,
+      { $unset: { rappiStoreId: 1, rappiStoreName: 1, rappiConnectedAt: 1 } },
+      { new: true },
+    ).lean<RestaurantLeanDocument>();
+    return toEntity(doc as RestaurantLeanDocument);
+  }
+
+  async findByRappiStoreId(storeId: string): Promise<IRestaurant | null> {
+    const doc = await RestaurantModel.findOne({ rappiStoreId: storeId }).lean<RestaurantLeanDocument>();
+    return doc ? toEntity(doc) : null;
+  }
+
+  async listRappiConnected(): Promise<IRestaurant[]> {
+    const docs = await RestaurantModel.find({ rappiStoreId: { $exists: true, $ne: null } }).lean<RestaurantLeanDocument[]>();
+    return docs.map(toEntity);
   }
 
   async markAsaasCheckoutWebhookRegistered(id: string): Promise<IRestaurant> {

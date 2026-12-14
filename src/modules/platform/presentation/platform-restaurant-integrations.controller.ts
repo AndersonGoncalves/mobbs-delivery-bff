@@ -21,6 +21,10 @@ import {
   adminOverrideMercadoPagoSchema,
   adminOverrideNinetyNineFoodSchema,
 } from './platform-restaurant-integrations.schemas';
+import type { RappiStoreBindingService } from '../../rappi-integration/domain/rappi-store-binding.service';
+import { toRappiBindingView } from '../../rappi-integration/domain/rappi-store-binding.service';
+import { saveRappiStoreSchema } from '../../rappi-integration/presentation/rappi-onboarding.schemas';
+import { toRappiBindingHttpError } from '../../rappi-integration/presentation/rappi-binding-errors';
 
 type AsyncHandler = (req: Request, res: Response) => Promise<void>;
 
@@ -56,6 +60,8 @@ export class PlatformRestaurantIntegrationsController extends BaseRouter {
     // specs/0237 — opcionais só para os testes antigos; em produção sempre injetados (`main.ts`).
     private readonly paymentRepository?: Pick<IPaymentRepository, 'findOpenOrderNumbersWithPendingMercadoPagoPayment'>,
     private readonly ninetyNineFoodEntregaActivation?: Pick<NinetyNineFoodEntregaActivationService, 'activate' | 'deactivate'>,
+    // specs/0308-integracao-rappi REQ-14 — mesma validação do dono (Store ID contra a integração).
+    private readonly rappiStoreBinding?: Pick<RappiStoreBindingService, 'bind' | 'unbind'>,
   ) {
     super();
   }
@@ -130,6 +136,8 @@ export class PlatformRestaurantIntegrationsController extends BaseRouter {
           keetaShopId: restaurant.keetaShopId ?? null,
           keetaConnectedAt: restaurant.keetaConnectedAt ?? null,
         },
+        // specs/0308-integracao-rappi REQ-14 — vínculo pelo Store ID (sem segredo por restaurante).
+        rappi: toRappiBindingView(restaurant),
       });
     });
 
@@ -272,6 +280,26 @@ export class PlatformRestaurantIntegrationsController extends BaseRouter {
     application.del('/platform/restaurants/:id/integrations/keeta', ...adminAuthenticated, async (req: Request, res: Response) => {
       await requireRestaurant(this.restaurantRepository, req.params.id);
       await this.restaurantRepository.disconnectKeeta(req.params.id);
+      res.send(204);
+    });
+
+    // specs/0308-integracao-rappi REQ-14 — o suporte edita o Store ID (mesma validação do dono) e força a desconexão.
+    application.put('/platform/restaurants/:id/integrations/rappi', ...adminAuthenticated, async (req: Request, res: Response) => {
+      await requireRestaurant(this.restaurantRepository, req.params.id);
+      if (!this.rappiStoreBinding) throw new ServiceUnavailableError('Integração Rappi indisponível.');
+      const input = parseBody(saveRappiStoreSchema, req.body);
+      try {
+        const restaurant = await this.rappiStoreBinding.bind(req.params.id, input.storeId);
+        res.json(200, toRappiBindingView(restaurant));
+      } catch (error) {
+        throw toRappiBindingHttpError(error);
+      }
+    });
+
+    application.del('/platform/restaurants/:id/integrations/rappi', ...adminAuthenticated, async (req: Request, res: Response) => {
+      await requireRestaurant(this.restaurantRepository, req.params.id);
+      if (this.rappiStoreBinding) await this.rappiStoreBinding.unbind(req.params.id);
+      else await this.restaurantRepository.disconnectRappi(req.params.id);
       res.send(204);
     });
   }

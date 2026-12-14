@@ -51,6 +51,7 @@ describe('PlatformRestaurantIntegrationsController (tela de suporte, pedido expl
     allowedEmails?: string[];
     paymentRepository?: { findOpenOrderNumbersWithPendingMercadoPagoPayment: jest.Mock };
     entregaActivation?: { activate: jest.Mock; deactivate: jest.Mock };
+    rappiStoreBinding?: { bind: jest.Mock; unbind: jest.Mock };
   } = {}) {
     const restaurantRepository: Partial<IRestaurantRepository> = {
       findById: jest.fn().mockResolvedValue(buildRestaurant()),
@@ -91,6 +92,7 @@ describe('PlatformRestaurantIntegrationsController (tela de suporte, pedido expl
       platformAdminMiddleware,
       overrides.paymentRepository,
       overrides.entregaActivation,
+      overrides.rappiStoreBinding,
     ).initializeRoutes(application);
     return { restaurantRepository, fiscalConfigRepository, uberDeliveryConfigRepository, routes };
   }
@@ -400,6 +402,31 @@ describe('PlatformRestaurantIntegrationsController (tela de suporte, pedido expl
       const send = jest.fn();
       await runAdminChain(routes['DEL /platform/restaurants/:id/integrations/keeta'], adminReq(), { json: jest.fn(), send });
       expect(disconnectKeeta).toHaveBeenCalledWith('r-1');
+      expect(send).toHaveBeenCalledWith(204);
+    });
+
+    // specs/0308-integracao-rappi AC-12.
+    it('AC-12 (0308): Rappi aparece na visão, o Store ID é editado com a mesma validação do dono e pode ser desconectado', async () => {
+      const rappiStoreBinding = {
+        bind: jest.fn().mockResolvedValue(buildRestaurant({ rappiStoreId: '901', rappiStoreName: 'Loja Nova' })),
+        unbind: jest.fn().mockResolvedValue(undefined),
+      };
+      const { routes } = setup({
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ rappiStoreId: '900', rappiStoreName: 'Loja', rappiConnectedAt: '2026-12-14T10:00:00.000Z' })) },
+        rappiStoreBinding,
+      });
+      const json = jest.fn();
+      await runAdminChain(routes['GET /platform/restaurants/:id/integrations'], adminReq(), { json, send: jest.fn() });
+      expect(json.mock.calls[0][1]).toMatchObject({ rappi: { connected: true, rappiStoreId: '900', rappiStoreName: 'Loja' } });
+
+      const putJson = jest.fn();
+      await runAdminChain(routes['PUT /platform/restaurants/:id/integrations/rappi'], adminReq({ body: { storeId: '901' } }), { json: putJson, send: jest.fn() });
+      expect(rappiStoreBinding.bind).toHaveBeenCalledWith('r-1', '901');
+      expect(putJson).toHaveBeenCalledWith(200, expect.objectContaining({ connected: true, rappiStoreId: '901' }));
+
+      const send = jest.fn();
+      await runAdminChain(routes['DEL /platform/restaurants/:id/integrations/rappi'], adminReq(), { json: jest.fn(), send });
+      expect(rappiStoreBinding.unbind).toHaveBeenCalledWith('r-1');
       expect(send).toHaveBeenCalledWith(204);
     });
 

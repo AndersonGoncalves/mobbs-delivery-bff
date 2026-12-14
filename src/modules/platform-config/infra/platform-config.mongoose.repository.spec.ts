@@ -70,6 +70,17 @@ describe('PlatformConfigMongooseRepository (specs/0209-desacoplar-integracoes-cn
     expect(await repository.isInstagramAutomationEnabled()).toBe(true);
   });
 
+  // specs/0307 REQ-12 / specs/0308 REQ-13 — nascem desligados (menu escondido) e só ligam pelo script.
+  it('isLalamoveIntegrationEnabled/isRappiIntegrationEnabled: false sem documento, cada um independente', async () => {
+    mockDoc(null);
+    const repository = new PlatformConfigMongooseRepository();
+    expect(await repository.isLalamoveIntegrationEnabled()).toBe(false);
+    expect(await repository.isRappiIntegrationEnabled()).toBe(false);
+    mockDoc({ lalamoveIntegrationEnabled: true, rappiIntegrationEnabled: false });
+    expect(await repository.isLalamoveIntegrationEnabled()).toBe(true);
+    expect(await repository.isRappiIntegrationEnabled()).toBe(false);
+  });
+
   // (ajuste 11/11/2026, pedido explícito do usuário) — `getSnapshot` devolve booleano + carimbo de
   // ativação de cada switch, usado pelo controller só pra calcular a tag "Novo" do menu.
   describe('getSnapshot', () => {
@@ -86,6 +97,10 @@ describe('PlatformConfigMongooseRepository (specs/0209-desacoplar-integracoes-cn
         ninetyNineFoodIntegrationEnabledAt: undefined,
         keetaIntegrationEnabled: false,
         keetaIntegrationEnabledAt: undefined,
+        lalamoveIntegrationEnabled: false,
+        lalamoveIntegrationEnabledAt: undefined,
+        rappiIntegrationEnabled: false,
+        rappiIntegrationEnabledAt: undefined,
         kdsAppEnabled: false,
         kdsAppEnabledAt: undefined,
         comandaAppEnabled: false,

@@ -370,6 +370,36 @@ export interface IRestaurantRepository {
   /** specs/0212-integracao-keeta — webhook `1303` (revogação total da marca pelo lojista):
    * desconecta todos os restaurantes vinculados a este `brandId`. */
   disconnectAllByKeetaBrandId(brandId: string): Promise<void>;
+
+  /** specs/0308-integracao-rappi REQ-2 — grava o vínculo com a loja Rappi (Store ID já validado
+   * contra a lista de lojas da integração). `rappiConnectedAt` é preservado se o Store ID não mudou. */
+  saveRappiBinding(id: string, data: { storeId: string; storeName?: string }): Promise<IRestaurant>;
+
+  /** specs/0308-integracao-rappi REQ-2 — apaga o vínculo local (a saída da loja do webhook fica
+   * com quem chama). */
+  disconnectRappi(id: string): Promise<IRestaurant>;
+
+  /** specs/0308-integracao-rappi REQ-4 — resolve o restaurante de um pedido/evento da Rappi. */
+  findByRappiStoreId(storeId: string): Promise<IRestaurant | null>;
+
+  /** specs/0308-integracao-rappi REQ-4 — restaurantes vinculados (o polling só roda se houver algum). */
+  listRappiConnected(): Promise<IRestaurant[]>;
+}
+
+/** specs/0301 — um par estado/cidade do endereço do restaurante, exatamente como gravado. */
+export interface IRestaurantLocation {
+  state: string;
+  city: string;
+}
+
+/**
+ * specs/0301 REQ-2 — filtro do painel da plataforma: valores de `address.state`/`address.city` exatamente como
+ * gravados (a retaguarda já traduz região/UF/cidade escolhidas pras grafias existentes, vindas de
+ * `listAddressLocations`). Lista vazia/omitida = sem filtro.
+ */
+export interface IRestaurantLocationFilter {
+  states?: string[];
+  cities?: string[];
 }
 
 /** specs/0301 — um par estado/cidade do endereço do restaurante, exatamente como gravado. */

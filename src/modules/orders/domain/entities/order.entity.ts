@@ -136,7 +136,7 @@ export interface IOrder {
    * do 99Food (`NinetyNineFoodWebhookController`, evento `orderNew`), nunca criado pelo
    * cliente/operador/totem diretamente.
    */
-  source?: 'totem' | 'operador-web' | 'operador-extensao' | 'ifood' | 'comanda' | '99food' | 'keeta';
+  source?: 'totem' | 'operador-web' | 'operador-extensao' | 'ifood' | 'comanda' | '99food' | 'keeta' | 'rappi';
   /** specs/0174-pdv-extensao-chrome-lateral REQ-22 — id do operador que finalizou a venda, só
    * presente quando `source` é `'operador-web'`/`'operador-extensao'`. Rastreabilidade, nunca usado
    * pra autorização (quem decide o que o operador pode fazer é `req.operatorRole`, resolvido a
@@ -263,6 +263,20 @@ export interface IOrder {
    */
   keetaOrderViewId?: string;
   /**
+   * specs/0308-integracao-rappi — id do pedido na Rappi (sempre string; nunca usar `order.id` nas
+   * chamadas à Rappi). Só presente quando `source === 'rappi'`.
+   */
+  rappiOrderId?: string;
+  /** specs/0308 — Store ID da Rappi da loja que recebeu o pedido (a API nova exige no caminho). */
+  rappiStoreId?: string;
+  /** specs/0308 REQ-8 — quando avisamos a Rappi que o pedido está pronto (no máximo uma vez). */
+  rappiReadyNotifiedAt?: string;
+  /**
+   * specs/0307-integracao-lalamove REQ-4/REQ-5 — entrega avulsa via Lalamove, despachada
+   * manualmente pelo operador depois de ver a cotação. Ausente = sem entrega via Lalamove.
+   */
+  lalamoveDelivery?: IOrderLalamoveDelivery;
+  /**
    * specs/0130-integracao-99-entrega REQ-2/REQ-4/REQ-5/REQ-9 — entrega avulsa via 99 Entrega,
    * despachada manualmente pelo operador, só disponível pra pedidos de origem `99food` (a API
    * exige um `order_id` que é o id do pedido no sistema da 99Food — ver `plan.md`, "Resumo da
@@ -384,6 +398,37 @@ export interface IOrderFiscal {
    * trilha de auditoria: dá pra abrir o XML original de uma nota antiga sem reconstruir o caminho. */
   consultaUrl?: string;
   xmlUrl?: string;
+}
+
+/** specs/0307-integracao-lalamove — mapeamento: `ASSIGNING_DRIVER`→solicitado, `ON_GOING`→aceito,
+ * `PICKED_UP`→coletado, `COMPLETED`→entregue, `CANCELED`→cancelado, `REJECTED`/`EXPIRED`→sem_motorista. */
+export type LalamoveDeliveryStatus = 'solicitado' | 'aceito' | 'coletado' | 'entregue' | 'cancelado' | 'sem_motorista';
+
+export interface IOrderLalamoveDelivery {
+  status: LalamoveDeliveryStatus;
+  /** Id do pedido na Lalamove (muda quando a Lalamove cancela e clona, REQ-7). */
+  orderId: string;
+  quotationId?: string;
+  serviceType?: string;
+  /** Preço como a Lalamove devolveu (string), formatado só na web. */
+  priceTotal?: string;
+  currency?: string;
+  /** Distância da cotação, já com a unidade (ex. "3.2 km"). */
+  distance?: string;
+  shareLink?: string;
+  driverId?: string;
+  /** Só nome e placa mascarada — telefone e foto não são guardados. */
+  driver?: { name?: string; plateNumber?: string };
+  /** REQ-7 — instante do último aviso aplicado (ISO); aviso mais antigo é descartado. */
+  lastEventAt?: string;
+  /** REQ-7 — ids anteriores (cancel-and-clone). */
+  previousOrderIds?: string[];
+  cancelReason?: string;
+}
+
+/** Entrega Lalamove que ainda ocupa o pedido (REQ-4): tudo menos cancelada/sem motorista. */
+export function isLalamoveDeliveryActive(delivery: IOrderLalamoveDelivery | undefined): boolean {
+  return !!delivery && delivery.status !== 'cancelado' && delivery.status !== 'sem_motorista';
 }
 
 /** specs/0121 T015 — `coletado`: o entregador já pegou o pedido (`pickup_complete` da Uber). */

@@ -11,6 +11,8 @@ function buildSnapshot(overrides: Partial<PlatformConfigSnapshot> = {}): Platfor
     ifoodIntegrationEnabled: false,
     ninetyNineFoodIntegrationEnabled: false,
     keetaIntegrationEnabled: false,
+    lalamoveIntegrationEnabled: false,
+    rappiIntegrationEnabled: false,
     kdsAppEnabled: false,
     comandaAppEnabled: false,
     totemAppEnabled: false,
@@ -26,6 +28,8 @@ function setup(snapshot: PlatformConfigSnapshot = buildSnapshot()) {
     isIfoodIntegrationEnabled: jest.fn(),
     isNinetyNineFoodIntegrationEnabled: jest.fn(),
     isKeetaIntegrationEnabled: jest.fn(),
+    isLalamoveIntegrationEnabled: jest.fn().mockResolvedValue(false),
+    isRappiIntegrationEnabled: jest.fn().mockResolvedValue(false),
     isKdsAppEnabled: jest.fn(),
     isComandaAppEnabled: jest.fn(),
     isTotemAppEnabled: jest.fn(),
@@ -57,6 +61,10 @@ describe('PlatformConfigController (specs/0209-desacoplar-integracoes-cnpj-plata
       ninetyNineFoodIntegrationIsNew: false,
       keetaIntegrationEnabled: false,
       keetaIntegrationIsNew: false,
+      lalamoveIntegrationEnabled: false,
+      lalamoveIntegrationIsNew: false,
+      rappiIntegrationEnabled: false,
+      rappiIntegrationIsNew: false,
       kdsAppEnabled: false,
       kdsAppIsNew: false,
       comandaAppEnabled: false,
@@ -96,6 +104,23 @@ describe('PlatformConfigController (specs/0209-desacoplar-integracoes-cnpj-plata
       keetaIntegrationEnabled: true,
       ifoodIntegrationEnabled: false,
       ninetyNineFoodIntegrationEnabled: false,
+    }));
+  });
+
+  // specs/0307-integracao-lalamove REQ-12 e specs/0308-integracao-rappi REQ-13 — mesma mecânica do
+  // Keeta: cada switch independente, tag "Novo" nos 30 dias depois da ativação.
+  it('AC-11 (0307) / AC-11 (0308): Lalamove e Rappi têm switches independentes, com tag "Novo"', async () => {
+    const fiveDaysAgo = new Date(Date.now() - 5 * 24 * 60 * 60 * 1000);
+    const { json } = await setup(buildSnapshot({
+      lalamoveIntegrationEnabled: true,
+      lalamoveIntegrationEnabledAt: fiveDaysAgo,
+    })).run('GET /platform/config');
+    expect(json).toHaveBeenCalledWith(200, expect.objectContaining({
+      lalamoveIntegrationEnabled: true,
+      lalamoveIntegrationIsNew: true,
+      rappiIntegrationEnabled: false,
+      rappiIntegrationIsNew: false,
+      keetaIntegrationEnabled: false,
     }));
   });
 

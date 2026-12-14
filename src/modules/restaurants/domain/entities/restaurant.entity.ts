@@ -493,6 +493,13 @@ export interface IRestaurant {
   keetaTokenExpiresAt?: string;
   keetaConnectedAt?: string;
   keetaAuthorizationState?: string;
+  /**
+   * specs/0308-integracao-rappi REQ-2 — vínculo da loja Rappi pelo Store ID. A credencial é só da
+   * plataforma (`environment.rappi`), então aqui não há nenhum segredo por restaurante.
+   */
+  rappiStoreId?: string;
+  rappiStoreName?: string;
+  rappiConnectedAt?: string;
   /** Pedido explícito do usuário (follow-up) — vínculo OAuth (Facebook Login for Business) da
    * conta Instagram Business do restaurante, mesmo modelo do Mercado Pago acima.
    * `instagramAccessToken` nunca deve aparecer numa resposta de API (ver

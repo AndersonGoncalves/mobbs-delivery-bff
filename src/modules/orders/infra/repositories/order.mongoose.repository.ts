@@ -1,6 +1,6 @@
 import { randomBytes } from 'crypto';
 
-import { INinetyNineFoodDeliveryAddress, IOrder, IOrderEntregaDelivery, IOrderFiscal, IOrderItem, IOrderIFoodDispute, IOrderUberDelivery, ISalesSummary, OrderStatus, OrderType, PaymentMethod } from '../../domain/entities/order.entity';
+import { INinetyNineFoodDeliveryAddress, IOrder, IOrderEntregaDelivery, IOrderFiscal, IOrderItem, IOrderIFoodDispute, IOrderLalamoveDelivery, IOrderUberDelivery, ISalesSummary, OrderStatus, OrderType, PaymentMethod } from '../../domain/entities/order.entity';
 import { IOrderRepository, NewOrderInput } from '../../domain/repositories/order.repository.interface';
 import { withFiscalRejectionHistory } from '../../domain/fiscal-rejection-history';
 import { OrderCounterModel } from '../models/order-counter.mongoose.model';
@@ -17,10 +17,13 @@ interface OrderLeanDocument {
   restaurantId: string;
   items: IOrderItem[];
   orderType: OrderType;
-  source?: 'totem' | 'operador-web' | 'operador-extensao' | 'ifood' | 'comanda' | '99food' | 'keeta';
+  source?: 'totem' | 'operador-web' | 'operador-extensao' | 'ifood' | 'comanda' | '99food' | 'keeta' | 'rappi';
   ninetyNineFoodOrderId?: string;
   ninetyNineFoodDeliveryAddress?: INinetyNineFoodDeliveryAddress;
   keetaOrderViewId?: string;
+  rappiOrderId?: string;
+  rappiStoreId?: string;
+  rappiReadyNotifiedAt?: string;
   operatorId?: string;
   deliveryAddress?: string;
   deliveryMotoboy?: { id: string; name: string };
@@ -54,6 +57,7 @@ interface OrderLeanDocument {
   fiscal?: IOrderFiscal;
   uberDelivery?: IOrderUberDelivery;
   entregaDelivery?: IOrderEntregaDelivery;
+  lalamoveDelivery?: IOrderLalamoveDelivery;
   ifoodDeliveredBy?: string;
   ifoodDispute?: IOrderIFoodDispute;
 }
@@ -72,6 +76,9 @@ function toEntity(doc: OrderLeanDocument): IOrder {
     ninetyNineFoodOrderId: doc.ninetyNineFoodOrderId,
     ninetyNineFoodDeliveryAddress: doc.ninetyNineFoodDeliveryAddress,
     keetaOrderViewId: doc.keetaOrderViewId,
+    rappiOrderId: doc.rappiOrderId,
+    rappiStoreId: doc.rappiStoreId,
+    rappiReadyNotifiedAt: doc.rappiReadyNotifiedAt,
     operatorId: doc.operatorId,
     deliveryAddress: doc.deliveryAddress,
     deliveryMotoboy: doc.deliveryMotoboy,
@@ -110,6 +117,7 @@ function toEntity(doc: OrderLeanDocument): IOrder {
     fiscal: doc.fiscal,
     uberDelivery: doc.uberDelivery,
     entregaDelivery: doc.entregaDelivery,
+    lalamoveDelivery: doc.lalamoveDelivery,
     ifoodDeliveredBy: doc.ifoodDeliveredBy,
     ifoodDispute: doc.ifoodDispute,
   };
@@ -152,6 +160,8 @@ export class OrderMongooseRepository implements IOrderRepository {
       ifoodDeliveredBy: input.ifoodDeliveredBy,
       ninetyNineFoodDeliveryAddress: input.ninetyNineFoodDeliveryAddress,
       keetaOrderViewId: input.keetaOrderViewId,
+      rappiOrderId: input.rappiOrderId,
+      rappiStoreId: input.rappiStoreId,
       operatorId: input.operatorId,
       deliveryAddress: input.deliveryAddress,
       notes: input.notes,
@@ -297,6 +307,34 @@ export class OrderMongooseRepository implements IOrderRepository {
   async findByKeetaOrderViewId(orderViewId: string): Promise<IOrder | null> {
     const doc = await OrderModel.findOne({ keetaOrderViewId: orderViewId }).lean<OrderLeanDocument>();
     return doc ? toEntity(doc) : null;
+  }
+
+  // specs/0307-integracao-lalamove — mesmo molde de `updateUberDelivery`/`findByUberDeliveryId`.
+  async updateLalamoveDelivery(id: string, lalamoveDelivery: IOrderLalamoveDelivery): Promise<IOrder> {
+    const doc = await OrderModel.findByIdAndUpdate(id, { $set: { lalamoveDelivery } }, { new: true }).lean<OrderLeanDocument>();
+    return toEntity(doc as OrderLeanDocument);
+  }
+
+  async findByLalamoveOrderId(restaurantId: string, lalamoveOrderId: string): Promise<IOrder | null> {
+    const doc = await OrderModel.findOne({
+      restaurantId,
+      $or: [{ 'lalamoveDelivery.orderId': lalamoveOrderId }, { 'lalamoveDelivery.previousOrderIds': lalamoveOrderId }],
+    }).lean<OrderLeanDocument>();
+    return doc ? toEntity(doc) : null;
+  }
+
+  // specs/0308-integracao-rappi — mesmo molde de `findByKeetaOrderViewId`.
+  async findByRappiOrderId(rappiOrderId: string): Promise<IOrder | null> {
+    const doc = await OrderModel.findOne({ rappiOrderId }).lean<OrderLeanDocument>();
+    return doc ? toEntity(doc) : null;
+  }
+
+  async markRappiReadyNotified(id: string): Promise<boolean> {
+    const result = await OrderModel.updateOne(
+      { _id: id, rappiReadyNotifiedAt: { $exists: false } },
+      { $set: { rappiReadyNotifiedAt: new Date().toISOString() } },
+    );
+    return result.modifiedCount === 1;
   }
 
   async findActiveTableOrder(restaurantId: string, tableId?: string): Promise<IOrder | null> {

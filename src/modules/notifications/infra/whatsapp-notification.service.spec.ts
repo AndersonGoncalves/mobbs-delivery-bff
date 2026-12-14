@@ -146,6 +146,15 @@ describe('WhatsAppNotificationService', () => {
       expect(whatsAppConnectionService.sendMessage).not.toHaveBeenCalled();
     });
 
+    // specs/0308-integracao-rappi AC-10/REQ-12.
+    it('AC-10 (0308): pedido de origem Rappi nunca dispara mensagem automática', async () => {
+      const { service, whatsAppConnectionService } = setup();
+
+      await service.sendOrderReceipt(buildOrder({ source: 'rappi' }));
+
+      expect(whatsAppConnectionService.sendMessage).not.toHaveBeenCalled();
+    });
+
     it('specs/0069: notifyCustomerOnOrderCreated false não envia o recibo', async () => {
       const { service, whatsAppConnectionService } = setup({
         restaurant: { id: 'r-1', name: 'Prime Pizza', slug: 'primepizza', whatsappConnected: true, notifyCustomerOnOrderCreated: false },

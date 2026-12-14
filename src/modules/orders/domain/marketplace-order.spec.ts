@@ -1,7 +1,7 @@
 import { initialPaymentStatus, isMarketplaceOrder } from './marketplace-order';
 
 describe('marketplace-order (specs/0090 T016)', () => {
-  it.each(['ifood', '99food', 'keeta'] as const)('pedido de %s é marketplace e o pagamento nasce aprovado', (source) => {
+  it.each(['ifood', '99food', 'keeta', 'rappi'] as const)('pedido de %s é marketplace e o pagamento nasce aprovado', (source) => {
     expect(isMarketplaceOrder({ source })).toBe(true);
     expect(initialPaymentStatus({ source })).toBe('aprovado');
   });

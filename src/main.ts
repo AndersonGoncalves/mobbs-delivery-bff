@@ -74,6 +74,20 @@ import { UberDeliveryDispatchService } from './modules/uber-direct-integration/d
 import { UberDeliveryConfigController } from './modules/uber-direct-integration/presentation/uber-delivery-config.controller';
 import { UberDeliveryWebhookController } from './modules/uber-direct-integration/presentation/uber-delivery-webhook.controller';
 import { UberDeliveryOrderActionsController } from './modules/uber-direct-integration/presentation/uber-delivery-order-actions.controller';
+import { LalamoveConfigMongooseRepository } from './modules/lalamove-integration/infra/repositories/lalamove-config.mongoose.repository';
+import { LalamoveClient } from './modules/lalamove-integration/infra/lalamove-client';
+import { GoogleGeocodingService } from './modules/lalamove-integration/infra/geocoding.service';
+import { LalamoveDispatchService } from './modules/lalamove-integration/domain/services/lalamove-dispatch.service';
+import { LalamoveConfigController } from './modules/lalamove-integration/presentation/lalamove-config.controller';
+import { LalamoveOrderActionsController } from './modules/lalamove-integration/presentation/lalamove-order-actions.controller';
+import { LalamoveWebhookController } from './modules/lalamove-integration/presentation/lalamove-webhook.controller';
+import { RappiClient } from './modules/rappi-integration/infra/rappi-client';
+import { RappiAuthService } from './modules/rappi-integration/infra/rappi-auth.service';
+import { RappiOrderIngestService } from './modules/rappi-integration/domain/rappi-order-ingest.service';
+import { RappiPollingWorker } from './modules/rappi-integration/domain/rappi-polling-worker';
+import { RappiStoreBindingService } from './modules/rappi-integration/domain/rappi-store-binding.service';
+import { RappiOnboardingController } from './modules/rappi-integration/presentation/rappi-onboarding.controller';
+import { RappiWebhookController } from './modules/rappi-integration/presentation/rappi-webhook.controller';
 import { PlatformResellersController } from './modules/resellers/presentation/platform-resellers.controller';
 import { buildResellerMiddleware } from './shared/http/reseller.middleware';
 import { RestaurantOperatorsController } from './modules/restaurant-operators/presentation/restaurant-operators.controller';
@@ -470,6 +484,24 @@ const fiscalEmissionService = new FiscalEmissionService(fiscalConfigRepository, 
 // specs/0201-controle-integracoes-cnpj-plataforma — switch global (Asaas subconta/Mercado
 // Pago/Cartão de Crédito Online), lido por 3 controllers abaixo além do endpoint público.
 const platformConfigRepository = new PlatformConfigMongooseRepository();
+// specs/0308-integracao-rappi — credencial única da plataforma (token em memória), webhook como canal
+// principal e polling de contingência (≥ 45 s). Tudo atrás do switch `rappiIntegrationEnabled`,
+// inclusive webhook e polling (plan.md ADR-3). `OrdersController` instancia seu próprio par para
+// aceitar/recusar/avisar pronto.
+const rappiClient = new RappiClient(environment.rappi.legacyBaseUrl, environment.rappi.apiBaseUrl);
+const rappiAuthService = new RappiAuthService(rappiClient, environment.rappi.clientId, environment.rappi.clientSecret);
+const rappiOrderIngestService = new RappiOrderIngestService(restaurantRepository, customerRepository, orderRepository, platformConfigRepository);
+const rappiStoreBindingService = new RappiStoreBindingService(restaurantRepository, rappiAuthService, rappiClient);
+const rappiPollingWorker = new RappiPollingWorker(
+  restaurantRepository,
+  orderRepository,
+  platformConfigRepository,
+  rappiAuthService,
+  rappiClient,
+  rappiOrderIngestService,
+  // `ordersController` é declarado mais abaixo; só roda depois do boot.
+  { applyMarketplaceStatus: (orderId, target, reason) => ordersController.applyMarketplaceStatus(orderId, target, reason) },
+);
 const platformBillingCycleService = new PlatformBillingCycleService({
   restaurantRepository,
   obligationRepository,
@@ -493,6 +525,19 @@ const uberDeliveryDispatchService = new UberDeliveryDispatchService(
   customerRepository,
   new UberDirectAuthService(),
   new UberDirectClient(environment.uberDirect.testMode),
+);
+
+// specs/0307-integracao-lalamove — credenciais por restaurante (secret cifrado); cliente e
+// geocodificação são instâncias únicas compartilhadas, como os da Uber acima.
+const lalamoveConfigRepository = new LalamoveConfigMongooseRepository();
+const lalamoveClient = new LalamoveClient();
+const lalamoveGeocodingService = new GoogleGeocodingService(environment.googleMaps.placesApiKey);
+const lalamoveDispatchService = new LalamoveDispatchService(
+  orderRepository,
+  restaurantRepository,
+  customerRepository,
+  lalamoveGeocodingService,
+  lalamoveClient,
 );
 
 // specs/0042 — usado pelo `OrdersController` (entrega/confirmação) e pelos webhooks de pagamento
@@ -697,6 +742,7 @@ server
       // specs/0237 — "Desconectar" do Mercado Pago (trava de pagamento pendente) e ativar/desativar o 99 Entrega.
       paymentRepository,
       new NinetyNineFoodEntregaActivationService(restaurantRepository, ninetyNineFoodClient, ninetyNineFoodAuthService),
+      rappiStoreBindingService,
     ),
     // Pedido explícito do usuário (18/11/2026, 2ª leva) — mais 4 ações de suporte pontuais
     // (reabrir caixa, abrir/fechar, resetar WhatsApp, editar slug), ver docstring do controller.
@@ -885,6 +931,20 @@ server
     new UberDeliveryConfigController(uberDeliveryConfigRepository, restaurantOperatorMiddleware),
     new UberDeliveryWebhookController(uberDeliveryConfigRepository, orderRepository, ordersController),
     new UberDeliveryOrderActionsController(orderRepository, uberDeliveryConfigRepository, uberDeliveryDispatchService, restaurantOperatorMiddleware),
+    // specs/0307-integracao-lalamove REQ-1 a REQ-14.
+    new LalamoveConfigController(lalamoveConfigRepository, restaurantRepository, platformConfigRepository, lalamoveGeocodingService, lalamoveClient, restaurantOperatorMiddleware),
+    new LalamoveOrderActionsController(orderRepository, lalamoveConfigRepository, platformConfigRepository, lalamoveDispatchService, restaurantOperatorMiddleware),
+    new LalamoveWebhookController(lalamoveConfigRepository, orderRepository, ordersController, lalamoveClient),
+    // specs/0308-integracao-rappi REQ-2 a REQ-10.
+    new RappiOnboardingController(rappiStoreBindingService, platformConfigRepository, restaurantOperatorMiddleware),
+    new RappiWebhookController(
+      environment.rappi.webhookSecret ?? '',
+      rappiOrderIngestService,
+      orderRepository,
+      restaurantRepository,
+      platformConfigRepository,
+      { applyMarketplaceStatus: (orderId, target, reason) => ordersController.applyMarketplaceStatus(orderId, target, reason) },
+    ),
     // specs/0189-painel-revenda.
     new ResellerController(
       resellerRepository,
@@ -961,6 +1021,11 @@ server
   // demora perceptível, sem sobrecarregar a API do iFood com polling agressivo.
   .then(() => {
     startPeriodicWorker('ifood-integration', 30_000, () => ifoodPollingWorker.run());
+  })
+  // specs/0308-integracao-rappi REQ-4 — contingência do webhook; o worker não faz nada sem credencial,
+  // sem o switch ligado ou sem loja vinculada.
+  .then(() => {
+    startPeriodicWorker('rappi-integration', environment.rappi.pollingIntervalMs, () => rappiPollingWorker.run());
   })
   // specs/0216-fechamento-automatico-caixa REQ-3 — fechamento é tipicamente de madrugada
   // (default 04:00), horário em que ninguém costuma acessar o caixa pra disparar a checagem

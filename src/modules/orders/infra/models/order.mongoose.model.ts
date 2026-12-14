@@ -163,6 +163,26 @@ const orderUberDeliverySchema = new Schema(
   { _id: false },
 );
 
+// specs/0307-integracao-lalamove (ver IOrderLalamoveDelivery).
+const orderLalamoveDeliverySchema = new Schema(
+  {
+    status: { type: String, enum: ['solicitado', 'aceito', 'coletado', 'entregue', 'cancelado', 'sem_motorista'], required: true },
+    orderId: { type: String, required: true },
+    quotationId: { type: String },
+    serviceType: { type: String },
+    priceTotal: { type: String },
+    currency: { type: String },
+    distance: { type: String },
+    shareLink: { type: String },
+    driverId: { type: String },
+    driver: { type: new Schema({ name: { type: String }, plateNumber: { type: String } }, { _id: false }), default: undefined },
+    lastEventAt: { type: String },
+    previousOrderIds: { type: [String], default: undefined },
+    cancelReason: { type: String },
+  },
+  { _id: false },
+);
+
 // specs/0130-integracao-99-entrega (ver INinetyNineFoodDeliveryAddress).
 const ninetyNineFoodDeliveryAddressSchema = new Schema(
   {
@@ -206,7 +226,7 @@ const orderSchema = new Schema(
     orderType: { type: String, enum: ['delivery', 'pickup', 'table'], required: true },
     // specs/0155-app-totem-autoatendimento REQ-14 — ausente = pedido do app cliente (default de
     // todo documento já existente antes desta spec).
-    source: { type: String, enum: ['totem', 'operador-web', 'operador-extensao', 'ifood', 'comanda', '99food', 'keeta'] },
+    source: { type: String, enum: ['totem', 'operador-web', 'operador-extensao', 'ifood', 'comanda', '99food', 'keeta', 'rappi'] },
     // specs/0122-integracao-99food — id do pedido no sistema da 99Food (string, nunca number —
     // inteiro de 64 bits perderia precisão). Índice não-único — specs/0130 resolve o pedido a
     // partir disso no webhook deliveryStatus (findByNinetyNineFoodOrderId).
@@ -218,6 +238,12 @@ const orderSchema = new Schema(
     // não-único, mesmo padrão de `ninetyNineFoodOrderId` — usado pra deduplicar reentregas do
     // webhook (`findByKeetaOrderViewId`).
     keetaOrderViewId: { type: String, index: true },
+    // specs/0308-integracao-rappi — id do pedido na Rappi (dedupe webhook + polling) e Store ID
+    // (a família nova da API exige o storeId no caminho). `rappiReadyNotifiedAt` garante uma única
+    // chamada de `ready-for-pickup` por pedido (REQ-8).
+    rappiOrderId: { type: String, index: true },
+    rappiStoreId: { type: String },
+    rappiReadyNotifiedAt: { type: String },
     // specs/0174-pdv-extensao-chrome-lateral REQ-22.
     operatorId: { type: String },
     deliveryAddress: { type: String },
@@ -268,6 +294,8 @@ const orderSchema = new Schema(
     uberDelivery: { type: orderUberDeliverySchema, default: undefined },
     // specs/0130-integracao-99-entrega.
     entregaDelivery: { type: orderEntregaDeliverySchema, default: undefined },
+    // specs/0307-integracao-lalamove — ausente = sem entrega via Lalamove.
+    lalamoveDelivery: { type: orderLalamoveDeliverySchema, default: undefined },
     // specs/0235 — quem entrega o pedido do iFood (`delivery.deliveredBy`) e negociação de cancelamento.
     ifoodDeliveredBy: { type: String },
     ifoodDispute: { type: orderIFoodDisputeSchema, default: undefined },
@@ -311,5 +339,9 @@ orderSchema.index({ restaurantId: 1, fiscalPrintStatus: 1, 'fiscal.status': 1 })
 // `{restaurantId, createdAt: {$gte, $lt/$lte}}`) não tinha nenhum índice cobrindo o próprio
 // filtro — varria o histórico inteiro do restaurante antes de aplicar o intervalo.
 orderSchema.index({ restaurantId: 1, createdAt: 1 });
+
+// specs/0307 — o webhook da Lalamove resolve o pedido pelo id da Lalamove (atual ou anterior).
+orderSchema.index({ 'lalamoveDelivery.orderId': 1 });
+orderSchema.index({ 'lalamoveDelivery.previousOrderIds': 1 });
 
 export const OrderModel = model('Order', orderSchema, 'order');
