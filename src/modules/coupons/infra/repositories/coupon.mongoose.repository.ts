@@ -99,4 +99,9 @@ export class CouponMongooseRepository implements ICouponRepository {
     ).lean<CouponLeanDocument>();
     return doc ? toEntity(doc) : null;
   }
+
+  async deleteIfUnused(id: string): Promise<boolean> {
+    const result = await CouponModel.deleteOne({ _id: id, usageCount: 0 });
+    return result.deletedCount === 1;
+  }
 }

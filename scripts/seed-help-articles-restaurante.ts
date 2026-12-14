@@ -24,108 +24,309 @@ import mongoose from 'mongoose';
 dotenv.config({ path: '.env' });
 
 import { HelpArticleModel } from '../src/modules/help/infra/help-article.mongoose.model';
-import type { NewHelpArticle, HelpArticleStep } from '../src/modules/help/domain/help-article';
-
-const IMAGE_BASE = 'https://mobbs-delivery-images.s3.us-east-1.amazonaws.com/platform/help/retaguarda/restaurante';
+import { articleV2 } from './help-article-v2';
+import { helpVideos } from './help-videos';
 
 const MODULE_KEY = 'restaurante';
 const MODULE_LABEL = 'Restaurante';
 const MODULE_ORDER = 1;
 
-/** Cada passo decide por conta própria se leva imagem — ver cabeçalho de `seed-help-articles-cardapio.ts`. */
-function article(itemOrder: number, itemLabel: string, linkTo: string, articleImageKey: string, steps: ([string] | [string, string])[]): NewHelpArticle & { _id: string } {
-  const mapped: HelpArticleStep[] = steps.map(([text, imageKey]) => (imageKey ? { text, imageUrl: `${IMAGE_BASE}/${imageKey}.png` } : { text }));
-  return {
-    _id: `help-retaguarda-${MODULE_KEY}-${articleImageKey}`,
-    audience: 'retaguarda',
-    moduleKey: MODULE_KEY,
-    moduleLabel: MODULE_LABEL,
-    moduleOrder: MODULE_ORDER,
-    itemLabel,
-    itemOrder,
-    linkTo,
-    title: itemLabel,
-    steps: mapped,
-  };
-}
-
 const ARTICLES = [
-  article(1, 'Onboarding', '/settings/onboarding', 'onboarding', [
-    ['Abra Restaurante > Onboarding no menu lateral.'],
-    ['Em "Endereço da sua loja na web", veja o link pronto do seu cardápio online (ex. bsdelivery.com.br/seu-slug) — toque em COPIAR para compartilhar com os clientes.', 'onboarding'],
-    ['Em "QR code / link para o app nativo", baixe ou mostre o QR code — é o caminho mais rápido para o cliente abrir seu cardápio pelo celular.'],
-    ['Se quiser trocar o código da loja (o texto que aparece no link), edite "Código do restaurante (slug)" e toque em SALVAR NOVO CÓDIGO. Atenção: trocar o código invalida o link e o QR code antigos — quem já tinha salvo o link anterior deixa de funcionar.'],
-  ]),
-  article(2, 'Perfil', '/settings/profile', 'profile', [
-    ['Abra Restaurante > Perfil.'],
-    ['Em "Dados do perfil", preencha Nome, Telefone/WhatsApp de contato, CNPJ e o endereço completo (Rua, Número, Complemento, Bairro, Cidade, Estado, CEP).', 'profile'],
-    ['Use o botão "Aberto/Fechado" no topo da página para abrir ou fechar a loja manualmente a qualquer momento, além do horário de funcionamento configurado.'],
-    ['Role a página para configurar logo, cores e outras opções visuais, depois toque em Salvar.'],
-  ]),
-  article(3, 'Formas de Pagamento', '/settings/payment-methods', 'payment-methods', [
-    ['Abra Restaurante > Formas de Pagamento.'],
-    ['Na coluna "Aceita no app", marque as formas que o cliente pode escolher no checkout: Dinheiro, Pix, Cartão de Débito/Crédito na maquininha, ou Cartão de Crédito Online (quando houver um gateway configurado em Integrações).', 'payment-methods'],
-    ['Na coluna "Confirma pedido automaticamente", marque as formas em que o pedido pago já entra direto na fila de preparo (impressão automática), sem o operador precisar tocar em "Confirmar" manualmente.'],
-    ['Toque em SALVAR.'],
-  ]),
-  article(4, 'Horário de funcionamento', '/settings/business-hours', 'business-hours', [
-    ['Abra Restaurante > Horário de funcionamento.'],
-    ['Ative o dia da semana no botão ao lado do nome (ex. "Segunda-feira") para que a loja funcione naquele dia.', 'business-hours'],
-    ['Preencha "Abre às" e "Fecha às" para cada dia ativo. Dias desativados (ex. Domingo) ficam sem os dois campos — a loja aparece fechada o dia inteiro.'],
-    ['Toque em SALVAR HORÁRIOS. Esse horário decide automaticamente se a loja aparece aberta ou fechada pro cliente — use o botão "Aberto/Fechado" do Perfil só pra uma exceção pontual (ex. fechar mais cedo hoje).'],
-  ]),
-  article(5, 'Entrega', '/settings/delivery', 'delivery', [
-    ['Abra Restaurante > Entrega.'],
-    ['Em "Modalidades de pedido", marque Entrega e/ou Retirada — só o que for marcado aparece pro cliente escolher no checkout.', 'delivery'],
-    ['Preencha o tempo estimado (mínimo e máximo, em minutos) de entrega e de retirada — esse tempo aparece pro cliente acompanhar o pedido.'],
-    ['Em "Cálculo da taxa de entrega", escolha como a taxa é cobrada: valor fixo pra qualquer endereço, grátis, ou "Tabela por bairro".'],
-    ['Se escolher "Tabela por bairro", role até "Taxa de entrega por bairro" e cadastre cada bairro com sua taxa (R$) — bairros sem valor cadastrado ficam sem taxa calculável, o que pode travar o checkout do cliente.'],
-  ]),
-  article(6, 'Chave Pix', '/settings/pix', 'pix', [
-    ['Abra Restaurante > Chave Pix.'],
-    ['Preencha "Chave Pix" com a chave que recebe o dinheiro (pode ser CPF, CNPJ, e-mail, telefone ou chave aleatória) e escolha o "Tipo da chave" correspondente.', 'pix'],
-    ['Preencha "Nome do beneficiário" exatamente como aparece na conta bancária dona da chave — é esse nome que aparece pro cliente conferir antes de pagar.'],
-    ['Toque em SALVAR. A partir daí, todo pedido passa a gerar um Pix copia-e-cola automático — e o recibo de WhatsApp envia o código numa mensagem separada, só com ele, pra copiar com um toque.'],
-  ]),
-  article(7, 'Notificações', '/settings/notifications', 'notifications', [
-    ['Abra Restaurante > Notificações.'],
-    ['Em "Conexão do WhatsApp", toque em CONECTAR WHATSAPP e escaneie o QR code com o WhatsApp do celular do restaurante — sem essa conexão, nenhuma mensagem automática é enviada (o aviso "WhatsApp desconectado" some assim que conectar).', 'notifications'],
-    ['Em "Mensagens por WhatsApp", cada tipo de mensagem (recibo do pedido, pedido confirmado, saiu pra entrega, etc.) tem o próprio liga/desliga — desative só o que não quiser enviar.'],
-    ['Edite o texto de cada mensagem no campo abaixo dela; os textos entre chaves (ex. {nomeCliente}, {numeroPedido}) são preenchidos automaticamente pelo sistema — não apague as chaves, só o texto ao redor.'],
-  ]),
-  article(8, 'App do cliente', '/settings/app', 'app', [
-    ['Abra Restaurante > App do cliente.'],
-    ['Em "Identidade visual", toque em ENVIAR LOGO para subir a logo da loja (recomendado: até 1024×1024px).', 'app'],
-    ['Escolha a "Cor primária do app" entre as opções prontas ou digite um código de cor — é a cor usada em botões e destaques no app do cliente.'],
-    ['Ajuste também a "Cor do texto/ícone sobre a cor primária" e a "Cor do card de boas-vindas" para manter contraste e legibilidade.'],
-    ['Role a página até o final e toque em Salvar.'],
-  ]),
-  article(9, 'Operadores', '/settings/operators', 'operators', [
-    ['Abra Restaurante > Operadores — aqui ficam todos os logins da sua equipe que acessam a retaguarda ou o app, cada um com um papel que decide o que ele enxerga no menu. Use PESQUISAR (nome/e-mail) pra filtrar quando a equipe crescer.', 'operators'],
-    ['Toque em NOVO: preencha Nome e E-mail do operador (obrigatórios), WhatsApp (opcional, usado nos atalhos de contato de Garçons/Motoboys) e, se quiser, uma foto. Escolha o "Papel" — Dono, Gerente, Financeiro, Garçom, Motoboy ou Cozinha — cada um só enxerga as páginas do menu lateral relevantes pra sua função (ex. um Garçom só vê Atendimento de mesas; um Motoboy só vê Minhas entregas). Só quem já é "dono" tem a opção de cadastrar outro operador como "Dono". Toque em CADASTRAR OPERADOR pra confirmar.', 'operators-form'],
-    ['Mudar o papel de um operador já cadastrado é direto na própria linha da listagem, sem abrir formulário — selecione o novo papel no menu daquela linha. "Dono" só aparece como opção pra quem já é dono (não dá pra promover alguém a Dono por aqui).'],
-    ['Quando o papel é "Gerente", aparece um switch extra "Acesso total" naquela linha — ative pra esse gerente enxergar exatamente as mesmas páginas que o Dono (inclusive Cupons/Promoções, que por padrão ficam restritas só ao Dono); desligado, o gerente tem o acesso padrão do papel.'],
-    ['Editar (ícone de lápis) deixa trocar nome, WhatsApp e foto — o e-mail nunca pode ser alterado por aqui, é a identidade de login; pra "trocar o e-mail" de alguém, exclua o operador antigo e cadastre um novo com o e-mail certo. Excluir é bloqueado pro operador "Dono" (a opção nem aparece) — sempre precisa sobrar pelo menos um dono com acesso à conta.'],
-    ['O operador cadastrado acessa com o próprio e-mail: ele faz login em "Entrar com Google" (se o e-mail for do Google) ou cria uma senha em "Foi convidado para operar um restaurante? Crie seu acesso aqui", na tela de login — nenhuma senha é definida por você aqui no cadastro.'],
-  ]),
-  article(10, 'Mesas', '/tables', 'tables', [
-    ['Abra Restaurante > Mesas — o cadastro das mesas físicas do salão, usado depois em Pedido > Atendimento de mesas.', 'tables'],
-    ['Toque em NOVA pra cadastrar uma mesa: dê um nome (ex. "Mesa 1") e, se quiser, a capacidade de lugares (só informativo, não bloqueia lançar mais pedidos numa mesa "cheia").'],
-    ['Use FAIXAS pra cadastrar várias mesas de uma vez (ex. Mesa 1 a Mesa 10, de uma só tacada) em vez de criar uma por uma — útil ao configurar o salão inteiro pela primeira vez.'],
-    ['Cada mesa cadastrada aqui aparece em Pedido > Atendimento de mesas, com o status Livre/Ocupada atualizado automaticamente conforme os pedidos são abertos e fechados — não precisa marcar esse status manualmente.'],
-  ]),
-  article(11, 'Garçons', '/waiters', 'waiters', [
-    ['Abra Restaurante > Garçons.'],
-    ['Esta tela só mostra a lista — pra cadastrar um garçom novo, toque no link "Operadores" (ou vá em Restaurante > Operadores) e crie um operador com o papel "Garçom".', 'waiters'],
-    ['Depois de cadastrado, o garçom aparece aqui automaticamente, com nome, e-mail e um atalho de WhatsApp.'],
-    ['O garçom faz login pelo próprio e-mail e abre a tela "Atendimento de mesas" pra lançar pedidos de mesa; os repasses de cada garçom (comissão sobre as vendas de mesa que ele fechou) ficam em Caixa > Repasses de Garçons.'],
-  ]),
-  article(12, 'Motoboys', '/motoboys', 'motoboys', [
-    ['Abra Restaurante > Motoboys.'],
-    ['Igual aos garçons: pra cadastrar um motoboy, vá em Restaurante > Operadores (o link "Operadores" nesta própria tela leva direto pra lá) e crie um operador com o papel "Motoboy".', 'motoboys'],
-    ['Depois de cadastrado, o motoboy aparece aqui com nome, e-mail e atalho de WhatsApp.'],
-    ['O motoboy faz login pelo próprio e-mail e usa "Minhas entregas" pra ver os pedidos atribuídos a ele e marcar como entregue; os repasses de cada motoboy ficam em Caixa > Repasses de Motoboys.'],
-  ]),
+  // specs/0244 — versão 2 (texto simples, capturas reais de hml em v2/restaurante, slug público e vídeo da specs/0303).
+  articleV2({
+    id: `help-retaguarda-${MODULE_KEY}-onboarding`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
+    itemOrder: 1, itemLabel: 'Onboarding', linkTo: '/settings/onboarding', title: 'Onboarding: link e QR code da loja',
+    slug: 'onboarding', videos: helpVideos(2),
+    para: 'Mostra o link da sua loja na internet e o QR code do app, prontos para você divulgar aos clientes.',
+    quem: ['Dono e gerente veem a tela e copiam o link e o QR code.', 'Trocar o código da loja: só o dono, ou o gerente com "Acesso total".'],
+    passos: [
+      { t: 'No menu, abra Restaurante > Onboarding.', img: 'menu-restaurante' },
+      { t: 'Em "Endereço da sua loja na web", clique em "Copiar". O botão mostra "Copiado!" e o link já pode ser colado no WhatsApp ou no Instagram.', img: 'onboarding-link' },
+      { t: 'Em "QR code / link para o app nativo" está o QR code. O cliente aponta a câmera do celular e abre a sua loja. Você pode imprimir e deixar no balcão ou nas mesas.', img: 'onboarding-qr' },
+      { t: 'Para trocar o código da loja, apague o código atual em "Código do restaurante", digite o novo e clique em "Salvar novo código".', img: 'onboarding-codigo' },
+      { t: 'Leia o aviso e clique em "Confirmar troca". Para desistir, clique em "Cancelar".', img: 'onboarding-confirmar-troca' },
+    ],
+    dicas: [
+      'No código use só letras minúsculas, números e hífen. Exemplo: pizzaria-do-joao.',
+      'Escolha bem o código antes de imprimir cardápios, adesivos ou QR codes.',
+      'Depois de trocar o código, atualize o link no Instagram, no WhatsApp e no Google.',
+    ],
+    avisos: [
+      'Ao trocar o código, o link antigo e os QR codes já impressos param de funcionar.',
+      '"Não foi possível carregar as informações de onboarding.": atualize a página.',
+    ],
+    relacao: ['Home: o item "Link e QR code da minha loja" leva para esta tela.', 'Operadores: é lá que o dono dá "Acesso total" ao gerente.'],
+  }),
+  articleV2({
+    id: `help-retaguarda-${MODULE_KEY}-profile`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
+    itemOrder: 2, itemLabel: 'Perfil', linkTo: '/settings/profile', title: 'Perfil do restaurante',
+    slug: 'perfil', videos: helpVideos(3),
+    para: 'Aqui você cadastra o nome, o contato, o endereço e as redes sociais da loja. Também é aqui que você abre ou fecha a loja na hora.',
+    quem: ['Dono e gerente.', 'CNPJ e telefone da loja: só o dono, ou o gerente com "Acesso total". Para os outros, esses campos ficam travados.'],
+    passos: [
+      { t: 'No menu, abra Restaurante > Perfil.' },
+      { t: 'Em "Funcionamento da loja", use a chave para abrir ou fechar a loja. Ela salva na hora. Loja fechada não recebe pedidos pelo app.', img: 'perfil-funcionamento' },
+      { t: 'Em "Dados da loja", preencha o nome, o CNPJ (se tiver) e o telefone com DDD.', img: 'perfil-dados' },
+      { t: 'Em "Endereço", digite o CEP. Rua, bairro, cidade e UF aparecem sozinhos. Complete o número e, se tiver, o complemento.', img: 'perfil-endereco' },
+      { t: 'Em "Redes sociais", digite só o nome do perfil do Instagram e do Facebook. Exemplo: sua_loja.', img: 'perfil-redes' },
+      { t: 'Clique em "Salvar". Aparece o aviso verde "Salvo".', img: 'perfil-salvo' },
+    ],
+    dicas: [
+      'Esses dados aparecem no app para os clientes e nos comprovantes impressos.',
+      'Não sabe o CEP? Clique em "Não sei meu CEP". Endereço sem número? Escreva S/N.',
+      'Para uma pausa ou um imprevisto, feche a loja pela chave. Lembre de abrir de novo depois.',
+    ],
+    avisos: [
+      '"Campo obrigatório": falta preencher telefone, CEP, rua, número, bairro, cidade ou UF.',
+      '"Telefone incompleto": digite o DDD e o número completo.',
+      '"CEP não encontrado": confira o CEP ou preencha o endereço à mão.',
+      '"Para abrir a loja, confirme o endereço e o horário de funcionamento na Home.": salve esta tela e o horário de funcionamento. Depois a chave libera.',
+      '"Fora do horário de funcionamento": a loja está ligada, mas fora do horário de hoje. Confira o horário de funcionamento.',
+    ],
+    relacao: ['Horário de funcionamento: define quando a loja aparece aberta no app.', 'Configurações > Geral: estoque nas vendas, abertura do caixa e pedido mínimo ficam lá.'],
+  }),
+  articleV2({
+    id: `help-retaguarda-${MODULE_KEY}-payment-methods`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
+    itemOrder: 3, itemLabel: 'Formas de Pagamento', linkTo: '/settings/payment-methods', title: 'Formas de pagamento',
+    slug: 'formas-de-pagamento', videos: helpVideos(6, 7),
+    para: 'Aqui você escolhe como o cliente pode pagar no app e quais pedidos já entram confirmados, sem ninguém precisar clicar em "Confirmar".',
+    quem: ['Dono e gerente.'],
+    passos: [
+      { t: 'No menu, abra Restaurante > Formas de Pagamento.' },
+      { t: 'Na coluna "Aceita no app", marque as formas que o cliente pode escolher ao fechar o pedido: Dinheiro, PIX, Cartão de Débito Maquininha e Cartão de Crédito Maquininha.', img: 'pagamento-tabela' },
+      { t: 'Na coluna "Confirma pedido automaticamente", marque as formas em que o pedido já entra confirmado e vai para a impressão sozinho. Essa coluna só libera para a forma que está marcada em "Aceita no app".' },
+      { t: 'Clique em "Salvar". Aparece o aviso verde "Salvo".' },
+    ],
+    dicas: [
+      'Maquininha: o motoboy leva a máquina na entrega, ou o cliente paga no balcão na retirada.',
+      'Para o Pix, cadastre também a chave em Restaurante > Chave Pix. Com ela o app gera o Pix copia e cola de cada pedido.',
+      '"Cartão de Crédito Online" é o cartão pago dentro do app. Ele precisa do Mercado Pago conectado em Integrações.',
+      'Desmarcou "Aceita no app"? O "Confirma pedido automaticamente" daquela forma é desmarcado junto.',
+    ],
+    avisos: [
+      '"Não foi possível salvar — tente novamente.": confira a internet e clique em "Salvar" de novo.',
+      'Mudou as marcações e não salvou? Nada muda no app. Sempre termine em "Salvar".',
+    ],
+    relacao: ['Chave Pix: a chave que recebe o dinheiro do Pix.', 'Integrações > Mercado Pago: libera o cartão de crédito online.'],
+  }),
+  articleV2({
+    id: `help-retaguarda-${MODULE_KEY}-business-hours`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
+    itemOrder: 4, itemLabel: 'Horário de funcionamento', linkTo: '/settings/business-hours', title: 'Horário de funcionamento',
+    slug: 'horario-de-funcionamento', videos: helpVideos(3),
+    para: 'Aqui você define os dias e os horários em que a loja abre. Fora deles, o app mostra a loja fechada.',
+    quem: ['Dono e gerente.'],
+    passos: [
+      { t: 'No menu, abra Restaurante > Horário de funcionamento.' },
+      { t: 'Ligue a chave dos dias em que a loja abre e preencha "Abre às" e "Fecha às".', img: 'horario-geral' },
+      { t: 'Desligue a chave dos dias em que a loja não abre. Os horários daquele dia somem.', img: 'horario-dia-desligado' },
+      { t: 'Clique em "Salvar horários". Aparece o aviso verde "Salvo".' },
+    ],
+    dicas: [
+      'O horário de fechar precisa ser depois do de abrir, no mesmo dia. Use no máximo 23:59.',
+      'Para fechar só por um tempo (feriado, imprevisto), use a chave em Perfil. Não precisa mudar os horários.',
+    ],
+    avisos: ['"Horário de fechamento não pode ser anterior ao de abertura.": corrija o "Fecha às" daquele dia.'],
+    relacao: ['Perfil: a chave da loja mostra se você está dentro ou fora do horário.', 'Home: o passo "Confirmar horário" leva para esta tela.'],
+  }),
+  articleV2({
+    id: `help-retaguarda-${MODULE_KEY}-delivery`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
+    itemOrder: 5, itemLabel: 'Entrega', linkTo: '/settings/delivery', title: 'Entrega, retirada e taxa de entrega',
+    slug: 'entrega', videos: helpVideos(8, 9),
+    para: 'Aqui você define se a loja faz entrega, retirada ou as duas, o tempo de espera, quanto cobra de taxa e quais cidades atende.',
+    quem: ['Dono e gerente.'],
+    passos: [
+      { t: 'No menu, abra Restaurante > Entrega.' },
+      { t: 'Em "Modalidades de pedido", marque Entrega, Retirada ou as duas. Só o que estiver marcado aparece para o cliente.', img: 'entrega-modalidades' },
+      { t: 'Preencha o tempo de entrega e o tempo de retirada, mínimo e máximo, em minutos. O cliente vê esse tempo no app.' },
+      { t: 'Em "Cálculo da taxa de entrega", escolha "Sem taxa de entrega (grátis)", "Valor fixo" (o mesmo valor para todo endereço) ou "Tabela por bairro".', img: 'entrega-calculo' },
+      { t: 'Com "Valor fixo", digite o valor em "Valor da taxa de entrega (R$)".' },
+      { t: 'Com "Tabela por bairro", vá até "Taxa de entrega por bairro". Clique em "Adicionar bairro" e preencha o bairro e a taxa. Repita para cada bairro. A lixeira remove a linha.', img: 'entrega-bairros' },
+      { t: 'Em "Taxa para os demais bairros (R$)", digite quanto cobrar de um bairro que não está na tabela. Deixe vazio se a loja não entrega fora dos bairros da tabela.' },
+      { t: 'Em "Cidades atendidas", a cidade da loja já entra sozinha. Para atender outra cidade, digite o nome em "Cidade" e clique em "Adicionar". O "x" remove a cidade.', img: 'entrega-cidades' },
+      { t: 'Clique em "Salvar". Aparece o aviso verde "Salvo".' },
+    ],
+    dicas: [
+      'Escreva o bairro do jeito que o cliente conhece. Exemplo: Bela Vista.',
+      'Pedido de outra cidade só é aceito se a cidade estiver em "Cidades atendidas".',
+      'Só faz retirada? Desmarque "Entrega". A taxa não é cobrada na retirada.',
+    ],
+    avisos: [
+      '"Escolha pelo menos uma modalidade (entrega ou retirada)": marque Entrega ou Retirada antes de salvar.',
+      'Tabela por bairro com "Taxa para os demais bairros" vazia: o cliente de um bairro fora da tabela não consegue fechar o pedido.',
+      'O card "Taxa de entrega por bairro" fica travado se o cálculo não for "Tabela por bairro".',
+    ],
+    relacao: ['Perfil: o endereço da loja define a cidade atendida.', 'Formas de Pagamento: como o cliente paga a entrega.'],
+  }),
+  articleV2({
+    id: `help-retaguarda-${MODULE_KEY}-pix`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
+    itemOrder: 6, itemLabel: 'Chave Pix', linkTo: '/settings/pix', title: 'Chave Pix',
+    slug: 'chave-pix', videos: helpVideos(6),
+    para: 'Aqui você cadastra a chave Pix que recebe o dinheiro dos pedidos. Com ela, o app gera o Pix copia e cola de cada pedido.',
+    quem: ['Só o dono.'],
+    passos: [
+      { t: 'No menu, abra Restaurante > Chave Pix.' },
+      { t: 'Em "Chave Pix", digite a chave que recebe o dinheiro.', img: 'pix-formulario' },
+      { t: 'Em "Tipo da chave", escolha Telefone, CPF, CNPJ, E-mail ou Chave aleatória, igual à chave digitada.', img: 'pix-tipos' },
+      { t: 'Em "Nome do beneficiário", digite o nome igual ao da conta do banco. O cliente confere esse nome antes de pagar.' },
+      { t: 'Clique em "Salvar". Aparece o aviso verde "Salvo".' },
+    ],
+    dicas: [
+      'O recibo do pedido no WhatsApp manda o Pix copia e cola numa mensagem separada, só com o código, para o cliente copiar com um toque.',
+      'Lembre de marcar o PIX em Restaurante > Formas de Pagamento.',
+      'Teste a chave fazendo um Pix de valor pequeno para ela.',
+    ],
+    avisos: [
+      'Chave errada manda o dinheiro para outra conta. Confira cada número antes de salvar.',
+      'Tipo da chave diferente da chave digitada: o Pix do cliente pode não funcionar.',
+    ],
+    relacao: ['Formas de Pagamento: liga o PIX no app.', 'Notificações: o recibo de WhatsApp que leva o Pix copia e cola.'],
+  }),
+  // specs/0244 (13/12/2026) — versão 2 (captura em v2/restaurante, slug público e vídeo 11 da specs/0303).
+  articleV2({
+    id: `help-retaguarda-${MODULE_KEY}-notifications`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
+    itemOrder: 7, itemLabel: 'Notificações', linkTo: '/settings/notifications', title: 'Notificações: WhatsApp da loja e mensagens automáticas',
+    slug: 'notificacoes', videos: helpVideos(11),
+    para: 'Conecta o WhatsApp da loja e define as mensagens automáticas que o cliente recebe: recibo do pedido, pedido confirmado, em preparo, saiu para entrega, entregue, cancelado e outras.',
+    quem: ['Dono e gerente.'],
+    passos: [
+      { t: 'No menu, abra Restaurante > Notificações. Em "Conexão do WhatsApp", clique em "Conectar WhatsApp". Aparece um QR code.' },
+      { t: 'No celular da loja, abra o WhatsApp, toque em "Aparelhos conectados" e em "Conectar um aparelho", e leia o código. A tela atualiza sozinha e mostra "WhatsApp conectado".', img: 'notificacoes' },
+      { t: 'Em "Mensagens por WhatsApp", cada mensagem tem o seu botão "Ativada"/"Desativada". Ele salva na hora.' },
+      { t: 'Para mudar um texto, edite o campo da mensagem. As palavras entre chaves, como {nomeCliente} e {numeroPedido}, são trocadas pelos dados de cada pedido. A "Prévia" mostra como o cliente vai receber.' },
+      { t: 'No fim da página, clique em "Salvar". Aparece "Salvo".' },
+    ],
+    dicas: [
+      '"Pedir comprovante do Pix" sai logo depois do recibo, só quando o pagamento é pela chave Pix da loja. O Pix pelo Mercado Pago se confirma sozinho.',
+      '"Avisar restaurante de pedido novo" preenche a mensagem do botão "WhatsApp" no acompanhamento do pedido, no app do cliente.',
+      'Em "Pedido cancelado", {motivoCancelamento} mostra o motivo informado ao cancelar.',
+    ],
+    avisos: [
+      'Sem o WhatsApp conectado, nenhuma mensagem automática é enviada. A Home mostra o aviso "WhatsApp desconectado".',
+      'Não apague as chaves dos textos, só o texto em volta delas.',
+      '"Desconectar" para todas as mensagens até conectar de novo.',
+    ],
+    relacao: ['Chave Pix: a chave usada no recibo com Pix copia e cola.', 'Pedido > Campanhas: mensagens em massa pelo mesmo WhatsApp.'],
+  }),
+  articleV2({
+    id: `help-retaguarda-${MODULE_KEY}-app`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
+    itemOrder: 8, itemLabel: 'App do cliente', linkTo: '/settings/app', title: 'App do cliente: logo, cores e banners',
+    slug: 'app-do-cliente', videos: helpVideos(12),
+    para: 'Aqui você deixa o app da loja com a sua cara: logo, cores, tema, mensagens, vitrines do cardápio e banners.',
+    quem: ['Dono e gerente.'],
+    passos: [
+      { t: 'No menu, abra Restaurante > App do cliente.' },
+      { t: 'Em "Identidade visual", clique em "Enviar logo" e escolha a imagem da marca. Depois escolha a "Cor primária do app", a cor dos botões e destaques.', img: 'app-logo-cor' },
+      { t: 'Em "Tema do app do cliente", veja a prévia e escolha "Fundo branco" ou "Fundo colorido". Em "Mensagem de boas-vindas", escreva o texto do card que aparece no início do app.', img: 'app-tema-mensagens' },
+      { t: 'Em "Vitrine do cardápio", ligue "Mostrar destaques", "Mostrar mais pedidos" e "Sugestões no carrinho (\'Peça também\')".', img: 'app-vitrine' },
+      { t: 'Para os banners, ligue "Mostrar banners" e clique em "Adicionar banner". Clique em "Enviar imagem" e, em "Destino ao tocar", escolha para onde o cliente vai: um produto, uma categoria, um link externo, Destaques, Mais pedidos ou Nenhum.', img: 'app-banners' },
+      { t: 'Clique em "Salvar", no fim da página. Aparece o aviso verde "Salvo".' },
+      { t: 'Abra o link da sua loja para conferir. A cor, a logo, a mensagem e o banner já aparecem para o cliente.', img: 'app-resultado' },
+    ],
+    dicas: [
+      'Logo: imagem quadrada, até 1024×1024px. Banner: imagem bem larga, até 1200×400px.',
+      'Os produtos de cada vitrine são marcados no cadastro do produto, em Cardápio > Produtos.',
+      'Com vários banners, use as setas para mudar a ordem. A lixeira remove o banner.',
+      '"Mensagem de compartilhamento" vai junto com o link quando o cliente compartilha a loja. Ela já vem pronta.',
+      'Produto sem foto? Use "Enviar imagem padrão de produto" para mostrar uma imagem da loja no lugar.',
+    ],
+    avisos: [
+      'Mudou e não salvou? Nada muda no app. Sempre termine em "Salvar".',
+      'Vitrine ligada sem nenhum produto marcado não aparece no app.',
+      '"Não foi possível enviar a imagem. Tente novamente.": confira a internet e envie de novo.',
+      '"Sua assinatura está com pendência…": regularize em Financeiro > Planos e assinatura para enviar imagens.',
+    ],
+    relacao: ['Onboarding: o link e o QR code da loja.', 'Cardápio > Destaques, Mais pedidos e Peça também: a ordem dos produtos em cada vitrine.'],
+  }),
+  articleV2({
+    id: `help-retaguarda-${MODULE_KEY}-operators`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
+    itemOrder: 9, itemLabel: 'Operadores', linkTo: '/settings/operators', title: 'Operadores (sua equipe)',
+    slug: 'operadores', videos: helpVideos(4),
+    para: 'Aqui você cadastra as pessoas da equipe que entram no sistema. O papel de cada uma define o que ela vê e faz.',
+    quem: ['Dono e gerente.', 'O gerente não cadastra, altera nem exclui um dono.', 'Só o dono liga o "Acesso total" de um gerente.'],
+    passos: [
+      { t: 'No menu, abra Restaurante > Operadores. Use "Buscar por nome ou e-mail" para achar alguém.', img: 'operadores-lista' },
+      { t: 'Para cadastrar, clique no "+" da barra escura. Preencha o nome e o e-mail. O WhatsApp e a foto são opcionais.', img: 'operadores-novo' },
+      { t: 'Escolha o papel. Embaixo aparece o que ele pode acessar. Clique em "Cadastrar operador".', img: 'operadores-papeis' },
+      {
+        t: [
+          'O que cada papel acessa:',
+          '• Dono: tudo, inclusive chave Pix, cupons, integrações e assinatura.',
+          '• Gerente: cardápio, pedidos, caixa, estoque, relatórios e configurações. Pix, cupons, promoções, cashback, campanhas, integrações e auditoria só com "Acesso total".',
+          '• Caixa: PDV, pedidos, mesas, clientes, caixa, repasses e relatórios de pedidos e de caixa.',
+          '• Garçom: só o atendimento de mesas.',
+          '• Motoboy: só "Minhas entregas".',
+          '• Cozinha: só a tela da cozinha (app KDS).',
+        ].join('\n'),
+      },
+      { t: 'Avise a pessoa: ela entra com o e-mail cadastrado, por "Entrar com Google" ou pelo link "Foi convidado para operar um restaurante? Crie seu acesso aqui", na tela de login.' },
+      { t: 'Para dar "Acesso total" a um gerente, o dono liga a chave na linha dele. O "?" explica o que é liberado.', img: 'operadores-acesso-total' },
+      { t: 'Para alterar ou excluir, clique no "⋮" da linha. Você também pode dar dois cliques na linha para alterar.', img: 'operadores-menu-linha' },
+      { t: 'Em "Editar operador" você muda o nome, o WhatsApp e a foto. O e-mail não muda.', img: 'operadores-editar' },
+      { t: 'Em "Remover operador?", clique em "Excluir". A pessoa perde o acesso na hora.', img: 'operadores-excluir' },
+    ],
+    dicas: [
+      'Cadastre cada pessoa com o e-mail que ela vai usar para entrar.',
+      'Para trocar o papel, escolha o novo direto na coluna "Papel" e confirme.',
+      'Garçons e motoboys também são cadastrados aqui.',
+      'Ninguém troca o próprio papel, e o dono não pode ser excluído.',
+    ],
+    avisos: [
+      '"Não foi possível cadastrar o operador.": confira o e-mail. Um e-mail só pode estar ativo em um restaurante.',
+      '"Não é possível remover o único operador ativo do restaurante.": sempre precisa sobrar um.',
+      '"Não é possível rebaixar o único dono ativo do restaurante.": cadastre outro dono antes.',
+    ],
+    relacao: ['Garçons e Motoboys: mostram quem tem esses papéis.', 'O "Acesso total" tira os cadeados do menu do gerente.'],
+  }),
+  // specs/0244 (bloco G, 12/12/2026) — versão 2 (capturas em v2/restaurante, slug público e vídeo 31 da specs/0303).
+  articleV2({
+    id: `help-retaguarda-${MODULE_KEY}-tables`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
+    itemOrder: 10, itemLabel: 'Mesas', linkTo: '/tables', title: 'Mesas',
+    slug: 'mesas', videos: helpVideos(31),
+    para: 'É o cadastro das mesas do salão. As mesas cadastradas aqui aparecem em Pedido > Atendimento de mesas.',
+    quem: ['Dono e gerente.'],
+    passos: [
+      { t: 'No menu, abra Restaurante > Mesas. A lista mostra cada mesa, a capacidade e o status ("Livre" ou "Ocupada").', img: 'mesas-lista' },
+      { t: 'Para criar várias mesas de uma vez, clique em "Faixas". Em "De" e "Até", digite a faixa (por exemplo, de 1 até 10) e clique em "Criar".', img: 'mesas-faixas' },
+      { t: 'Para criar uma mesa só, clique no botão de mais (+). Digite o "Número ou nome" e, se quiser, a "Capacidade (opcional)", e clique em "Salvar".', img: 'mesas-nova' },
+      { t: 'Para alterar ou excluir, use o menu de três pontinhos da mesa.' },
+      { t: 'Se a loja atende no carro, ligue "Tenho Drive-Thru", no alto da página. O Drive-Thru aparece no Atendimento de mesas.' },
+    ],
+    dicas: [
+      'O status "Livre" ou "Ocupada" muda sozinho quando a mesa é aberta ou fechada no atendimento.',
+      'A capacidade é só informativa.',
+      'O limite de consumo por mesa e os dias com música ao vivo (couvert) ficam em Configurações > Geral.',
+    ],
+    avisos: ['Mesa ocupada não pode ser alterada nem excluída. Feche o atendimento antes.', '"Não foi possível excluir a mesa.": atualize a página e tente de novo.'],
+    relacao: ['Pedido > Atendimento de mesas: onde as mesas são usadas.', 'Acessórios > QR Code de mesa: o cardápio para o cliente consultar na mesa.'],
+  }),
+  articleV2({
+    id: `help-retaguarda-${MODULE_KEY}-waiters`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
+    itemOrder: 11, itemLabel: 'Garçons', linkTo: '/waiters', title: 'Garçons',
+    slug: 'garcons', videos: helpVideos(4),
+    para: 'Mostra os garçons da loja, com um atalho para chamar cada um no WhatsApp. Esta tela é só para consulta.',
+    quem: ['Dono, gerente e caixa.'],
+    passos: [
+      { t: 'No menu, abra Restaurante > Garçons. Clique no ícone do WhatsApp para conversar com o garçom.', img: 'garcons-lista' },
+      { t: 'Para cadastrar, alterar ou remover um garçom, use Restaurante > Operadores, com o papel "Garçom".' },
+    ],
+    dicas: ['Ícone do WhatsApp cinza: o garçom não tem WhatsApp cadastrado. Cadastre em Operadores.', 'O garçom entra no sistema e vai direto para o Atendimento de mesas.'],
+    avisos: ['"Nenhum garçom cadastrado.": cadastre em Operadores com o papel "Garçom".'],
+    relacao: ['Atendimento de mesas: onde o garçom trabalha.', 'Caixa > Repasses de Garçons: o que pagar a cada um.'],
+  }),
+  articleV2({
+    id: `help-retaguarda-${MODULE_KEY}-motoboys`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
+    itemOrder: 12, itemLabel: 'Motoboys', linkTo: '/motoboys', title: 'Motoboys',
+    slug: 'motoboys', videos: helpVideos(4),
+    para: 'Mostra os motoboys da loja, com um atalho para chamar cada um no WhatsApp. Esta tela é só para consulta.',
+    quem: ['Dono, gerente e caixa.'],
+    passos: [
+      { t: 'No menu, abra Restaurante > Motoboys. Clique no ícone do WhatsApp para conversar com o motoboy.', img: 'motoboys-lista' },
+      { t: 'Para cadastrar, alterar ou remover um motoboy, use Restaurante > Operadores, com o papel "Motoboy".' },
+    ],
+    dicas: ['O motoboy entra no sistema e vê só "Minhas entregas", onde marca o pedido como entregue.'],
+    avisos: ['"Nenhum motoboy cadastrado.": cadastre em Operadores com o papel "Motoboy".'],
+    relacao: ['Pedidos do app: onde o motoboy é escolhido para a entrega.', 'Caixa > Repasses de Motoboys: o que pagar a cada um.'],
+  }),
 ];
 
 async function main(): Promise<void> {

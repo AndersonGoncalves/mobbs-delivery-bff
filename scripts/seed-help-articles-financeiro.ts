@@ -14,49 +14,66 @@ import mongoose from 'mongoose';
 dotenv.config({ path: '.env' });
 
 import { HelpArticleModel } from '../src/modules/help/infra/help-article.mongoose.model';
-import type { NewHelpArticle, HelpArticleStep } from '../src/modules/help/domain/help-article';
-
-const IMAGE_BASE = 'https://mobbs-delivery-images.s3.us-east-1.amazonaws.com/platform/help/retaguarda/financeiro';
+import { articleV2 } from './help-article-v2';
+import { helpVideos } from './help-videos';
 
 const MODULE_KEY = 'financeiro';
 const MODULE_LABEL = 'Financeiro';
 const MODULE_ORDER = 5;
 
-function article(itemOrder: number, itemLabel: string, linkTo: string, articleImageKey: string, steps: ([string] | [string, string])[]): NewHelpArticle & { _id: string } {
-  const mapped: HelpArticleStep[] = steps.map(([text, imageKey]) => (imageKey ? { text, imageUrl: `${IMAGE_BASE}/${imageKey}.png` } : { text }));
-  return {
-    _id: `help-retaguarda-${MODULE_KEY}-${articleImageKey}`,
-    audience: 'retaguarda',
-    moduleKey: MODULE_KEY,
-    moduleLabel: MODULE_LABEL,
-    moduleOrder: MODULE_ORDER,
-    itemLabel,
-    itemOrder,
-    linkTo,
-    title: itemLabel,
-    steps: mapped,
-  };
-}
-
 const ARTICLES = [
-  article(1, 'Contas a pagar', '/accounts-payable', 'contas-pagar', [
-    ['Abra Financeiro > Contas a pagar.', 'contas-pagar'],
-    ['Toque em NOVO: preencha a descrição, a data de emissão, o vencimento e o valor, e toque em SALVAR — o título entra como "Em aberto".'],
-    ['Quando for pagar, clique na linha do título pra selecioná-lo e toque no ícone de cifrão ($) na barra de ações pra abrir "Marcar como pago". Confirme o "Valor pago" (já vem preenchido com o valor original, mas pode ajustar se pagou com desconto/juro) e deixe "Movimentar o caixa" ligado se quiser que esse pagamento também lance uma saída automática no caixa do dia — desligue só se já tiver lançado esse pagamento manualmente em outro lugar, pra não contar duas vezes.', 'contas-pagar-liquidar'],
-    ['Um título já pago não pode mais ser editado — só consultado; use o ícone de lápis pra alterar um título ainda "Em aberto".'],
-  ]),
-  article(2, 'Contas a receber', '/accounts-receivable', 'contas-receber', [
-    ['Abra Financeiro > Contas a receber.', 'contas-receber'],
-    ['Toque em NOVO: preencha a descrição, a data de emissão, o vencimento e o valor, e toque em SALVAR.'],
-    ['Quando o cliente pagar, clique na linha do título e toque no ícone de cifrão ($) pra abrir "Marcar como recebido". Confirme o "Valor recebido" e deixe "Movimentar o caixa" ligado se o dinheiro entrou fisicamente no caixa do restaurante — desligado, o título fica "Recebido" só pro controle financeiro, sem mexer no saldo do caixa.', 'contas-receber-liquidar'],
-    ['Um título já recebido não pode mais ser editado — só consultado.'],
-  ]),
-  article(3, 'Planos e assinatura', '/plans', 'planos-assinatura', [
-    ['Abra Financeiro > Planos e assinatura.'],
-    ['Veja em qual faixa (Gratuito, Pro ou Premium) seu restaurante está hoje — calculada automaticamente pelo faturamento do mês em curso, sem nenhuma escolha manual.', 'planos-assinatura'],
-    ['Compare os benefícios de cada faixa nos cards; o card com a borda verde e o selo "Plano atual" é o seu agora.'],
-    ['O card "Anual" é uma contratação à parte, com preço fixo até o aniversário da adesão — só o Dono do restaurante pode contratar, no botão CONTRATAR ANUAL.'],
-  ]),
+  // specs/0244 (bloco H, 12/12/2026) — versão 2 (capturas em v2/financeiro, slug público e vídeo 39 da specs/0303).
+  articleV2({
+    id: `help-retaguarda-${MODULE_KEY}-contas-pagar`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
+    itemOrder: 1, itemLabel: 'Contas a pagar', linkTo: '/accounts-payable', title: 'Contas a pagar',
+    slug: 'contas-a-pagar', videos: helpVideos(39),
+    para: 'É onde ficam as despesas da loja, como luz, aluguel e fornecedor, com o vencimento de cada uma e o que já foi pago.',
+    quem: ['Dono e gerente.'],
+    passos: [
+      { t: 'No menu, abra Financeiro > Contas a pagar. A lista já abre com as contas que vencem neste mês. Use os filtros ("Este mês", "Mês passado", "Próximos 30 dias", as datas de vencimento e a "Situação") e clique em "Pesquisar".', img: 'contas-pagar' },
+      { t: 'Clique no botão de mais (+). Preencha a "Descrição", o "Fornecedor (opcional)", a "Emissão", o "Vencimento" e o "Valor (R$)" e clique em "Salvar". A conta entra "Em aberto".', img: 'conta-pagar-nova' },
+      { t: 'Quando pagar, abra o menu de três pontinhos da conta e clique em "Marcar como pago". Confira o "Valor pago (R$)" (dá para ajustar se pagou com desconto ou juros).' },
+      { t: '"Movimentar o caixa" já vem ligado: a saída entra no caixa aberto. Escolha a "Forma de pagamento" e clique em "Marcar como pago". Desligue só se esse pagamento não saiu do caixa da loja.' },
+    ],
+    dicas: ['O fornecedor vem do cadastro em Estoque > Fornecedores.', 'O menu de três pontinhos também tem "Alterar" e "Excluir".'],
+    avisos: [
+      'Conta paga não pode ser alterada: o menu de três pontinhos só aparece nas contas em aberto.',
+      'Não existe conta recorrente. Lance uma conta para cada mês.',
+      '"Movimentar o caixa" só lança a saída se houver caixa aberto.',
+    ],
+    relacao: ['Caixa > Movimento de caixa: onde a saída aparece.', 'Relatórios > Contas a Pagar: o relatório das contas.'],
+  }),
+  articleV2({
+    id: `help-retaguarda-${MODULE_KEY}-contas-receber`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
+    itemOrder: 2, itemLabel: 'Contas a receber', linkTo: '/accounts-receivable', title: 'Contas a receber',
+    slug: 'contas-a-receber', videos: helpVideos(39),
+    para: 'É onde ficam os valores que a loja tem para receber, por exemplo uma venda fiado, com o vencimento de cada um.',
+    quem: ['Dono e gerente.'],
+    passos: [
+      { t: 'No menu, abra Financeiro > Contas a receber. Os filtros são os mesmos de Contas a pagar.', img: 'contas-receber' },
+      { t: 'Clique no botão de mais (+). Preencha a "Descrição", o "Cliente (opcional)", a "Emissão", o "Vencimento" e o "Valor (R$)" e clique em "Salvar".' },
+      { t: 'Quando receber, abra o menu de três pontinhos e clique em "Marcar como recebido". Confira o "Valor recebido (R$)". Com "Movimentar o caixa" ligado, escolha a "Forma de pagamento": a entrada vai para o caixa aberto.' },
+    ],
+    dicas: ['Desligue "Movimentar o caixa" se o dinheiro não entrou no caixa da loja (por exemplo, caiu direto na conta do banco).'],
+    avisos: ['Conta recebida não pode ser alterada.', 'Não existe conta recorrente. Lance uma conta para cada mês.'],
+    relacao: ['Caixa > Movimento de caixa: onde a entrada aparece.', 'Pedido > Clientes: o cadastro dos clientes.'],
+  }),
+  articleV2({
+    id: `help-retaguarda-${MODULE_KEY}-planos-assinatura`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
+    itemOrder: 3, itemLabel: 'Planos e assinatura', linkTo: '/plans', title: 'Planos e assinatura',
+    slug: 'planos-e-assinatura', videos: helpVideos(54),
+    para: 'Mostra a faixa do plano da loja (Gratuito, Pro ou Premium), que muda sozinha conforme o faturamento do mês, e onde pagar a assinatura.',
+    quem: ['Dono e gerente. Só o dono contrata o plano anual.'],
+    passos: [
+      { t: 'Na Home, o card "Faturamento do mês" mostra quanto a loja faturou no mês e quanto falta para o limite da faixa.', img: 'faturamento-do-mes' },
+      { t: 'No menu, abra Financeiro > Planos e assinatura. Os cards mostram o Gratuito, o Pro, o Premium e o Anual. O selo "Plano atual" marca a faixa da loja.', img: 'planos-assinatura' },
+      { t: 'Não há botão para escolher Pro ou Premium: a faixa é calculada pelo faturamento do mês.' },
+      { t: 'Nos planos pagos, o card do plano atual tem o botão "Ver faturas da assinatura", com o Pix para pagar. No plano grátis, o botão é "Adquira um plano".' },
+      { t: 'O plano anual sai mais barato, com preço fixo até o aniversário da adesão. Para contratar, clique em "Preencher dados do pagador" e depois em "Contratar anual".' },
+    ],
+    avisos: ['O Pix da fatura vence em 5 dias.'],
+    relacao: ['Home: o card "Faturamento do mês".'],
+  }),
 ];
 
 async function main(): Promise<void> {

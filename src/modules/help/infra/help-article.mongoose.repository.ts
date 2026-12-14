@@ -12,6 +12,8 @@ function toEntity(doc: HelpArticleDocument): HelpArticle {
     itemOrder: doc.itemOrder,
     linkTo: doc.linkTo,
     title: doc.title,
+    ...(doc.slug ? { slug: doc.slug } : {}),
+    videos: (doc.videos ?? []).map(({ number, title, url }) => ({ number, title, url })),
     steps: (doc.steps ?? []).map(({ text, imageUrl }) => ({ text, ...(imageUrl ? { imageUrl } : {}) })),
     createdAt: doc.createdAt,
     updatedAt: doc.updatedAt,
@@ -26,6 +28,11 @@ export class HelpArticleMongooseRepository implements IHelpArticleRepository {
 
   async findById(id: string): Promise<HelpArticle | null> {
     const doc = await HelpArticleModel.findById(id).lean();
+    return doc ? toEntity(doc) : null;
+  }
+
+  async findBySlug(audience: HelpAudience, slug: string): Promise<HelpArticle | null> {
+    const doc = await HelpArticleModel.findOne({ audience, slug }).lean();
     return doc ? toEntity(doc) : null;
   }
 

@@ -55,7 +55,11 @@ export function recordAudit(req: Request, input: AuditInput): void {
 
 export type AuditValueFormat = 'money' | 'moneyCents' | 'percent' | 'text';
 
-export type AuditFieldSpec = string | { label: string; format?: AuditValueFormat };
+/**
+ * specs/0306 REQ-3 — `values` traduz valores fixos (enums) para o texto da tela ("automatic" → "Fechar
+ * automaticamente"), tanto o valor sozinho quanto cada item de uma lista. Valor fora do mapa sai como está.
+ */
+export type AuditFieldSpec = string | { label: string; format?: AuditValueFormat; values?: Record<string, string> };
 
 /** REQ-4 — nunca entram no registro, mesmo que venham no corpo. */
 const SECRET_FIELD = /(token|secret|apikey|password|senha|certificate|certificado)/i;
@@ -85,6 +89,13 @@ export function formatAuditValue(value: unknown, format: AuditValueFormat = 'tex
   return truncate(String(value));
 }
 
+/** specs/0306 REQ-3 — troca o valor (ou cada item da lista) pelo texto de `values`, quando houver. */
+function translateAuditValue(value: unknown, values: Record<string, string>): unknown {
+  if (typeof value === 'string') return values[value] ?? value;
+  if (Array.isArray(value)) return value.map((item) => (typeof item === 'string' ? values[item] ?? item : item));
+  return value;
+}
+
 function sameValue(before: unknown, after: unknown): boolean {
   const normalize = (value: unknown) => (value === undefined || value === null || value === '' ? null : value);
   return JSON.stringify(normalize(before)) === JSON.stringify(normalize(after));
@@ -107,7 +118,9 @@ export function diffFields(
     const spec = fields[field];
     const label = typeof spec === 'string' ? spec : spec?.label ?? field;
     const format = typeof spec === 'object' ? spec.format : undefined;
-    changes.push({ field, label, from: formatAuditValue(previous, format), to: formatAuditValue(after, format) });
+    const values = typeof spec === 'object' ? spec.values : undefined;
+    const translate = (value: unknown) => (values ? translateAuditValue(value, values) : value);
+    changes.push({ field, label, from: formatAuditValue(translate(previous), format), to: formatAuditValue(translate(after), format) });
   }
   return changes;
 }

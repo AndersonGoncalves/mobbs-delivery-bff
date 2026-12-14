@@ -33,4 +33,10 @@ export interface ICouponRepository {
    * `PurchaseOrderMongooseRepository.markAsReceivedIfOpen`, specs/0015).
    */
   incrementUsageIfWithinLimit(id: string): Promise<ICoupon | null>;
+
+  /**
+   * specs/0306 REQ-5/REQ-6 — exclui de vez, mas só se `usageCount` ainda for 0 no momento da exclusão (filtro atômico,
+   * mesmo espírito de `incrementUsageIfWithinLimit`); devolve `false` se o cupom foi usado nesse meio-tempo.
+   */
+  deleteIfUnused(id: string): Promise<boolean>;
 }

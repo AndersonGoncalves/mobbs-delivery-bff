@@ -48,7 +48,14 @@ const manualExceptionSchema = z.object({
 /** Achado de auditoria pré-produção (31/10/2026) — "'Restaurantes da plataforma' não pagina
  * nem filtra": `search`/`page`/`pageSize` OPCIONAIS — omitidos, devolve a lista inteira
  * exatamente como antes. */
-const listPlatformRestaurantsQuerySchema = z.object({ search: z.string().min(1).optional() }).merge(paginationQuerySchema);
+// specs/0301 REQ-2 — `states`/`cities`: listas separadas por vírgula, com as grafias gravadas em `address`.
+const commaList = z
+  .string()
+  .optional()
+  .transform((value) => (value ?? '').split(',').map((item) => item.trim()).filter((item) => item !== ''));
+const listPlatformRestaurantsQuerySchema = z
+  .object({ search: z.string().min(1).optional(), states: commaList, cities: commaList })
+  .merge(paginationQuerySchema);
 
 /** specs/0106 — linha do painel: um restaurante com o estado de cobrança do mês. */
 export interface PlatformRestaurantRow {
@@ -193,9 +200,15 @@ export class PlatformController extends BaseRouter {
         res.json(200, await this.buildRows(restaurants, month, settings));
         return;
       }
-      const { items, total } = await this.restaurantRepository.listAllPage(pagination, query.search);
+      const location = query.states.length > 0 || query.cities.length > 0 ? { states: query.states, cities: query.cities } : undefined;
+      const { items, total } = await this.restaurantRepository.listAllPage(pagination, query.search, location);
       res.header('X-Total-Count', String(total));
       res.json(200, await this.buildRows(items, month, settings));
+    });
+
+    // specs/0301 REQ-3 — pares estado/cidade com restaurante, pras opções do filtro de região/estado/cidade.
+    application.get('/platform/restaurants/locations', ...adminAuthenticated, async (_req: Request, res: Response) => {
+      res.json(200, await this.restaurantRepository.listAddressLocations());
     });
 
     application.patch('/platform/restaurants/:id/billing', ...adminAuthenticated, async (req: Request, res: Response) => {

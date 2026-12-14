@@ -6,7 +6,7 @@ import { PromotionsController } from './promotions.controller';
 import { configureAuditRecorder } from '../../audit-log/domain/audit-recorder';
 
 type FakeRequest = Partial<Pick<Request, 'params' | 'body'>> & { restaurantId?: string };
-type FakeResponse = Pick<Response, 'json'>;
+type FakeResponse = Partial<Pick<Response, 'json' | 'send'>>;
 type RouteHandler = (req: FakeRequest, res: FakeResponse) => Promise<void>;
 
 function buildFakeApplication() {
@@ -23,6 +23,9 @@ function buildFakeApplication() {
     },
     patch: (path: string, ...handlers: RouteHandler[]) => {
       routes[`PATCH ${path}`] = handlers;
+    },
+    del: (path: string, ...handlers: RouteHandler[]) => {
+      routes[`DELETE ${path}`] = handlers;
     },
   };
   return { application: application as unknown as Server, routes };
@@ -51,7 +54,7 @@ function buildPromotion(overrides: Partial<IPromotion> = {}): IPromotion {
   };
 }
 
-function setup(overrides: { promotionRepository?: Partial<IPromotionRepository> } = {}) {
+function setup(overrides: { promotionRepository?: Partial<IPromotionRepository>; products?: { id: string; name: string }[] } = {}) {
   const promotionRepository: Partial<IPromotionRepository> = {
     findByRestaurantId: jest.fn().mockResolvedValue([buildPromotion()]),
     findActiveByRestaurantId: jest.fn().mockResolvedValue([]),
@@ -59,11 +62,13 @@ function setup(overrides: { promotionRepository?: Partial<IPromotionRepository> 
     create: jest.fn().mockResolvedValue(buildPromotion()),
     update: jest.fn().mockResolvedValue(buildPromotion()),
     setActive: jest.fn().mockResolvedValue(buildPromotion({ isActive: false })),
+    delete: jest.fn().mockResolvedValue(undefined),
     ...overrides.promotionRepository,
   };
   const restaurantOperatorMiddleware = jest.fn(async () => {});
   const { application, routes } = buildFakeApplication();
-  new PromotionsController(promotionRepository as IPromotionRepository, restaurantOperatorMiddleware).initializeRoutes(application);
+  const productRepository = { findManyByIds: jest.fn().mockResolvedValue(overrides.products ?? []) };
+  new PromotionsController(promotionRepository as IPromotionRepository, restaurantOperatorMiddleware, productRepository).initializeRoutes(application);
   return { promotionRepository, routes };
 }
 
@@ -220,6 +225,41 @@ describe('PromotionsController (specs/0044-promocoes-produtos)', () => {
         { json: jest.fn() },
       );
       expect(auditCreate).toHaveBeenCalledWith(expect.objectContaining({ area: 'marketing', action: 'promotion.deactivated', description: expect.stringMatching(/^Desativou a promoção "/) }));
+    });
+  });
+
+  describe('specs/0306', () => {
+    it('AC-2: o conflito mostra o nome do produto (e "produto removido" quando não existe mais)', async () => {
+      const { routes } = setup({
+        promotionRepository: {
+          findActiveByRestaurantId: jest.fn().mockResolvedValue([buildPromotion({ id: 'promo-2', productIds: ['p-2', 'p-9'] })]),
+        },
+        products: [{ id: 'p-2', name: 'Pudim de leite' }],
+      });
+      const body = { name: 'Nova', discountPercentage: 10, productIds: ['p-2', 'p-9'], isActive: true, startDate: '2026-09-01' };
+
+      await expect(
+        runOperatorChain(routes['POST /restaurants/me/promotions'], { restaurantId: 'r-1', body }, { json: jest.fn() }),
+      ).rejects.toMatchObject({ statusCode: 409, message: 'Produto(s) já em outra promoção ativa: Pudim de leite, produto removido' });
+    });
+
+    it('AC-5: DELETE exclui a promoção do próprio restaurante (204)', async () => {
+      const { promotionRepository, routes } = setup();
+      const send = jest.fn();
+
+      await runOperatorChain(routes['DELETE /restaurants/me/promotions/:id'], { restaurantId: 'r-1', params: { id: 'promo-1' } }, { send });
+
+      expect(promotionRepository.delete).toHaveBeenCalledWith('promo-1');
+      expect(send).toHaveBeenCalledWith(204);
+    });
+
+    it('DELETE de promoção de outro restaurante responde 404 e não exclui', async () => {
+      const { promotionRepository, routes } = setup();
+
+      await expect(
+        runOperatorChain(routes['DELETE /restaurants/me/promotions/:id'], { restaurantId: 'r-2', params: { id: 'promo-1' } }, { send: jest.fn() }),
+      ).rejects.toMatchObject({ statusCode: 404 });
+      expect(promotionRepository.delete).not.toHaveBeenCalled();
     });
   });
 });

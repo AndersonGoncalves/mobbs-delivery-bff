@@ -27,6 +27,8 @@
     "seed:help-articles-integracoes": "ts-node --transpile-only scripts/seed-help-articles-integracoes.ts",
     "seed:help-articles-aplicativos": "ts-node --transpile-only scripts/seed-help-articles-aplicativos.ts",
     "seed:help-articles-configuracoes": "ts-node --transpile-only scripts/seed-help-articles-configuracoes.ts",
+    "seed:help-articles-home": "ts-node --transpile-only scripts/seed-help-articles-home.ts",
+    "seed:help-articles-ajuda": "ts-node --transpile-only scripts/seed-help-articles-ajuda.ts",
     "reset:test-restaurant": "ts-node --transpile-only scripts/reset-test-restaurant.ts",
     "seed:homolog-restaurants": "ts-node --transpile-only scripts/seed-homolog-restaurants.ts",
     "set:billing-status": "ts-node --transpile-only scripts/set-billing-status.ts",

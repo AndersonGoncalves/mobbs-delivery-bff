@@ -6,6 +6,11 @@ import { IBusinessHours } from '../domain/entities/restaurant.entity';
  * specs/0241 — rótulos em português dos campos do restaurante para o registro de atividades ("antes → depois").
  * Campo fora deste mapa aparece com o nome técnico (nunca some do registro).
  */
+/** specs/0306 REQ-3 — mesmos textos das telas (formas de pagamento, `orders.controller.ts` `PAYMENT_METHOD_LABELS`). */
+const PAYMENT_METHOD_VALUES: Record<string, string> = {
+  pix: 'Pix', cash: 'Dinheiro', creditCard: 'Cartão de crédito', debitCard: 'Cartão de débito', creditCardOnline: 'Cartão online',
+};
+
 export const RESTAURANT_AUDIT_FIELDS: Record<string, AuditFieldSpec> = {
   name: 'Nome da loja',
   logoUrl: 'Logo',
@@ -26,21 +31,27 @@ export const RESTAURANT_AUDIT_FIELDS: Record<string, AuditFieldSpec> = {
   loyaltyProductIds: 'Fidelidade: produtos participantes',
   loyaltyCategoryIds: 'Fidelidade: categorias participantes',
   deliveryFeeCents: { label: 'Taxa de entrega fixa', format: 'moneyCents' },
-  deliveryFeeMode: 'Modo da taxa de entrega',
+  deliveryFeeMode: {
+    label: 'Modo da taxa de entrega',
+    values: { free: 'Sem taxa de entrega (grátis)', fixed: 'Valor fixo', byNeighborhood: 'Tabela por bairro' },
+  },
   deliveryFeeZones: 'Taxas por bairro',
   deliveryFeeOtherNeighborhoodsCents: 'Taxa dos demais bairros',
   shareMessage: 'Mensagem de compartilhamento',
   welcomeMessage: 'Mensagem de boas-vindas',
   welcomeCardColor: 'Cor do card de boas-vindas',
   pixKey: 'Chave Pix',
-  pixKeyType: 'Tipo da chave Pix',
+  pixKeyType: {
+    label: 'Tipo da chave Pix',
+    values: { telefone: 'Telefone', cpf: 'CPF', cnpj: 'CNPJ', email: 'E-mail', aleatoria: 'Chave aleatória' },
+  },
   pixBeneficiaryName: 'Beneficiário do Pix',
   banners: 'Banners do app',
   allowCustomerCancelOrder: 'Cliente pode cancelar pedido',
   instagramUrl: 'Instagram',
   facebookUrl: 'Facebook',
-  cashRegisterMode: 'Abertura do caixa',
-  cashRegisterAutoCloseMode: 'Fechamento do caixa',
+  cashRegisterMode: { label: 'Abertura do caixa', values: { manual: 'Abrir manualmente', automatic: 'Abrir automaticamente' } },
+  cashRegisterAutoCloseMode: { label: 'Fechamento do caixa', values: { manual: 'Fechar manualmente', automatic: 'Fechar automaticamente' } },
   cashRegisterAutoCloseTime: 'Horário de fechamento do caixa',
   customerBlockingEnabled: 'Bloqueio de clientes',
   driveThruEnabled: 'Drive-Thru',
@@ -48,14 +59,14 @@ export const RESTAURANT_AUDIT_FIELDS: Record<string, AuditFieldSpec> = {
   autoPrintIntervalSeconds: 'Impressão automática: intervalo (s)',
   autoPrintMaxAgeMinutes: 'Impressão automática: idade máxima (min)',
   totemEnabled: 'Autoatendimento (totem)',
-  totemPaymentMethods: 'Formas de pagamento do totem',
+  totemPaymentMethods: { label: 'Formas de pagamento do totem', values: PAYMENT_METHOD_VALUES },
   deliveryTimeMinMinutes: 'Tempo de entrega mínimo (min)',
   deliveryTimeMaxMinutes: 'Tempo de entrega máximo (min)',
   pickupTimeMinMinutes: 'Tempo de retirada mínimo (min)',
   pickupTimeMaxMinutes: 'Tempo de retirada máximo (min)',
-  acceptedPaymentMethods: 'Formas de pagamento aceitas',
-  autoConfirmPaymentMethods: 'Formas que confirmam o pedido sozinhas',
-  orderTypes: 'Modalidades (entrega/retirada)',
+  acceptedPaymentMethods: { label: 'Formas de pagamento aceitas', values: PAYMENT_METHOD_VALUES },
+  autoConfirmPaymentMethods: { label: 'Formas que confirmam o pedido sozinhas', values: PAYMENT_METHOD_VALUES },
+  orderTypes: { label: 'Modalidades (entrega/retirada)', values: { delivery: 'Entrega', pickup: 'Retirada' } },
 };
 
 const DAY_LABELS: Record<string, string> = {

@@ -31,4 +31,7 @@ export interface IPromotionRepository {
 
   /** REQ-6 — toggle dedicado, mesmo padrão de `Restaurant.isActive`/`setActive`. */
   setActive(id: string, isActive: boolean): Promise<IPromotion>;
+
+  /** specs/0306 REQ-5 — exclui de vez. */
+  delete(id: string): Promise<void>;
 }

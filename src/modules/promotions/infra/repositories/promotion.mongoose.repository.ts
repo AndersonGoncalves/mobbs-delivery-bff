@@ -95,4 +95,8 @@ export class PromotionMongooseRepository implements IPromotionRepository {
     const doc = await PromotionModel.findByIdAndUpdate(id, { $set: { isActive } }, { new: true }).lean<PromotionLeanDocument>();
     return toEntity(doc as PromotionLeanDocument);
   }
+
+  async delete(id: string): Promise<void> {
+    await PromotionModel.deleteOne({ _id: id });
+  }
 }
