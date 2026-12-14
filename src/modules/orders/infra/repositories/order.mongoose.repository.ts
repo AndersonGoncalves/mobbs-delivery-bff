@@ -1,6 +1,6 @@
 import { randomBytes } from 'crypto';
 
-import { INinetyNineFoodDeliveryAddress, IOrder, IOrderEntregaDelivery, IOrderFiscal, IOrderItem, IOrderIFoodDispute, IOrderUberDelivery, ISalesSummary, OrderStatus, OrderType, PaymentMethod } from '../../domain/entities/order.entity';
+import { INinetyNineFoodDeliveryAddress, IOrder, IOrderEntregaDelivery, IOrderFiscal, IOrderItem, IOrderIFoodDispute, IOrderLalamoveDelivery, IOrderUberDelivery, ISalesSummary, OrderStatus, OrderType, PaymentMethod } from '../../domain/entities/order.entity';
 import { IOrderRepository, NewOrderInput } from '../../domain/repositories/order.repository.interface';
 import { withFiscalRejectionHistory } from '../../domain/fiscal-rejection-history';
 import { OrderCounterModel } from '../models/order-counter.mongoose.model';
@@ -54,6 +54,7 @@ interface OrderLeanDocument {
   fiscal?: IOrderFiscal;
   uberDelivery?: IOrderUberDelivery;
   entregaDelivery?: IOrderEntregaDelivery;
+  lalamoveDelivery?: IOrderLalamoveDelivery;
   ifoodDeliveredBy?: string;
   ifoodDispute?: IOrderIFoodDispute;
 }
@@ -110,6 +111,7 @@ function toEntity(doc: OrderLeanDocument): IOrder {
     fiscal: doc.fiscal,
     uberDelivery: doc.uberDelivery,
     entregaDelivery: doc.entregaDelivery,
+    lalamoveDelivery: doc.lalamoveDelivery,
     ifoodDeliveredBy: doc.ifoodDeliveredBy,
     ifoodDispute: doc.ifoodDispute,
   };
@@ -299,6 +301,19 @@ export class OrderMongooseRepository implements IOrderRepository {
     return doc ? toEntity(doc) : null;
   }
 
+  // specs/0307-integracao-lalamove — mesmo molde de `updateUberDelivery`/`findByUberDeliveryId`.
+  async updateLalamoveDelivery(id: string, lalamoveDelivery: IOrderLalamoveDelivery): Promise<IOrder> {
+    const doc = await OrderModel.findByIdAndUpdate(id, { $set: { lalamoveDelivery } }, { new: true }).lean<OrderLeanDocument>();
+    return toEntity(doc as OrderLeanDocument);
+  }
+
+  async findByLalamoveOrderId(restaurantId: string, lalamoveOrderId: string): Promise<IOrder | null> {
+    const doc = await OrderModel.findOne({
+      restaurantId,
+      $or: [{ 'lalamoveDelivery.orderId': lalamoveOrderId }, { 'lalamoveDelivery.previousOrderIds': lalamoveOrderId }],
+    }).lean<OrderLeanDocument>();
+    return doc ? toEntity(doc) : null;
+  }
   async findActiveTableOrder(restaurantId: string, tableId?: string): Promise<IOrder | null> {
     const tableFilter = tableId ? { tableId } : { tableId: { $exists: false } };
     const doc = await OrderModel.findOne({ restaurantId, orderType: 'table', status: { $nin: ['entregue', 'cancelado'] }, ...tableFilter })

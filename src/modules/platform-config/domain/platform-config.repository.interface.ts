@@ -19,6 +19,8 @@ export interface IPlatformConfigRepository {
   isIfoodIntegrationEnabled(): Promise<boolean>;
   isNinetyNineFoodIntegrationEnabled(): Promise<boolean>;
   isKeetaIntegrationEnabled(): Promise<boolean>;
+  /** specs/0307-integracao-lalamove REQ-12 — trava menu, configuração, cotação, despacho e cancelamento. */
+  isLalamoveIntegrationEnabled(): Promise<boolean>;
   isKdsAppEnabled(): Promise<boolean>;
   isComandaAppEnabled(): Promise<boolean>;
   isTotemAppEnabled(): Promise<boolean>;
@@ -40,6 +42,8 @@ export interface PlatformConfigSnapshot {
   ninetyNineFoodIntegrationEnabledAt?: Date;
   keetaIntegrationEnabled: boolean;
   keetaIntegrationEnabledAt?: Date;
+  lalamoveIntegrationEnabled: boolean;
+  lalamoveIntegrationEnabledAt?: Date;
   kdsAppEnabled: boolean;
   kdsAppEnabledAt?: Date;
   comandaAppEnabled: boolean;

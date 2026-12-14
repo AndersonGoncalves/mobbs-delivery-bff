@@ -3453,6 +3453,7 @@ describe('OrdersController', () => {
         isIfoodIntegrationEnabled: jest.fn().mockResolvedValue(false),
         isNinetyNineFoodIntegrationEnabled: jest.fn().mockResolvedValue(false),
       isKeetaIntegrationEnabled: jest.fn().mockResolvedValue(false),
+      isLalamoveIntegrationEnabled: jest.fn().mockResolvedValue(false),
         isKdsAppEnabled: jest.fn().mockResolvedValue(false),
         isComandaAppEnabled: jest.fn().mockResolvedValue(false),
         isTotemAppEnabled: jest.fn().mockResolvedValue(false),
@@ -4403,6 +4404,7 @@ describe('OrdersController', () => {
         isIfoodIntegrationEnabled: jest.fn().mockResolvedValue(false),
         isNinetyNineFoodIntegrationEnabled: jest.fn().mockResolvedValue(false),
         isKeetaIntegrationEnabled: jest.fn().mockResolvedValue(false),
+        isLalamoveIntegrationEnabled: jest.fn().mockResolvedValue(false),
         isKdsAppEnabled: jest.fn().mockResolvedValue(false),
         isComandaAppEnabled: jest.fn().mockResolvedValue(false),
       } as unknown as IPlatformConfigRepository;

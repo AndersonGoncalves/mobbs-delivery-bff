@@ -143,6 +143,18 @@ describe('UberDeliveryOrderActionsController (specs/0121-integracao-uber-entrega
       expect(uberDeliveryDispatchService.dispatch).not.toHaveBeenCalled();
     });
 
+    // specs/0307 AC-5 — Lalamove ativa também ocupa o pedido; cancelada libera.
+    it('pedido com entrega Lalamove ativa rejeita o despacho via Uber (specs/0307 AC-5)', async () => {
+      const { uberDeliveryDispatchService, routes } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ lalamoveDelivery: { status: 'aceito', orderId: 'lala-1' } })) },
+      });
+
+      await expect(
+        runOperatorChain(routes['POST /restaurants/me/orders/:id/uber-delivery/dispatch'], { restaurantId: 'r-1', params: { id: 'o-1' } }, { json: jest.fn(), send: jest.fn() }),
+      ).rejects.toMatchObject({ statusCode: 409 });
+      expect(uberDeliveryDispatchService.dispatch).not.toHaveBeenCalled();
+    });
+
     it('pedido já com entrega Uber despachada rejeita um segundo despacho', async () => {
       const { uberDeliveryDispatchService, routes } = setup({
         orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ uberDelivery: { status: 'solicitado' } })) },

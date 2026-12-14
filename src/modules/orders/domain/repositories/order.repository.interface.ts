@@ -1,4 +1,4 @@
-import { INinetyNineFoodDeliveryAddress, IOrder, IOrderEntregaDelivery, IOrderFiscal, IOrderItem, IOrderIFoodDispute, IOrderUberDelivery, ISalesSummary, OrderStatus, OrderType, PaymentMethod } from '../entities/order.entity';
+import { INinetyNineFoodDeliveryAddress, IOrder, IOrderEntregaDelivery, IOrderFiscal, IOrderItem, IOrderIFoodDispute, IOrderLalamoveDelivery, IOrderUberDelivery, ISalesSummary, OrderStatus, OrderType, PaymentMethod } from '../entities/order.entity';
 
 /**
  * specs/0005-checkout REQ-2/REQ-5 — `create()` gera `orderNumber` (sequencial por
@@ -315,4 +315,10 @@ export interface IOrderRepository {
    * `KeetaWebhookController` pra deduplicar reentregas do evento `1001` (a Keeta reentrega até
    * 3x se não receber ACK) antes de criar um `Order` novo. */
   findByKeetaOrderViewId(orderViewId: string): Promise<IOrder | null>;
+
+  /** specs/0307-integracao-lalamove — substitui `Order.lalamoveDelivery` por completo. */
+  updateLalamoveDelivery(id: string, lalamoveDelivery: IOrderLalamoveDelivery): Promise<IOrder>;
+
+  /** specs/0307 REQ-7 — resolve o pedido pelo id da Lalamove, atual ou anterior (cancel-and-clone). */
+  findByLalamoveOrderId(restaurantId: string, lalamoveOrderId: string): Promise<IOrder | null>;
 }

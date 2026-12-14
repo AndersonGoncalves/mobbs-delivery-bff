@@ -38,6 +38,7 @@
     "activate:ifood-integration": "ts-node --transpile-only scripts/set-platform-config.ts -- --key=ifoodIntegrationEnabled --value=true",
     "activate:99food-integration": "ts-node --transpile-only scripts/set-platform-config.ts -- --key=ninetyNineFoodIntegrationEnabled --value=true",
     "activate:keeta-integration": "ts-node --transpile-only scripts/set-platform-config.ts -- --key=keetaIntegrationEnabled --value=true",
+    "activate:lalamove-integration": "ts-node --transpile-only scripts/set-platform-config.ts -- --key=lalamoveIntegrationEnabled --value=true",
     "activate:kds-app": "ts-node --transpile-only scripts/set-platform-config.ts -- --key=kdsAppEnabled --value=true",
     "activate:comanda-app": "ts-node --transpile-only scripts/set-platform-config.ts -- --key=comandaAppEnabled --value=true",
     "activate:totem-app": "ts-node --transpile-only scripts/set-platform-config.ts -- --key=totemAppEnabled --value=true",

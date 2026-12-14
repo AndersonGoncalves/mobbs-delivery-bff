@@ -18,6 +18,9 @@ const platformConfigSchema = new Schema(
     ninetyNineFoodIntegrationEnabled: { type: Boolean, default: false },
     // specs/0212-integracao-keeta — mesma mecânica do iFood/99Food acima.
     keetaIntegrationEnabled: { type: Boolean, default: false },
+    // specs/0307-integracao-lalamove e specs/0308-integracao-rappi — mesma mecânica do Keeta: nasce
+    // desligado (menu escondido) até alguém rodar o script de ativação.
+    lalamoveIntegrationEnabled: { type: Boolean, default: false },
     // (ajuste 10/11/2026, pedido explícito do usuário) — mesma mecânica/mesmo documento singleton
     // acima, um switch global por app: libera ou não o KDS, a Comanda e o Autoatendimento (totem)
     // na plataforma inteira. Fail-safe igual: ausência = `false`, o app nasce desligado até alguém
@@ -42,6 +45,7 @@ const platformConfigSchema = new Schema(
     ifoodIntegrationEnabledAt: { type: Date },
     ninetyNineFoodIntegrationEnabledAt: { type: Date },
     keetaIntegrationEnabledAt: { type: Date },
+    lalamoveIntegrationEnabledAt: { type: Date },
     kdsAppEnabledAt: { type: Date },
     comandaAppEnabledAt: { type: Date },
     totemAppEnabledAt: { type: Date },

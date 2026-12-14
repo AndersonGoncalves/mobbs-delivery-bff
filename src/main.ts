@@ -74,6 +74,13 @@ import { UberDeliveryDispatchService } from './modules/uber-direct-integration/d
 import { UberDeliveryConfigController } from './modules/uber-direct-integration/presentation/uber-delivery-config.controller';
 import { UberDeliveryWebhookController } from './modules/uber-direct-integration/presentation/uber-delivery-webhook.controller';
 import { UberDeliveryOrderActionsController } from './modules/uber-direct-integration/presentation/uber-delivery-order-actions.controller';
+import { LalamoveConfigMongooseRepository } from './modules/lalamove-integration/infra/repositories/lalamove-config.mongoose.repository';
+import { LalamoveClient } from './modules/lalamove-integration/infra/lalamove-client';
+import { GoogleGeocodingService } from './modules/lalamove-integration/infra/geocoding.service';
+import { LalamoveDispatchService } from './modules/lalamove-integration/domain/services/lalamove-dispatch.service';
+import { LalamoveConfigController } from './modules/lalamove-integration/presentation/lalamove-config.controller';
+import { LalamoveOrderActionsController } from './modules/lalamove-integration/presentation/lalamove-order-actions.controller';
+import { LalamoveWebhookController } from './modules/lalamove-integration/presentation/lalamove-webhook.controller';
 import { PlatformResellersController } from './modules/resellers/presentation/platform-resellers.controller';
 import { buildResellerMiddleware } from './shared/http/reseller.middleware';
 import { RestaurantOperatorsController } from './modules/restaurant-operators/presentation/restaurant-operators.controller';
@@ -495,6 +502,19 @@ const uberDeliveryDispatchService = new UberDeliveryDispatchService(
   new UberDirectClient(environment.uberDirect.testMode),
 );
 
+// specs/0307-integracao-lalamove — credenciais por restaurante (secret cifrado); cliente e
+// geocodificação são instâncias únicas compartilhadas, como os da Uber acima.
+const lalamoveConfigRepository = new LalamoveConfigMongooseRepository();
+const lalamoveClient = new LalamoveClient();
+const lalamoveGeocodingService = new GoogleGeocodingService(environment.googleMaps.placesApiKey);
+const lalamoveDispatchService = new LalamoveDispatchService(
+  orderRepository,
+  restaurantRepository,
+  customerRepository,
+  lalamoveGeocodingService,
+  lalamoveClient,
+);
+
 // specs/0042 — usado pelo `OrdersController` (entrega/confirmação) e pelos webhooks de pagamento
 // (confirmação automática de Pix/cartão online, que conta no faturamento já na confirmação).
 const recomputeRestaurantBilling = new RecomputeRestaurantBillingUseCase({
@@ -885,6 +905,10 @@ server
     new UberDeliveryConfigController(uberDeliveryConfigRepository, restaurantOperatorMiddleware),
     new UberDeliveryWebhookController(uberDeliveryConfigRepository, orderRepository, ordersController),
     new UberDeliveryOrderActionsController(orderRepository, uberDeliveryConfigRepository, uberDeliveryDispatchService, restaurantOperatorMiddleware),
+    // specs/0307-integracao-lalamove REQ-1 a REQ-14.
+    new LalamoveConfigController(lalamoveConfigRepository, restaurantRepository, platformConfigRepository, lalamoveGeocodingService, lalamoveClient, restaurantOperatorMiddleware),
+    new LalamoveOrderActionsController(orderRepository, lalamoveConfigRepository, platformConfigRepository, lalamoveDispatchService, restaurantOperatorMiddleware),
+    new LalamoveWebhookController(lalamoveConfigRepository, orderRepository, ordersController, lalamoveClient),
     // specs/0189-painel-revenda.
     new ResellerController(
       resellerRepository,

@@ -12,6 +12,8 @@
  *   ifoodIntegrationEnabled            menu iFood na retaguarda (visual só, sem enforcement no BFF)
  *   ninetyNineFoodIntegrationEnabled   menu 99Food na retaguarda (visual só, sem enforcement no BFF)
  *   keetaIntegrationEnabled            menu Keeta na retaguarda (visual só, sem enforcement no BFF)
+ *   lalamoveIntegrationEnabled         menu Lalamove + botões no card; o BFF recusa config/cotação/
+ *                                      despacho/cancelamento desligado (specs/0307 REQ-12)
  *   kdsAppEnabled                      menu KDS na retaguarda (o app instalado não é bloqueado)
  *   comandaAppEnabled                  menu Comanda na retaguarda (o app instalado não é bloqueado)
  *   totemAppEnabled                    menu Autoatendimento na retaguarda (o totem instalado não é
@@ -30,6 +32,7 @@
  *   npm run activate:ifood-integration
  *   npm run activate:99food-integration
  *   npm run activate:keeta-integration
+ *   npm run activate:lalamove-integration
  *   npm run activate:kds-app
  *   npm run activate:comanda-app
  *   npm run activate:totem-app
@@ -57,6 +60,7 @@ const VALID_KEYS = [
   'ifoodIntegrationEnabled',
   'ninetyNineFoodIntegrationEnabled',
   'keetaIntegrationEnabled',
+  'lalamoveIntegrationEnabled',
   'kdsAppEnabled',
   'comandaAppEnabled',
   'totemAppEnabled',
@@ -112,6 +116,7 @@ async function main(): Promise<void> {
       ifoodIntegrationEnabled: doc?.ifoodIntegrationEnabled ?? false,
       ninetyNineFoodIntegrationEnabled: doc?.ninetyNineFoodIntegrationEnabled ?? false,
       keetaIntegrationEnabled: doc?.keetaIntegrationEnabled ?? false,
+      lalamoveIntegrationEnabled: doc?.lalamoveIntegrationEnabled ?? false,
       kdsAppEnabled: doc?.kdsAppEnabled ?? false,
       comandaAppEnabled: doc?.comandaAppEnabled ?? false,
       totemAppEnabled: doc?.totemAppEnabled ?? false,

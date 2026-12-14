@@ -27,6 +27,10 @@ export class PlatformConfigMongooseRepository implements IPlatformConfigReposito
     return doc?.keetaIntegrationEnabled ?? false;
   }
 
+  async isLalamoveIntegrationEnabled(): Promise<boolean> {
+    const doc = await PlatformConfigModel.findById(PLATFORM_CONFIG_SINGLETON_ID).lean();
+    return doc?.lalamoveIntegrationEnabled ?? false;
+  }
   async isKdsAppEnabled(): Promise<boolean> {
     const doc = await PlatformConfigModel.findById(PLATFORM_CONFIG_SINGLETON_ID).lean();
     return doc?.kdsAppEnabled ?? false;
@@ -59,6 +63,8 @@ export class PlatformConfigMongooseRepository implements IPlatformConfigReposito
       ninetyNineFoodIntegrationEnabledAt: doc?.ninetyNineFoodIntegrationEnabledAt,
       keetaIntegrationEnabled: doc?.keetaIntegrationEnabled ?? false,
       keetaIntegrationEnabledAt: doc?.keetaIntegrationEnabledAt,
+      lalamoveIntegrationEnabled: doc?.lalamoveIntegrationEnabled ?? false,
+      lalamoveIntegrationEnabledAt: doc?.lalamoveIntegrationEnabledAt,
       kdsAppEnabled: doc?.kdsAppEnabled ?? false,
       kdsAppEnabledAt: doc?.kdsAppEnabledAt,
       comandaAppEnabled: doc?.comandaAppEnabled ?? false,

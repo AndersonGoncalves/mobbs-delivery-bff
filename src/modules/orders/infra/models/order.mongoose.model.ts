@@ -163,6 +163,26 @@ const orderUberDeliverySchema = new Schema(
   { _id: false },
 );
 
+// specs/0307-integracao-lalamove (ver IOrderLalamoveDelivery).
+const orderLalamoveDeliverySchema = new Schema(
+  {
+    status: { type: String, enum: ['solicitado', 'aceito', 'coletado', 'entregue', 'cancelado', 'sem_motorista'], required: true },
+    orderId: { type: String, required: true },
+    quotationId: { type: String },
+    serviceType: { type: String },
+    priceTotal: { type: String },
+    currency: { type: String },
+    distance: { type: String },
+    shareLink: { type: String },
+    driverId: { type: String },
+    driver: { type: new Schema({ name: { type: String }, plateNumber: { type: String } }, { _id: false }), default: undefined },
+    lastEventAt: { type: String },
+    previousOrderIds: { type: [String], default: undefined },
+    cancelReason: { type: String },
+  },
+  { _id: false },
+);
+
 // specs/0130-integracao-99-entrega (ver INinetyNineFoodDeliveryAddress).
 const ninetyNineFoodDeliveryAddressSchema = new Schema(
   {
@@ -268,6 +288,8 @@ const orderSchema = new Schema(
     uberDelivery: { type: orderUberDeliverySchema, default: undefined },
     // specs/0130-integracao-99-entrega.
     entregaDelivery: { type: orderEntregaDeliverySchema, default: undefined },
+    // specs/0307-integracao-lalamove — ausente = sem entrega via Lalamove.
+    lalamoveDelivery: { type: orderLalamoveDeliverySchema, default: undefined },
     // specs/0235 — quem entrega o pedido do iFood (`delivery.deliveredBy`) e negociação de cancelamento.
     ifoodDeliveredBy: { type: String },
     ifoodDispute: { type: orderIFoodDisputeSchema, default: undefined },
@@ -311,5 +333,9 @@ orderSchema.index({ restaurantId: 1, fiscalPrintStatus: 1, 'fiscal.status': 1 })
 // `{restaurantId, createdAt: {$gte, $lt/$lte}}`) não tinha nenhum índice cobrindo o próprio
 // filtro — varria o histórico inteiro do restaurante antes de aplicar o intervalo.
 orderSchema.index({ restaurantId: 1, createdAt: 1 });
+
+// specs/0307 — o webhook da Lalamove resolve o pedido pelo id da Lalamove (atual ou anterior).
+orderSchema.index({ 'lalamoveDelivery.orderId': 1 });
+orderSchema.index({ 'lalamoveDelivery.previousOrderIds': 1 });
 
 export const OrderModel = model('Order', orderSchema, 'order');

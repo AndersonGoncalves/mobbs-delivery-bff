@@ -25,7 +25,7 @@ import { formatAuditValue, recordAudit } from '../../audit-log/domain/audit-reco
 import { environment } from '../../../shared/config/environment';
 import { IRestaurant } from '../../restaurants/domain/entities/restaurant.entity';
 import { IRestaurantRepository } from '../../restaurants/domain/repositories/restaurant.repository.interface';
-import { IOrder, IOrderItem, IPayment, OrderStatus } from '../domain/entities/order.entity';
+import { IOrder, IOrderItem, IPayment, OrderStatus, isLalamoveDeliveryActive } from '../domain/entities/order.entity';
 import { AsaasClient } from '../../payments-asaas/infra/asaas-client';
 import { MercadoPagoClient } from '../../payments-mercadopago/infra/mercado-pago-client';
 import { ORDER_PIX_EXPIRATION_MINUTES, OrderPixChargeService } from '../domain/services/order-pix-charge.service';
@@ -713,6 +713,11 @@ export class OrdersController extends BaseRouter {
 
         if (order.orderType !== 'delivery' || order.status !== 'emPreparo') {
           throw new BadRequestError('Motoboy só pode ser atribuído a pedido de entrega em preparo');
+        }
+
+        // specs/0307 REQ-4 — pedido com entrega Lalamove ativa não recebe motoboy próprio.
+        if (motoboyId && isLalamoveDeliveryActive(order.lalamoveDelivery)) {
+          throw new ConflictError('Pedido já tem uma entrega Lalamove despachada');
         }
 
         let deliveryMotoboy: { id: string; name: string } | undefined;

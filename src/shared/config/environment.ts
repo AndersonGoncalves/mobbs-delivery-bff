@@ -120,6 +120,12 @@ export const environment = {
   uberDirect: {
     testMode: process.env.UBER_DIRECT_TEST_MODE === 'true',
   },
+  /** specs/0307-integracao-lalamove REQ-14 — credenciais são do restaurante (tela Integrações >
+   * Lalamove); aqui só a trava de ambiente: com `LALAMOVE_ALLOW_PRODUCTION=false` (hml), a tela
+   * recusa chave `pk_prod`, para teste de QA nunca gastar saldo real da carteira. */
+  lalamove: {
+    allowProduction: process.env.LALAMOVE_ALLOW_PRODUCTION !== 'false',
+  },
   /** specs/0122-integracao-99food — diferente do iFood acima: `appId`/`appSecret` SÃO
    * credenciais de nível de app (plataforma mobbs, cadastradas uma única vez no portal de
    * parceiro 99Food), nunca por restaurante — o que é por restaurante é só `auth_token`

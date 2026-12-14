@@ -11,6 +11,7 @@ import { NinetyNineFoodApiError, NinetyNineFoodClient } from '../infra/ninety-ni
 import type { NinetyNineFoodAuthService } from '../infra/ninety-nine-food-auth.service';
 import type { IRestaurant } from '../../restaurants/domain/entities/restaurant.entity';
 import { NinetyNineFoodEntregaActivationService } from '../domain/services/ninety-nine-food-entrega-activation.service';
+import { isLalamoveDeliveryActive } from '../../orders/domain/entities/order.entity';
 
 type AsyncHandler = (req: Request, res: Response) => Promise<void>;
 
@@ -76,6 +77,8 @@ export class NinetyNineFoodEntregaController extends BaseRouter {
       }
       if (order.deliveryMotoboy) throw new ConflictError('Pedido já tem motoboy próprio atribuído');
       if (order.entregaDelivery) throw new ConflictError('Pedido já tem uma entrega 99 Entrega despachada');
+      // specs/0307 REQ-4 — uma forma de entrega ativa por pedido.
+      if (isLalamoveDeliveryActive(order.lalamoveDelivery)) throw new ConflictError('Pedido já tem uma entrega Lalamove despachada');
 
       const restaurant = await this.restaurantRepository.findById(req.restaurantId!);
       if (!restaurant?.ninetyNineFoodEntregaActivatedAt) {
