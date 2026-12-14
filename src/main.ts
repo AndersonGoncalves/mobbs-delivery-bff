@@ -28,6 +28,7 @@ import { SupportAccessController } from './modules/support-access/presentation/s
 import { RestaurantMongooseRepository } from './modules/restaurants/infra/repositories/restaurant.mongoose.repository';
 import { RestaurantsController } from './modules/restaurants/presentation/restaurants.controller';
 import { RestaurantSignupController } from './modules/restaurants/presentation/restaurant-signup.controller';
+import { PlatformWhatsAppSignupWelcomeNotifier } from './modules/restaurants/infra/services/platform-whatsapp-signup-welcome.notifier';
 import { OnboardingChecklistController } from './modules/restaurants/presentation/onboarding-checklist.controller';
 import { RestaurantOperatorMongooseRepository } from './modules/restaurant-operators/infra/repositories/restaurant-operator.mongoose.repository';
 import { migrateOperatorRolesToDono } from './modules/restaurant-operators/infra/migrations/migrate-operator-roles-to-dono';
@@ -621,6 +622,7 @@ server
       new RawMaterialMongooseRepository(),
       resellerRepository,
       resellerClientRepository,
+      new PlatformWhatsAppSignupWelcomeNotifier(platformWhatsAppConnectionService),
     ),
     new OnboardingChecklistController(
       restaurantRepository,

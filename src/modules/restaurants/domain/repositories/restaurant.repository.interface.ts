@@ -401,19 +401,3 @@ export interface IRestaurantLocationFilter {
   states?: string[];
   cities?: string[];
 }
-
-/** specs/0301 — um par estado/cidade do endereço do restaurante, exatamente como gravado. */
-export interface IRestaurantLocation {
-  state: string;
-  city: string;
-}
-
-/**
- * specs/0301 REQ-2 — filtro do painel da plataforma: valores de `address.state`/`address.city` exatamente como
- * gravados (a retaguarda já traduz região/UF/cidade escolhidas pras grafias existentes, vindas de
- * `listAddressLocations`). Lista vazia/omitida = sem filtro.
- */
-export interface IRestaurantLocationFilter {
-  states?: string[];
-  cities?: string[];
-}
