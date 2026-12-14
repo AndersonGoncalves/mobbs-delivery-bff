@@ -94,6 +94,8 @@ describe('RestaurantSignupController', () => {
     // specs/0189-painel-revenda REQ-10/REQ-11.
     const resellerRepository = { findByCode: jest.fn().mockResolvedValue(null) } as unknown as IResellerRepository;
     const resellerClientRepository = { create: jest.fn().mockResolvedValue({ id: 'rc-1' }) } as unknown as IResellerClientRepository;
+    // specs/0312 REQ-5.
+    const signupWelcomeNotifier = { notify: jest.fn().mockResolvedValue(undefined) };
     new RestaurantSignupController(
       restaurantRepository,
       operatorRepository,
@@ -105,6 +107,7 @@ describe('RestaurantSignupController', () => {
       rawMaterialRepository as unknown as IRawMaterialRepository,
       resellerRepository,
       resellerClientRepository,
+      signupWelcomeNotifier,
     ).initializeRoutes(application);
     return {
       restaurantRepository,
@@ -116,6 +119,7 @@ describe('RestaurantSignupController', () => {
       referralCodeRepository,
       resellerRepository,
       resellerClientRepository,
+      signupWelcomeNotifier,
       routes,
     };
   }
@@ -219,6 +223,39 @@ describe('RestaurantSignupController', () => {
     );
     expect(operatorRepository.create).toHaveBeenCalledWith('r-1', 'joao@exemplo.com', 'dono', 'João da Silva');
     expect(json).toHaveBeenCalledWith(201, { restaurantId: 'r-1', slug: 'pizzaria-do-joao' });
+  });
+
+  // specs/0312 AC-5 — boas-vindas no WhatsApp do dono depois da resposta do cadastro.
+  it('specs/0312 AC-5: depois de criar a loja, manda as boas-vindas para o WhatsApp do dono', async () => {
+    const { signupWelcomeNotifier, routes } = setup();
+    const json = jest.fn();
+
+    await runAuthenticatedChain(
+      routes['POST /restaurants/signup'],
+      { body: { name: 'Pizzaria do João', ownerName: 'João da Silva', whatsapp: '11999999999', businessType: 'pizzaria' }, user: { email: 'joao@exemplo.com' } },
+      { json },
+    );
+
+    expect(json).toHaveBeenCalledWith(201, { restaurantId: 'r-1', slug: 'pizzaria-do-joao' });
+    expect(signupWelcomeNotifier.notify).toHaveBeenCalledWith({ phone: '5511999999999', ownerName: 'João da Silva', restaurantName: 'Pizzaria do João', slug: 'pizzaria-do-joao' });
+  });
+
+  it('specs/0312 AC-6: falha nas boas-vindas não muda a resposta do cadastro', async () => {
+    const { signupWelcomeNotifier, routes } = setup();
+    signupWelcomeNotifier.notify.mockRejectedValue(new Error('whatsapp caiu'));
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const json = jest.fn();
+
+    await runAuthenticatedChain(
+      routes['POST /restaurants/signup'],
+      { body: { name: 'Pizzaria do João', ownerName: 'João da Silva', whatsapp: '11999999999', businessType: 'pizzaria' }, user: { email: 'joao@exemplo.com' } },
+      { json },
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(json).toHaveBeenCalledWith(201, { restaurantId: 'r-1', slug: 'pizzaria-do-joao' });
+    expect(errorSpy).toHaveBeenCalled();
+    errorSpy.mockRestore();
   });
 
   // specs/0039-onboarding-primeiro-acesso REQ-1/REQ-2/REQ-10/AC-1/AC-2/AC-8.

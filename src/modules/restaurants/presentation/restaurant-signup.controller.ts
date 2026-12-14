@@ -19,6 +19,7 @@ import { signupSchema } from './restaurants.schemas';
 import { IRawMaterialRepository } from '../../raw-materials/domain/repositories/raw-material.repository.interface';
 import { IResellerRepository } from '../../resellers/domain/repositories/reseller.repository.interface';
 import { IResellerClientRepository } from '../../resellers/domain/repositories/reseller-client.repository.interface';
+import { ISignupWelcomeNotifier } from '../domain/services/i-signup-welcome-notifier';
 
 /**
  * specs/0038-autocadastro-restaurante — cria o restaurante e o primeiro operador (papel `dono`)
@@ -43,6 +44,8 @@ export class RestaurantSignupController extends BaseRouter {
     // `?revenda=` é de um revendedor ativo.
     private readonly resellerRepository: IResellerRepository,
     private readonly resellerClientRepository: IResellerClientRepository,
+    // specs/0312 REQ-5 — opcional: sem ele (testes antigos), o cadastro só não manda boas-vindas.
+    private readonly signupWelcomeNotifier?: ISignupWelcomeNotifier,
   ) {
     super();
   }
@@ -104,6 +107,13 @@ export class RestaurantSignupController extends BaseRouter {
       });
 
       res.json(201, { restaurantId: restaurant.id, slug: restaurant.slug });
+      // specs/0312 REQ-5 — boas-vindas no WhatsApp do dono DEPOIS da resposta: o cadastro nunca espera nem falha
+      // por causa delas (o notificador não lança; o `.catch` é só a última garantia).
+      if (whatsapp && this.signupWelcomeNotifier) {
+        void this.signupWelcomeNotifier.notify({ phone: whatsapp, ownerName, restaurantName: name, slug: restaurant.slug }).catch((error: unknown) => {
+          console.error('[signup-welcome] erro inesperado:', error);
+        });
+      }
     });
   }
 }
