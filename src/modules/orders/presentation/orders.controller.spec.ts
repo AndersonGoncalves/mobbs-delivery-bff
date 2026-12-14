@@ -22,6 +22,8 @@ import { NinetyNineFoodAuthService } from '../../ninety-nine-food-integration/in
 import { NinetyNineFoodClient } from '../../ninety-nine-food-integration/infra/ninety-nine-food-client';
 import { KeetaAuthService } from '../../keeta-integration/infra/keeta-auth.service';
 import { KeetaClient } from '../../keeta-integration/infra/keeta-client';
+import { RappiAuthService } from '../../rappi-integration/infra/rappi-auth.service';
+import { RappiClient, RappiInvalidTransitionError } from '../../rappi-integration/infra/rappi-client';
 import { CustomerBalanceService } from '../../customer-balance/domain/services/customer-balance.service';
 import { ICustomerBalanceRepository } from '../../customer-balance/domain/repositories/customer-balance.repository.interface';
 import type { IPlatformConfigRepository } from '../../platform-config/domain/platform-config.repository.interface';
@@ -50,6 +52,13 @@ jest.mock('../../ninety-nine-food-integration/infra/ninety-nine-food-client');
 // `tryCancelOrderViaKeeta`/`tryMarkReadyViaKeeta`.
 jest.mock('../../keeta-integration/infra/keeta-auth.service');
 jest.mock('../../keeta-integration/infra/keeta-client');
+// specs/0308-integracao-rappi — mesmo raciocínio, pra `tryConfirmOrderViaRappi`/`tryRejectOrderViaRappi`/
+// `tryMarkReadyViaRappi`.
+jest.mock('../../rappi-integration/infra/rappi-auth.service');
+jest.mock('../../rappi-integration/infra/rappi-client', () => {
+  const actual = jest.requireActual('../../rappi-integration/infra/rappi-client');
+  return { ...actual, RappiClient: jest.fn() };
+});
 
 type FakeRequest = Partial<Pick<Request, 'params' | 'body' | 'query'>> & {
   user?: { uid: string; email?: string };
@@ -1977,6 +1986,121 @@ describe('OrdersController', () => {
     });
   });
 
+  describe('specs/0308-integracao-rappi REQ-6/REQ-7/REQ-8 — aceitar/recusar/avisar pronto na Rappi', () => {
+    const MockedRappiAuthService = RappiAuthService as jest.MockedClass<typeof RappiAuthService>;
+    const MockedRappiClient = RappiClient as unknown as jest.Mock;
+    let rappiClient: { takeOrder: jest.Mock; rejectOrder: jest.Mock; readyForPickup: jest.Mock };
+
+    beforeEach(() => {
+      rappiClient = {
+        takeOrder: jest.fn().mockResolvedValue(undefined),
+        rejectOrder: jest.fn().mockResolvedValue(undefined),
+        readyForPickup: jest.fn().mockResolvedValue(undefined),
+      };
+      MockedRappiClient.mockImplementation(() => rappiClient);
+      MockedRappiAuthService.prototype.isConfigured = jest.fn().mockReturnValue(true);
+      MockedRappiAuthService.prototype.withToken = jest.fn((call: (token: string) => Promise<unknown>) => call('tok')) as never;
+    });
+
+    const rappiOrder = (overrides: Record<string, unknown> = {}) =>
+      buildOrder({ source: 'rappi', rappiOrderId: '392625', rappiStoreId: '900', ...overrides } as never);
+
+    it('AC-5: confirmar um pedido Rappi chama take com o rappiOrderId (nunca order.id)', async () => {
+      const { routes } = setup({
+        orderRepository: {
+          findById: jest.fn().mockResolvedValue(rappiOrder()),
+          updateStatus: jest.fn().mockResolvedValue(rappiOrder({ status: 'confirmado' })),
+        },
+      });
+
+      await runOperatorChain(routes['PATCH /restaurants/me/orders/:id/status'], { restaurantId: 'r-1', params: { id: 'o-1' }, body: { status: 'confirmado' } }, { json: jest.fn() });
+
+      expect(rappiClient.takeOrder).toHaveBeenCalledWith('tok', '392625');
+    });
+
+    it('take com erro passageiro tenta de novo; 400 (transição inválida) não repete', async () => {
+      const { routes, controller } = setup({
+        orderRepository: {
+          findById: jest.fn().mockResolvedValue(rappiOrder()),
+          updateStatus: jest.fn().mockResolvedValue(rappiOrder({ status: 'confirmado' })),
+        },
+      });
+      controller.rappiRetryDelayMs = 0;
+      jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      rappiClient.takeOrder.mockRejectedValueOnce(new Error('timeout')).mockResolvedValueOnce(undefined);
+
+      await runOperatorChain(routes['PATCH /restaurants/me/orders/:id/status'], { restaurantId: 'r-1', params: { id: 'o-1' }, body: { status: 'confirmado' } }, { json: jest.fn() });
+      expect(rappiClient.takeOrder).toHaveBeenCalledTimes(2);
+
+      rappiClient.takeOrder.mockReset().mockRejectedValue(new RappiInvalidTransitionError(400, 'expirado'));
+      await runOperatorChain(routes['PATCH /restaurants/me/orders/:id/status'], { restaurantId: 'r-1', params: { id: 'o-1' }, body: { status: 'confirmado' } }, { json: jest.fn() });
+      expect(rappiClient.takeOrder).toHaveBeenCalledTimes(1);
+    });
+
+    it('AC-6: cancelar pedido Rappi não aceito exige o motivo da Rappi e chama reject com o tipo', async () => {
+      const { routes, orderRepository } = setup({
+        orderRepository: {
+          findById: jest.fn().mockResolvedValue(rappiOrder({ status: 'aguardandoConfirmacao' })),
+          updateStatus: jest.fn().mockResolvedValue(rappiOrder({ status: 'cancelado' })),
+        },
+      });
+
+      await expect(
+        runOperatorChain(routes['PATCH /restaurants/me/orders/:id/cancel'], { restaurantId: 'r-1', params: { id: 'o-1' }, body: { reason: 'Sem estoque' } }, { json: jest.fn() }),
+      ).rejects.toThrow('Escolha o motivo da recusa aceito pela Rappi.');
+      expect(orderRepository.updateStatus).not.toHaveBeenCalled();
+
+      const json = jest.fn();
+      await runOperatorChain(
+        routes['PATCH /restaurants/me/orders/:id/cancel'],
+        { restaurantId: 'r-1', params: { id: 'o-1' }, body: { reason: 'Sem estoque', rappiCancelType: 'ITEM_OUT_OF_STOCK' } },
+        { json },
+      );
+      expect(rappiClient.rejectOrder).toHaveBeenCalledWith('tok', '392625', 'ITEM_OUT_OF_STOCK', 'Sem estoque');
+      expect(json).toHaveBeenCalledWith(200, expect.not.objectContaining({ rappiWarning: expect.anything() }));
+    });
+
+    it('AC-6: pedido Rappi já aceito cancela só local e devolve o aviso cancel-after-take', async () => {
+      const { routes } = setup({
+        orderRepository: {
+          findById: jest.fn().mockResolvedValue(rappiOrder({ status: 'confirmado' })),
+          updateStatus: jest.fn().mockResolvedValue(rappiOrder({ status: 'cancelado' })),
+        },
+      });
+      const json = jest.fn();
+
+      await runOperatorChain(routes['PATCH /restaurants/me/orders/:id/cancel'], { restaurantId: 'r-1', params: { id: 'o-1' }, body: { reason: 'Cliente desistiu' } }, { json });
+
+      expect(rappiClient.rejectOrder).not.toHaveBeenCalled();
+      expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ status: 'cancelado', rappiWarning: 'cancel-after-take' }));
+    });
+
+    it('AC-7: marcar pronto chama ready-for-pickup uma vez; com a marca já gravada não chama de novo', async () => {
+      const markRappiReadyNotified = jest.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+      const { routes } = setup({
+        orderRepository: {
+          findById: jest.fn().mockResolvedValue(rappiOrder({ status: 'emPreparo' })),
+          updateStatus: jest.fn().mockResolvedValue(rappiOrder({ status: 'saiuParaEntrega' })),
+          markRappiReadyNotified,
+        },
+      });
+
+      for (let i = 0; i < 2; i++) {
+        await runOperatorChain(routes['PATCH /restaurants/me/orders/:id/status'], { restaurantId: 'r-1', params: { id: 'o-1' }, body: { status: 'saiuParaEntrega' } }, { json: jest.fn() });
+      }
+
+      expect(markRappiReadyNotified).toHaveBeenCalledTimes(2);
+      expect(rappiClient.readyForPickup).toHaveBeenCalledTimes(1);
+      expect(rappiClient.readyForPickup).toHaveBeenCalledWith('tok', '392625');
+    });
+
+    it('pedido de outra origem não chama a Rappi', async () => {
+      const { routes } = setup({ orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ source: undefined })) } });
+      await runOperatorChain(routes['PATCH /restaurants/me/orders/:id/status'], { restaurantId: 'r-1', params: { id: 'o-1' }, body: { status: 'confirmado' } }, { json: jest.fn() });
+      expect(rappiClient.takeOrder).not.toHaveBeenCalled();
+    });
+  });
+
   describe('specs/0212-integracao-keeta REQ-5/REQ-8 — confirmar/cancelar/marcar pronto propaga pra API da Keeta', () => {
     const MockedKeetaAuthService = KeetaAuthService as jest.MockedClass<typeof KeetaAuthService>;
     const MockedKeetaClient = KeetaClient as jest.MockedClass<typeof KeetaClient>;
@@ -3454,6 +3578,7 @@ describe('OrdersController', () => {
         isNinetyNineFoodIntegrationEnabled: jest.fn().mockResolvedValue(false),
       isKeetaIntegrationEnabled: jest.fn().mockResolvedValue(false),
       isLalamoveIntegrationEnabled: jest.fn().mockResolvedValue(false),
+      isRappiIntegrationEnabled: jest.fn().mockResolvedValue(false),
         isKdsAppEnabled: jest.fn().mockResolvedValue(false),
         isComandaAppEnabled: jest.fn().mockResolvedValue(false),
         isTotemAppEnabled: jest.fn().mockResolvedValue(false),
@@ -4405,6 +4530,7 @@ describe('OrdersController', () => {
         isNinetyNineFoodIntegrationEnabled: jest.fn().mockResolvedValue(false),
         isKeetaIntegrationEnabled: jest.fn().mockResolvedValue(false),
         isLalamoveIntegrationEnabled: jest.fn().mockResolvedValue(false),
+        isRappiIntegrationEnabled: jest.fn().mockResolvedValue(false),
         isKdsAppEnabled: jest.fn().mockResolvedValue(false),
         isComandaAppEnabled: jest.fn().mockResolvedValue(false),
       } as unknown as IPlatformConfigRepository;

@@ -141,6 +141,11 @@ export class WhatsAppNotificationService implements IWhatsAppNotificationService
       console.warn(`[whatsapp] pedido ${order.id}: mensagem não enviada — pedido de origem Keeta`);
       return true;
     }
+    // specs/0308-integracao-rappi REQ-12 — mesmo raciocínio dos outros marketplaces.
+    if (order.source === 'rappi') {
+      console.warn(`[whatsapp] pedido ${order.id}: mensagem não enviada — pedido de origem Rappi`);
+      return true;
+    }
     if (!customer?.phone) {
       console.warn(`[whatsapp] pedido ${order.id}: mensagem não enviada — cliente sem telefone cadastrado`);
       return true;

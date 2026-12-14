@@ -17,10 +17,13 @@ interface OrderLeanDocument {
   restaurantId: string;
   items: IOrderItem[];
   orderType: OrderType;
-  source?: 'totem' | 'operador-web' | 'operador-extensao' | 'ifood' | 'comanda' | '99food' | 'keeta';
+  source?: 'totem' | 'operador-web' | 'operador-extensao' | 'ifood' | 'comanda' | '99food' | 'keeta' | 'rappi';
   ninetyNineFoodOrderId?: string;
   ninetyNineFoodDeliveryAddress?: INinetyNineFoodDeliveryAddress;
   keetaOrderViewId?: string;
+  rappiOrderId?: string;
+  rappiStoreId?: string;
+  rappiReadyNotifiedAt?: string;
   operatorId?: string;
   deliveryAddress?: string;
   deliveryMotoboy?: { id: string; name: string };
@@ -73,6 +76,9 @@ function toEntity(doc: OrderLeanDocument): IOrder {
     ninetyNineFoodOrderId: doc.ninetyNineFoodOrderId,
     ninetyNineFoodDeliveryAddress: doc.ninetyNineFoodDeliveryAddress,
     keetaOrderViewId: doc.keetaOrderViewId,
+    rappiOrderId: doc.rappiOrderId,
+    rappiStoreId: doc.rappiStoreId,
+    rappiReadyNotifiedAt: doc.rappiReadyNotifiedAt,
     operatorId: doc.operatorId,
     deliveryAddress: doc.deliveryAddress,
     deliveryMotoboy: doc.deliveryMotoboy,
@@ -154,6 +160,8 @@ export class OrderMongooseRepository implements IOrderRepository {
       ifoodDeliveredBy: input.ifoodDeliveredBy,
       ninetyNineFoodDeliveryAddress: input.ninetyNineFoodDeliveryAddress,
       keetaOrderViewId: input.keetaOrderViewId,
+      rappiOrderId: input.rappiOrderId,
+      rappiStoreId: input.rappiStoreId,
       operatorId: input.operatorId,
       deliveryAddress: input.deliveryAddress,
       notes: input.notes,
@@ -314,6 +322,21 @@ export class OrderMongooseRepository implements IOrderRepository {
     }).lean<OrderLeanDocument>();
     return doc ? toEntity(doc) : null;
   }
+
+  // specs/0308-integracao-rappi — mesmo molde de `findByKeetaOrderViewId`.
+  async findByRappiOrderId(rappiOrderId: string): Promise<IOrder | null> {
+    const doc = await OrderModel.findOne({ rappiOrderId }).lean<OrderLeanDocument>();
+    return doc ? toEntity(doc) : null;
+  }
+
+  async markRappiReadyNotified(id: string): Promise<boolean> {
+    const result = await OrderModel.updateOne(
+      { _id: id, rappiReadyNotifiedAt: { $exists: false } },
+      { $set: { rappiReadyNotifiedAt: new Date().toISOString() } },
+    );
+    return result.modifiedCount === 1;
+  }
+
   async findActiveTableOrder(restaurantId: string, tableId?: string): Promise<IOrder | null> {
     const tableFilter = tableId ? { tableId } : { tableId: { $exists: false } };
     const doc = await OrderModel.findOne({ restaurantId, orderType: 'table', status: { $nin: ['entregue', 'cancelado'] }, ...tableFilter })

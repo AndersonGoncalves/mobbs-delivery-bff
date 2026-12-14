@@ -136,7 +136,7 @@ export interface IOrder {
    * do 99Food (`NinetyNineFoodWebhookController`, evento `orderNew`), nunca criado pelo
    * cliente/operador/totem diretamente.
    */
-  source?: 'totem' | 'operador-web' | 'operador-extensao' | 'ifood' | 'comanda' | '99food' | 'keeta';
+  source?: 'totem' | 'operador-web' | 'operador-extensao' | 'ifood' | 'comanda' | '99food' | 'keeta' | 'rappi';
   /** specs/0174-pdv-extensao-chrome-lateral REQ-22 — id do operador que finalizou a venda, só
    * presente quando `source` é `'operador-web'`/`'operador-extensao'`. Rastreabilidade, nunca usado
    * pra autorização (quem decide o que o operador pode fazer é `req.operatorRole`, resolvido a
@@ -262,6 +262,15 @@ export interface IOrder {
    * na API deles — usar sempre este campo). Só presente quando `source === 'keeta'`.
    */
   keetaOrderViewId?: string;
+  /**
+   * specs/0308-integracao-rappi — id do pedido na Rappi (sempre string; nunca usar `order.id` nas
+   * chamadas à Rappi). Só presente quando `source === 'rappi'`.
+   */
+  rappiOrderId?: string;
+  /** specs/0308 — Store ID da Rappi da loja que recebeu o pedido (a API nova exige no caminho). */
+  rappiStoreId?: string;
+  /** specs/0308 REQ-8 — quando avisamos a Rappi que o pedido está pronto (no máximo uma vez). */
+  rappiReadyNotifiedAt?: string;
   /**
    * specs/0307-integracao-lalamove REQ-4/REQ-5 — entrega avulsa via Lalamove, despachada
    * manualmente pelo operador depois de ver a cotação. Ausente = sem entrega via Lalamove.

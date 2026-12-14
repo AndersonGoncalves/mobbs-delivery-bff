@@ -36,6 +36,9 @@ import { NinetyNineFoodAuthService } from '../../ninety-nine-food-integration/in
 import { NinetyNineFoodClient } from '../../ninety-nine-food-integration/infra/ninety-nine-food-client';
 import { KeetaAuthService } from '../../keeta-integration/infra/keeta-auth.service';
 import { KeetaClient } from '../../keeta-integration/infra/keeta-client';
+import { RappiAuthService } from '../../rappi-integration/infra/rappi-auth.service';
+import { RappiClient, RappiInvalidTransitionError } from '../../rappi-integration/infra/rappi-client';
+import { RAPPI_REJECT_TYPES, RappiRejectType } from '../../rappi-integration/domain/rappi-status-mapping';
 import { FiscalEmissionService } from '../../fiscal-integration/domain/services/fiscal-emission.service';
 import { IFiscalConfigRepository } from '../../fiscal-integration/domain/repositories/fiscal-config.repository.interface';
 import { ConfirmOnlinePaymentService } from '../domain/services/confirm-online-payment.service';
@@ -127,6 +130,12 @@ export class OrdersController extends BaseRouter {
     environment.keeta.merchantAuthorizeUrl,
     environment.keeta.redirectUri ?? '',
   );
+  // specs/0308-integracao-rappi — credencial única da plataforma; o token fica em memória
+  // (`RappiAuthService`), sem nada por restaurante além do Store ID.
+  private readonly rappiClient = new RappiClient(environment.rappi.legacyBaseUrl, environment.rappi.apiBaseUrl);
+  private readonly rappiAuthService = new RappiAuthService(this.rappiClient, environment.rappi.clientId, environment.rappi.clientSecret);
+  /** Espera entre tentativas do `take` na Rappi (os testes zeram). */
+  rappiRetryDelayMs = 1000;
 
   constructor(
     private readonly orderRepository: IOrderRepository,
@@ -690,10 +699,15 @@ export class OrdersController extends BaseRouter {
           await this.tryConfirmOrderVia99Food(updated);
           // specs/0212-integracao-keeta REQ-5 — mesmo raciocínio, API diferente.
           await this.tryConfirmOrderViaKeeta(updated);
+          // specs/0308-integracao-rappi REQ-6 — aceite (`take`) na Rappi.
+          await this.tryConfirmOrderViaRappi(updated);
         }
         // specs/0235 REQ-1 — pedido iFood saindo: avisa "pronto" e, em entrega própria, "despachado".
         if (status === 'saiuParaEntrega') {
           await this.tryNotifyIFoodOutForDelivery(updated);
+          // specs/0308-integracao-rappi REQ-8 — "pronto" na Rappi, uma vez por pedido. Fica aqui (e não
+          // nos efeitos comuns) para não chamar a Rappi de volta quando a própria Rappi avançou o pedido.
+          await this.tryMarkReadyViaRappi(updated);
         }
 
         await this.handleStatusChangeSideEffects(updated, status);
@@ -800,11 +814,17 @@ export class OrdersController extends BaseRouter {
       '/restaurants/me/orders/:id/cancel',
       ...operatorAuthenticated,
       async (req: Request, res: Response) => {
-        const { reason, ifoodCancellationCode } = parseBody(cancelOrderWithReasonSchema, req.body);
+        const { reason, ifoodCancellationCode, rappiCancelType } = parseBody(cancelOrderWithReasonSchema, req.body);
         const order = await this.findOwnedOrderForRestaurant(req.params.id, req.restaurantId!);
 
         if (!isOrderCancellableByOperator(order.status)) {
           throw new BadRequestError('Pedido não pode mais ser cancelado');
+        }
+        // specs/0308-integracao-rappi REQ-7 — pedido Rappi ainda não aceito só é recusado lá com um dos
+        // motivos aceitos pela Rappi; sem ele, nada muda (a tela sempre pede o motivo).
+        const rappiNotTaken = order.source === 'rappi' && order.status === 'aguardandoConfirmacao';
+        if (rappiNotTaken && !rappiCancelType) {
+          throw new BadRequestError('Escolha o motivo da recusa aceito pela Rappi.');
         }
 
         const updated = await this.orderRepository.updateStatus(order.id, 'cancelado', req.restaurantId, reason);
@@ -832,6 +852,10 @@ export class OrdersController extends BaseRouter {
         await this.tryCancelOrderVia99Food(updated, reason);
         // specs/0212-integracao-keeta REQ-5 — mesmo raciocínio, API diferente.
         await this.tryCancelOrderViaKeeta(updated, reason);
+        // specs/0308-integracao-rappi REQ-7 — antes do aceite, recusa na Rappi; depois, a Rappi não tem
+        // cancelamento pelo restaurante (Q-6): cancela só aqui e a web avisa.
+        const rappiWarning = order.source === 'rappi' && !rappiNotTaken ? 'cancel-after-take' : undefined;
+        if (rappiNotTaken && rappiCancelType) await this.tryRejectOrderViaRappi(updated, rappiCancelType, reason);
         // Pedido explícito do usuário (16/11/2026) — achado da revisão da mudança de gatilho
         // fiscal pra "saiuParaEntrega" (ver docstring de `fiscalConfigRepository` no construtor):
         // cancelar aqui um pedido com nota já emitida não pode deixá-la esquecida como "emitido".
@@ -849,7 +873,7 @@ export class OrdersController extends BaseRouter {
           console.error(`[whatsapp] erro inesperado enviando atualização de status do pedido ${updated.id}:`, error);
         });
 
-        res.json(200, updated);
+        res.json(200, rappiWarning ? { ...updated, rappiWarning } : updated);
       },
     );
 
@@ -1698,6 +1722,53 @@ export class OrdersController extends BaseRouter {
       await this.keetaClient.markReadyForPickup(accessToken, restaurant.keetaShopId, order.keetaOrderViewId);
     } catch (error) {
       console.error(`[keeta-integration] erro inesperado marcando pronto o pedido ${order.keetaOrderViewId} na Keeta:`, error);
+    }
+  }
+
+  /** specs/0308-integracao-rappi REQ-6 — `take` na Rappi. Erro que não seja de transição (`400`,
+   * ex.: pedido já expirado — não repetir) tenta de novo até 3 vezes com espera crescente. */
+  private async tryConfirmOrderViaRappi(order: IOrder): Promise<void> {
+    if (order.source !== 'rappi' || !order.rappiOrderId || !this.rappiAuthService.isConfigured()) return;
+    const rappiOrderId = order.rappiOrderId;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        await this.rappiAuthService.withToken((token) => this.rappiClient.takeOrder(token, rappiOrderId));
+        return;
+      } catch (error) {
+        if (error instanceof RappiInvalidTransitionError || attempt === 3) {
+          console.error(`[rappi-integration] não foi possível aceitar o pedido ${rappiOrderId} na Rappi:`, error);
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, this.rappiRetryDelayMs * attempt));
+      }
+    }
+  }
+
+  /** specs/0308-integracao-rappi REQ-7 — `reject` com o `cancel_type` escolhido. */
+  private async tryRejectOrderViaRappi(order: IOrder, cancelType: RappiRejectType, reason: string): Promise<void> {
+    if (order.source !== 'rappi' || !order.rappiOrderId || !this.rappiAuthService.isConfigured()) return;
+    const rappiOrderId = order.rappiOrderId;
+    try {
+      await this.rappiAuthService.withToken((token) => this.rappiClient.rejectOrder(token, rappiOrderId, cancelType, reason || RAPPI_REJECT_TYPES[cancelType]));
+    } catch (error) {
+      console.error(`[rappi-integration] erro recusando o pedido ${rappiOrderId} na Rappi:`, error);
+    }
+  }
+
+  /** specs/0308-integracao-rappi REQ-8 — `ready-for-pickup` no máximo uma vez por pedido (a Rappi trata
+   * chamadas repetidas como uso indevido). `400` = a Rappi já fez a transição (modo automático, Q-7). */
+  private async tryMarkReadyViaRappi(order: IOrder): Promise<void> {
+    if (order.source !== 'rappi' || !order.rappiOrderId || order.rappiReadyNotifiedAt || !this.rappiAuthService.isConfigured()) return;
+    if (!(await this.orderRepository.markRappiReadyNotified(order.id))) return;
+    const rappiOrderId = order.rappiOrderId;
+    try {
+      await this.rappiAuthService.withToken((token) => this.rappiClient.readyForPickup(token, rappiOrderId));
+    } catch (error) {
+      if (error instanceof RappiInvalidTransitionError) {
+        console.info(`[rappi-integration] pedido ${rappiOrderId} já estava pronto na Rappi.`);
+        return;
+      }
+      console.error(`[rappi-integration] erro avisando a Rappi que o pedido ${rappiOrderId} está pronto:`, error);
     }
   }
 

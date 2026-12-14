@@ -226,7 +226,7 @@ const orderSchema = new Schema(
     orderType: { type: String, enum: ['delivery', 'pickup', 'table'], required: true },
     // specs/0155-app-totem-autoatendimento REQ-14 — ausente = pedido do app cliente (default de
     // todo documento já existente antes desta spec).
-    source: { type: String, enum: ['totem', 'operador-web', 'operador-extensao', 'ifood', 'comanda', '99food', 'keeta'] },
+    source: { type: String, enum: ['totem', 'operador-web', 'operador-extensao', 'ifood', 'comanda', '99food', 'keeta', 'rappi'] },
     // specs/0122-integracao-99food — id do pedido no sistema da 99Food (string, nunca number —
     // inteiro de 64 bits perderia precisão). Índice não-único — specs/0130 resolve o pedido a
     // partir disso no webhook deliveryStatus (findByNinetyNineFoodOrderId).
@@ -238,6 +238,12 @@ const orderSchema = new Schema(
     // não-único, mesmo padrão de `ninetyNineFoodOrderId` — usado pra deduplicar reentregas do
     // webhook (`findByKeetaOrderViewId`).
     keetaOrderViewId: { type: String, index: true },
+    // specs/0308-integracao-rappi — id do pedido na Rappi (dedupe webhook + polling) e Store ID
+    // (a família nova da API exige o storeId no caminho). `rappiReadyNotifiedAt` garante uma única
+    // chamada de `ready-for-pickup` por pedido (REQ-8).
+    rappiOrderId: { type: String, index: true },
+    rappiStoreId: { type: String },
+    rappiReadyNotifiedAt: { type: String },
     // specs/0174-pdv-extensao-chrome-lateral REQ-22.
     operatorId: { type: String },
     deliveryAddress: { type: String },

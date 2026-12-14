@@ -2,7 +2,7 @@ import type { Request, Response, Server } from 'restify';
 
 /**
  * specs/0215-ambiente-homologacao T019 — o QA acompanha os logs da API (SSH só-leitura) pra saber
- * se os webhooks dos parceiros (Asaas, Mercado Pago, Uber, 99Food, Keeta, FocusNFe...) chegaram e
+ * se os webhooks dos parceiros (Asaas, Mercado Pago, Uber, 99Food, Keeta, Rappi, Lalamove, FocusNFe...) chegaram e
  * qual erro aconteceu. Antes, Mercado Pago/Uber não logavam nada, webhook recusado (4xx) não
  * ficava registrado em lugar nenhum e erro 500 ia só pro Sentry.
  *

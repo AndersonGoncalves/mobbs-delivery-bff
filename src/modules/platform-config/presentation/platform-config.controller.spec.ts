@@ -12,6 +12,7 @@ function buildSnapshot(overrides: Partial<PlatformConfigSnapshot> = {}): Platfor
     ninetyNineFoodIntegrationEnabled: false,
     keetaIntegrationEnabled: false,
     lalamoveIntegrationEnabled: false,
+    rappiIntegrationEnabled: false,
     kdsAppEnabled: false,
     comandaAppEnabled: false,
     totemAppEnabled: false,
@@ -28,6 +29,7 @@ function setup(snapshot: PlatformConfigSnapshot = buildSnapshot()) {
     isNinetyNineFoodIntegrationEnabled: jest.fn(),
     isKeetaIntegrationEnabled: jest.fn(),
     isLalamoveIntegrationEnabled: jest.fn().mockResolvedValue(false),
+    isRappiIntegrationEnabled: jest.fn().mockResolvedValue(false),
     isKdsAppEnabled: jest.fn(),
     isComandaAppEnabled: jest.fn(),
     isTotemAppEnabled: jest.fn(),
@@ -61,6 +63,8 @@ describe('PlatformConfigController (specs/0209-desacoplar-integracoes-cnpj-plata
       keetaIntegrationIsNew: false,
       lalamoveIntegrationEnabled: false,
       lalamoveIntegrationIsNew: false,
+      rappiIntegrationEnabled: false,
+      rappiIntegrationIsNew: false,
       kdsAppEnabled: false,
       kdsAppIsNew: false,
       comandaAppEnabled: false,
@@ -114,6 +118,8 @@ describe('PlatformConfigController (specs/0209-desacoplar-integracoes-cnpj-plata
     expect(json).toHaveBeenCalledWith(200, expect.objectContaining({
       lalamoveIntegrationEnabled: true,
       lalamoveIntegrationIsNew: true,
+      rappiIntegrationEnabled: false,
+      rappiIntegrationIsNew: false,
       keetaIntegrationEnabled: false,
     }));
   });

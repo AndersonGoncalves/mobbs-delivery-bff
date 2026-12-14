@@ -14,6 +14,8 @@
  *   keetaIntegrationEnabled            menu Keeta na retaguarda (visual só, sem enforcement no BFF)
  *   lalamoveIntegrationEnabled         menu Lalamove + botões no card; o BFF recusa config/cotação/
  *                                      despacho/cancelamento desligado (specs/0307 REQ-12)
+ *   rappiIntegrationEnabled            menu Rappi; o BFF também não vincula loja nem processa pedidos
+ *                                      desligado (specs/0308 REQ-13/ADR-3)
  *   kdsAppEnabled                      menu KDS na retaguarda (o app instalado não é bloqueado)
  *   comandaAppEnabled                  menu Comanda na retaguarda (o app instalado não é bloqueado)
  *   totemAppEnabled                    menu Autoatendimento na retaguarda (o totem instalado não é
@@ -33,6 +35,7 @@
  *   npm run activate:99food-integration
  *   npm run activate:keeta-integration
  *   npm run activate:lalamove-integration
+ *   npm run activate:rappi-integration
  *   npm run activate:kds-app
  *   npm run activate:comanda-app
  *   npm run activate:totem-app
@@ -61,6 +64,7 @@ const VALID_KEYS = [
   'ninetyNineFoodIntegrationEnabled',
   'keetaIntegrationEnabled',
   'lalamoveIntegrationEnabled',
+  'rappiIntegrationEnabled',
   'kdsAppEnabled',
   'comandaAppEnabled',
   'totemAppEnabled',
@@ -117,6 +121,7 @@ async function main(): Promise<void> {
       ninetyNineFoodIntegrationEnabled: doc?.ninetyNineFoodIntegrationEnabled ?? false,
       keetaIntegrationEnabled: doc?.keetaIntegrationEnabled ?? false,
       lalamoveIntegrationEnabled: doc?.lalamoveIntegrationEnabled ?? false,
+      rappiIntegrationEnabled: doc?.rappiIntegrationEnabled ?? false,
       kdsAppEnabled: doc?.kdsAppEnabled ?? false,
       comandaAppEnabled: doc?.comandaAppEnabled ?? false,
       totemAppEnabled: doc?.totemAppEnabled ?? false,

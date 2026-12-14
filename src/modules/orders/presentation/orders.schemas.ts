@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { IOrderItemSelection } from '../domain/entities/order.entity';
+import { RAPPI_REJECT_TYPE_KEYS } from '../../rappi-integration/domain/rappi-status-mapping';
 
 /**
  * Bug real reportado rodando o app de verdade contra o BFF: `.optional()` sozinho só aceita a
@@ -107,6 +108,9 @@ export const cancelOrderWithReasonSchema = z.object({
   // specs/0090 T017 — pedido do iFood: código do motivo escolhido na lista do próprio iFood
   // (`GET .../ifood-cancellation-reasons`). Sem ele o cancelamento fica só local.
   ifoodCancellationCode: z.string().min(1).optional(),
+  // specs/0308-integracao-rappi REQ-7 — motivo da Rappi, obrigatório para recusar um pedido Rappi
+  // ainda não aceito (`cancel_type` da API).
+  rappiCancelType: z.enum(RAPPI_REJECT_TYPE_KEYS).optional(),
 });
 
 /**

@@ -31,6 +31,7 @@ const PLATFORM_ONLINE_LABEL: Record<string, string> = {
   '99food': '99Food (online)',
   ifood: 'iFood (online)',
   keeta: 'Keeta (online)',
+  rappi: 'Rappi (online)',
 };
 
 function methodLabelFor(input: Pick<AutomaticCashEntryInput, 'paymentMethod' | 'source'>): string {

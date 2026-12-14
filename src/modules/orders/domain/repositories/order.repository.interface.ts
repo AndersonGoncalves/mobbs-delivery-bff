@@ -17,7 +17,7 @@ export interface NewOrderInput {
   /** specs/0155-app-totem-autoatendimento REQ-14 / specs/0174-pdv-extensao-chrome-lateral REQ-22
    * / specs/0090-integracao-ifood REQ-3 / specs/0122-integracao-99food REQ-4 — ver
    * `IOrder.source`. */
-  source?: 'totem' | 'operador-web' | 'operador-extensao' | 'ifood' | 'comanda' | '99food' | 'keeta';
+  source?: 'totem' | 'operador-web' | 'operador-extensao' | 'ifood' | 'comanda' | '99food' | 'keeta' | 'rappi';
   /** specs/0122-integracao-99food — ver `IOrder.ninetyNineFoodOrderId`. */
   ninetyNineFoodOrderId?: string;
   /** specs/0235 — ver `IOrder.ifoodDeliveredBy`. */
@@ -26,6 +26,9 @@ export interface NewOrderInput {
   ninetyNineFoodDeliveryAddress?: INinetyNineFoodDeliveryAddress;
   /** specs/0212-integracao-keeta — ver `IOrder.keetaOrderViewId`. */
   keetaOrderViewId?: string;
+  /** specs/0308-integracao-rappi — ver `IOrder.rappiOrderId`/`IOrder.rappiStoreId`. */
+  rappiOrderId?: string;
+  rappiStoreId?: string;
   /** specs/0174-pdv-extensao-chrome-lateral REQ-22 — ver `IOrder.operatorId`. */
   operatorId?: string;
   deliveryAddress?: string;
@@ -321,4 +324,10 @@ export interface IOrderRepository {
 
   /** specs/0307 REQ-7 — resolve o pedido pelo id da Lalamove, atual ou anterior (cancel-and-clone). */
   findByLalamoveOrderId(restaurantId: string, lalamoveOrderId: string): Promise<IOrder | null>;
+
+  /** specs/0308-integracao-rappi — dedupe de webhook + polling e eventos de status. */
+  findByRappiOrderId(rappiOrderId: string): Promise<IOrder | null>;
+
+  /** specs/0308 REQ-8 — grava a marca só se ainda não existir; devolve `true` se gravou agora. */
+  markRappiReadyNotified(id: string): Promise<boolean>;
 }

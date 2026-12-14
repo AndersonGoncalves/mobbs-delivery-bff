@@ -75,8 +75,10 @@ describe('PlatformConfigMongooseRepository (specs/0209-desacoplar-integracoes-cn
     mockDoc(null);
     const repository = new PlatformConfigMongooseRepository();
     expect(await repository.isLalamoveIntegrationEnabled()).toBe(false);
+    expect(await repository.isRappiIntegrationEnabled()).toBe(false);
     mockDoc({ lalamoveIntegrationEnabled: true, rappiIntegrationEnabled: false });
     expect(await repository.isLalamoveIntegrationEnabled()).toBe(true);
+    expect(await repository.isRappiIntegrationEnabled()).toBe(false);
   });
 
   // (ajuste 11/11/2026, pedido explícito do usuário) — `getSnapshot` devolve booleano + carimbo de
@@ -97,6 +99,8 @@ describe('PlatformConfigMongooseRepository (specs/0209-desacoplar-integracoes-cn
         keetaIntegrationEnabledAt: undefined,
         lalamoveIntegrationEnabled: false,
         lalamoveIntegrationEnabledAt: undefined,
+        rappiIntegrationEnabled: false,
+        rappiIntegrationEnabledAt: undefined,
         kdsAppEnabled: false,
         kdsAppEnabledAt: undefined,
         comandaAppEnabled: false,

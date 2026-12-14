@@ -149,4 +149,16 @@ export const environment = {
     appSecret: process.env.KEETA_APP_SECRET,
     redirectUri: process.env.KEETA_REDIRECT_URI,
   },
+  /** specs/0308-integracao-rappi REQ-1 — credencial ÚNICA de integradora da plataforma (a Rappi
+   * usa um par para todas as lojas); o restaurante só informa o Store ID. Em hml, apontar as bases
+   * para os domínios DEV (`https://microservices.dev.rappi.com` / `https://api.dev.rappi.com`).
+   * Intervalo do polling de contingência com piso de 45 s (padrão de performance da Rappi). */
+  rappi: {
+    legacyBaseUrl: process.env.RAPPI_LEGACY_BASE_URL || 'https://services.rappi.com.br',
+    apiBaseUrl: process.env.RAPPI_API_BASE_URL || 'https://api.rappi.com.br',
+    clientId: process.env.RAPPI_CLIENT_ID,
+    clientSecret: process.env.RAPPI_CLIENT_SECRET,
+    webhookSecret: process.env.RAPPI_WEBHOOK_SECRET,
+    pollingIntervalMs: Math.max(45_000, Number(process.env.RAPPI_POLLING_INTERVAL_MS || 60_000) || 60_000),
+  },
 };

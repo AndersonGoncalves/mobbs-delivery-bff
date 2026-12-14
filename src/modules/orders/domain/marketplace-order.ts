@@ -1,7 +1,7 @@
 import { IOrder, PaymentStatus } from './entities/order.entity';
 
-/** Pedidos que chegam de marketplace (iFood, 99Food, Keeta). */
-const MARKETPLACE_SOURCES: ReadonlySet<NonNullable<IOrder['source']>> = new Set(['ifood', '99food', 'keeta']);
+/** Pedidos que chegam de marketplace (iFood, 99Food, Keeta, Rappi — specs/0308). */
+const MARKETPLACE_SOURCES: ReadonlySet<NonNullable<IOrder['source']>> = new Set(['ifood', '99food', 'keeta', 'rappi']);
 
 export function isMarketplaceOrder(order: Pick<IOrder, 'source'>): boolean {
   return order.source !== undefined && MARKETPLACE_SOURCES.has(order.source);
