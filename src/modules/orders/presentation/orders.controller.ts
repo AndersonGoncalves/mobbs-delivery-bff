@@ -47,6 +47,7 @@ import { StockReservationService } from '../domain/services/stock-reservation.se
 import { isOrderCancellableByOperator, isValidOrderStatusTransition, nextOrderStatus } from '../domain/order-status-transitions';
 import { isFiscalPrintMissed } from '../domain/is-fiscal-print-missed';
 import { isAutoPrintMissed } from '../domain/is-auto-print-missed';
+import { toCustomerDisplayOrders } from '../domain/customer-display';
 import { buildOrderPixCode } from '../domain/build-order-pix-code';
 import { computeOrderPricing } from '../domain/compute-order-pricing';
 import { resolveInitialOrderStatus } from '../domain/resolve-initial-order-status';
@@ -632,6 +633,23 @@ export class OrdersController extends BaseRouter {
         .sort((a, b) => new Date(a.confirmedAt ?? 0).getTime() - new Date(b.confirmedAt ?? 0).getTime());
       res.json(200, kitchenOrders);
     });
+
+    // specs/0238-painel-de-senhas (mobbs-delivery-app) REQ-2/REQ-9/REQ-12 — Painel de senhas
+    // (`mobbs-delivery-cds`): só leitura, só dono/gerente, vista redigida com o primeiro nome do
+    // cliente (`toCustomerDisplayOrders`). Mesmo `findActiveByRestaurant` do KDS (REQ-10).
+    application.get(
+      '/restaurants/me/customer-display/orders',
+      firebaseAuthMiddleware,
+      this.restaurantOperatorMiddleware,
+      requireOperatorRole('dono', 'gerente'),
+      async (req: Request, res: Response) => {
+        const orders = await this.orderRepository.findActiveByRestaurant(req.restaurantId!);
+        const customerIds = [...new Set(orders.map((order) => order.customerId))];
+        const customers = customerIds.length ? await this.customerRepository.findManyByIds(customerIds) : [];
+        const customerNameById = new Map(customers.map((customer) => [customer.id, customer.name as string | undefined]));
+        res.json(200, toCustomerDisplayOrders(orders, customerNameById, new Date()));
+      },
+    );
 
     // specs/0137-papeis-garcom-motoboy REQ-3 — além de `dono`/`gerente`, `motoboy` também pode
     // chamar esta rota, mas só pra marcar a própria entrega como `entregue` (checagem de posse
