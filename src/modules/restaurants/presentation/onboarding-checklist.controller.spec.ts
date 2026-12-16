@@ -244,6 +244,19 @@ describe('OnboardingChecklistController', () => {
     expect(payload.items.find((item) => item.key === 'customerApp')).toEqual({ key: 'customerApp', done: true });
   });
 
+  // ---- specs/0324 REQ-2 — a cor padrão do ramo (gravada no autocadastro) não conta como personalização ----
+  it('specs/0324 AC-2: pizzaria com o vermelho do ramo não marca "Personalizar o app"; com outra cor, marca', async () => {
+    for (const [primaryColor, done] of [['#eb0031', false], ['#3E44E8', true]] as const) {
+      const { routes } = setup({ findById: jest.fn().mockResolvedValue(buildRestaurant({ category: 'pizzaria', primaryColor })) });
+      const json = jest.fn();
+
+      await runAuthenticatedChain(routes['GET /restaurants/me/onboarding-checklist'], {}, { json });
+
+      const payload = json.mock.calls[0][1] as { items: Array<{ key: string; done: boolean }> };
+      expect(payload.items.find((item) => item.key === 'customerApp')).toEqual({ key: 'customerApp', done });
+    }
+  });
+
   it('specs/0249 S18: POST visited aceita customerApp', async () => {
     const markOnboardingItemVisited = jest.fn().mockResolvedValue(undefined);
     const { routes } = setup({ markOnboardingItemVisited });

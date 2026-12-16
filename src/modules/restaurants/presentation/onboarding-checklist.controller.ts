@@ -8,7 +8,7 @@ import { IRestaurantRepository } from '../domain/repositories/restaurant.reposit
 import { IMenuCategoryRepository } from '../../catalog/domain/repositories/menu-category.repository.interface';
 import { IProductRepository } from '../../catalog/domain/repositories/product.repository.interface';
 import { IOrderRepository } from '../../orders/domain/repositories/order.repository.interface';
-import { DEFAULT_PRIMARY_COLOR } from '../domain/build-new-restaurant-input';
+import { defaultPrimaryColorFor } from '../domain/default-primary-color';
 
 type AsyncHandler = (req: Request, res: Response) => Promise<void>;
 
@@ -70,7 +70,9 @@ export class OnboardingChecklistController extends BaseRouter {
           done:
             visitedItems.includes('customerApp') ||
             !!found.logoUrl ||
-            (!!found.primaryColor && found.primaryColor.toUpperCase() !== DEFAULT_PRIMARY_COLOR.toUpperCase()),
+            // specs/0324 REQ-2 — compara com a cor padrão do ramo da loja (o autocadastro grava
+            // a cor do ramo), não só com o azul da plataforma.
+            (!!found.primaryColor && found.primaryColor.toUpperCase() !== defaultPrimaryColorFor(found.category).toUpperCase()),
         },
       ];
 

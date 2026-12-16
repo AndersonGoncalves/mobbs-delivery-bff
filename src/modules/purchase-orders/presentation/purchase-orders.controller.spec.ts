@@ -6,6 +6,7 @@ import { IRawMaterialRepository } from '../../raw-materials/domain/repositories/
 import { IReceivePurchaseOrderService } from '../domain/services/i-receive-purchase-order.service';
 import { ISupplierRepository } from '../../suppliers/domain/repositories/supplier.repository.interface';
 import { PurchaseOrdersController } from './purchase-orders.controller';
+import { configureAuditRecorder } from '../../audit-log/domain/audit-recorder';
 
 type FakeRequest = Partial<Pick<Request, 'params' | 'body' | 'query'>> & { restaurantId?: string };
 type FakeResponse = Pick<Response, 'json'> & Partial<Pick<Response, 'header'>>;
@@ -348,5 +349,49 @@ describe('PurchaseOrdersController (specs/0015-estoque-compras REQ-2/REQ-3/REQ-7
       ),
     ).rejects.toMatchObject({ statusCode: 400 });
     expect(purchaseOrderRepository.updateItemsIfNotReceived).not.toHaveBeenCalled();
+  });
+  // specs/0322 REQ-6/AC-6 — pedido de compra aparece na Auditoria (criar, editar, receber).
+  describe('specs/0322 AC-6: Auditoria', () => {
+    afterEach(() => configureAuditRecorder(null));
+    const operator = { restaurantId: 'r-1', operatorId: 'op-1', operatorRole: 'dono' };
+    const supplierRepository = { findById: jest.fn().mockResolvedValue({ id: 'sup-1', name: 'Distribuidora Central' }) };
+
+    it('criar registra "Criou um pedido de compra" com fornecedor, itens e total', async () => {
+      const create = jest.fn().mockResolvedValue(undefined);
+      configureAuditRecorder({ create, list: jest.fn() });
+      const { routes } = setup({ supplierRepository });
+      await runOperatorChain(
+        routes['POST /restaurants/me/purchase-orders'],
+        { ...operator, body: { supplierId: 'sup-1', items: [{ rawMaterialId: 'rm-1', quantity: 10, unitCost: 2 }, { rawMaterialId: 'rm-2', quantity: 5, unitCost: 3 }] } } as FakeRequest,
+        { json: jest.fn() },
+      );
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({
+        area: 'financeiro', action: 'purchase_order.created',
+        description: expect.stringContaining('Criou um pedido de compra para "Distribuidora Central" (2 itens'),
+      }));
+    });
+
+    it('receber registra "Recebeu o pedido de compra"', async () => {
+      const create = jest.fn().mockResolvedValue(undefined);
+      configureAuditRecorder({ create, list: jest.fn() });
+      const { routes } = setup({ supplierRepository });
+      await runOperatorChain(routes['PATCH /restaurants/me/purchase-orders/:id/receive'], { ...operator, params: { id: 'po-1' } } as FakeRequest, { json: jest.fn() });
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({ action: 'purchase_order.received', description: expect.stringContaining('Recebeu o pedido de compra de "Distribuidora Central"') }));
+    });
+
+    it('editar registra o total antes → depois', async () => {
+      const create = jest.fn().mockResolvedValue(undefined);
+      configureAuditRecorder({ create, list: jest.fn() });
+      const { routes } = setup({ supplierRepository });
+      await runOperatorChain(
+        routes['PATCH /restaurants/me/purchase-orders/:id'],
+        { ...operator, params: { id: 'po-1' }, body: { supplierId: 'sup-1', items: [{ rawMaterialId: 'rm-1', quantity: 25, unitCost: 2 }] } } as FakeRequest,
+        { json: jest.fn() },
+      );
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({
+        action: 'purchase_order.updated',
+        changes: expect.arrayContaining([expect.objectContaining({ label: 'Total', to: expect.stringContaining('50,00') })]),
+      }));
+    });
   });
 });

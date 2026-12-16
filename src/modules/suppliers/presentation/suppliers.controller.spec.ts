@@ -201,4 +201,45 @@ describe('SuppliersController (specs/0015-estoque-compras REQ-1)', () => {
       expect(create).toHaveBeenCalledWith(expect.objectContaining({ action: 'supplier.deleted', area: 'financeiro' }));
     });
   });
+  // specs/0322 REQ-6/AC-6 — fornecedor (cadastrar, editar, desativar) aparece na Auditoria.
+  describe('specs/0322 AC-6: Auditoria', () => {
+    afterEach(() => configureAuditRecorder(null));
+    const operator = { restaurantId: 'r-1', operatorId: 'op-1', operatorRole: 'dono' };
+
+    function setupAudit() {
+      const create = jest.fn().mockResolvedValue(undefined);
+      configureAuditRecorder({ create, list: jest.fn() });
+      const supplierRepository: Partial<ISupplierRepository> = {
+        findById: jest.fn().mockResolvedValue(buildSupplier()),
+        create: jest.fn().mockResolvedValue(buildSupplier()),
+        update: jest.fn().mockResolvedValue(buildSupplier({ phone: '11888887777' })),
+        setActive: jest.fn().mockResolvedValue(buildSupplier({ isActive: false })),
+      };
+      const { application, routes } = buildFakeApplication();
+      new SuppliersController(supplierRepository as ISupplierRepository, jest.fn(async () => {})).initializeRoutes(application);
+      return { create, routes };
+    }
+
+    it('cadastrar registra "Cadastrou o fornecedor"', async () => {
+      const { create, routes } = setupAudit();
+      await runOperatorChain(routes['POST /restaurants/me/suppliers'], { ...operator, body: { name: 'Distribuidora ABC' } } as FakeRequest, { json: jest.fn() });
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({ area: 'financeiro', action: 'supplier.created', description: expect.stringContaining('Cadastrou o fornecedor "Distribuidora ABC"') }));
+    });
+
+    it('editar registra só o campo alterado', async () => {
+      const { create, routes } = setupAudit();
+      const body = { name: 'Distribuidora ABC', document: '12.345.678/0001-00', phone: '11888887777', email: 'contato@abc.com' };
+      await runOperatorChain(routes['PUT /restaurants/me/suppliers/:id'], { ...operator, params: { id: 'sup-1' }, body } as FakeRequest, { json: jest.fn() });
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({
+        action: 'supplier.updated',
+        changes: [expect.objectContaining({ label: 'Telefone', from: '11999990000', to: '11888887777' })],
+      }));
+    });
+
+    it('desativar registra "Desativou o fornecedor"', async () => {
+      const { create, routes } = setupAudit();
+      await runOperatorChain(routes['PATCH /restaurants/me/suppliers/:id/active'], { ...operator, params: { id: 'sup-1' }, body: { isActive: false } } as FakeRequest, { json: jest.fn() });
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({ action: 'supplier.deactivated' }));
+    });
+  });
 });

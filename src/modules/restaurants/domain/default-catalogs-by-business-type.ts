@@ -202,6 +202,14 @@ function extraCategories(): DefaultCatalogCategory[] {
   ];
 }
 
+type CommonCategoryName = 'Lanches' | 'Bebidas' | 'Sobremesas';
+
+/** specs/0325-catalogo-padrao-por-ramo — só as categorias comuns que fazem sentido no ramo (ex.: salgados só em
+ * pastelaria/lanches/restaurante; açaí sem sobremesas). A ordem segue a de `extraCategories()`. */
+function commonCategories(...names: CommonCategoryName[]): DefaultCatalogCategory[] {
+  return extraCategories().filter((category) => names.includes(category.categoryName as CommonCategoryName));
+}
+
 /** specs/0249 S40 — produtos das categorias comuns (Lanches/Bebidas/Sobremesas) que todo ramo já recebeu no
  * cadastro. Servem para achar a foto original de produto de loja antiga mesmo quando o ramo deixou de trazer a
  * categoria (ex.: Açaí/Sorveteria sem "Lanches" desde o S19). */
@@ -340,6 +348,14 @@ const BEBIDAS_TEMPLATE: DefaultCatalogAdditionalGroupTemplate = {
 // specs/0249 S19 / specs/0248 D11 — grupos ligados (templateId) a cada copo de açaí no cadastro de loja nova.
 const ACAI_CUP_TEMPLATE_NAMES = ['Fruta (escolha uma)', 'Acompanhamentos'];
 
+// specs/0325 REQ-3 — o Suco Natural de Lanches em geral fica em Bebidas, e não em Lanches. Vem depois das categorias
+// comuns: `seedDefaultCatalog` junta as categorias de mesmo nome, então ele entra no fim das Bebidas comuns.
+// specs/0325 REQ-5/REQ-6 — mesma porção na hamburgueria e no restaurante. Sem foto real ainda em `app-imagens/`
+// (`batata.jpeg` é a batata crua da matéria-prima): nasce com a imagem padrão da loja.
+const BATATA_FRITA: DefaultCatalogProduct = { name: 'Batata frita', description: 'Porção de batata frita crocante.', price: 18, imageUrl: appImageUrl('batata-frita.webp') };
+
+const SUCO_NATURAL_CATEGORY: DefaultCatalogCategory = { categoryName: 'Bebidas', products: [{ name: 'Suco Natural', price: 8, imageUrl: appImageUrl('suco-natural.webp') }] };
+
 const SINGLE_BUSINESS_CATALOGS: Record<Exclude<BusinessType, 'restaurante'>, DefaultCatalog> = {
   pizzaria: {
     categories: [
@@ -399,7 +415,8 @@ const SINGLE_BUSINESS_CATALOGS: Record<Exclude<BusinessType, 'restaurante'>, Def
           },
         ],
       },
-      ...extraCategories(),
+      // specs/0325 REQ-1 — pedido do usuário (16/12/2026): a pizzaria continua com os salgados comuns.
+      ...commonCategories('Lanches', 'Bebidas', 'Sobremesas'),
     ],
     additionalGroupTemplates: [
       {
@@ -469,7 +486,14 @@ const SINGLE_BUSINESS_CATALOGS: Record<Exclude<BusinessType, 'restaurante'>, Def
           },
         ],
       },
-      ...extraCategories(),
+      // specs/0325 REQ-5 — porção de batata frita, item básico de hamburgueria. Sem foto real ainda em
+      // `app-imagens/` (`batata.jpeg` é a batata crua da matéria-prima): nasce com a imagem padrão da loja.
+      {
+        categoryName: 'Porções',
+        products: [BATATA_FRITA],
+      },
+      // specs/0325 REQ-1 — sem os salgados comuns (Lanches): não combinam com o ramo.
+      ...commonCategories('Bebidas', 'Sobremesas'),
     ],
     additionalGroupTemplates: [
       {
@@ -577,10 +601,11 @@ const SINGLE_BUSINESS_CATALOGS: Record<Exclude<BusinessType, 'restaurante'>, Def
           { name: 'Combinado 20 peças', description: 'Sushi e sashimi variados.', price: 60, imageUrl: appImageUrl('combinado-20-pecas.webp') },
           { name: 'Temaki Salmão', price: 25, imageUrl: appImageUrl('temaki-salmao.webp') },
           { name: 'Yakisoba', description: 'Macarrão oriental com legumes e proteína à escolha.', price: 30, imageUrl: appImageUrl('yakisoba.webp') },
-          { name: 'Hot Roll', description: 'Enroladinho empanado, recheio de salmão e cream cheese.', price: 28 },
+          { name: 'Hot Roll', description: 'Enroladinho empanado, recheio de salmão e cream cheese.', price: 28, imageUrl: appImageUrl('hot-roll.webp') },
         ],
       },
-      ...extraCategories(),
+      // specs/0325 REQ-1 — sem os salgados comuns (Lanches): não combinam com o ramo.
+      ...commonCategories('Bebidas', 'Sobremesas'),
     ],
     additionalGroupTemplates: [
       {
@@ -590,8 +615,11 @@ const SINGLE_BUSINESS_CATALOGS: Record<Exclude<BusinessType, 'restaurante'>, Def
         minSelections: 0,
         maxSelections: 2,
         options: [
+          // specs/0325 REQ-4 — Shoyu, Tarê, Wasabi e Gengibre (Gergelim não é molho).
+          { name: 'Shoyu', priceDelta: 0 },
           { name: 'Tarê', priceDelta: 3 },
-          { name: 'Gergelim', priceDelta: 3 },
+          { name: 'Wasabi', priceDelta: 2 },
+          { name: 'Gengibre', priceDelta: 2 },
         ],
       },
       REFRIGERANTES_TEMPLATE,
@@ -626,7 +654,8 @@ const SINGLE_BUSINESS_CATALOGS: Record<Exclude<BusinessType, 'restaurante'>, Def
           { name: 'Milkshake 300 ml', description: 'Sorvete batido com leite.', price: 14, imageUrl: appImageUrl('milkshake-300ml.webp') },
         ],
       },
-      ...extraCategories().filter((category) => category.categoryName !== 'Lanches'),
+      // specs/0325 REQ-2 — só Bebidas: sem salgados (S19) e sem as sobremesas comuns (o ramo já é sobremesa).
+      ...commonCategories('Bebidas'),
     ],
     additionalGroupTemplates: [
       {
@@ -667,14 +696,14 @@ const SINGLE_BUSINESS_CATALOGS: Record<Exclude<BusinessType, 'restaurante'>, Def
       {
         categoryName: 'Lanches',
         products: [
-          { name: 'Misto Quente', price: 8 },
-          { name: 'Bauru', description: 'Presunto, queijo, tomate e picles.', price: 12 },
-          { name: 'Coxinha', price: 7 },
-          { name: 'Salgado Assado', price: 6 },
-          { name: 'Suco Natural', price: 8 },
+          { name: 'Misto Quente', price: 8, imageUrl: appImageUrl('misto-quente.webp') },
+          { name: 'Bauru', description: 'Presunto, queijo, tomate e picles.', price: 12, imageUrl: appImageUrl('bauru.webp') },
         ],
       },
+      // specs/0325 REQ-3 — "Coxinha" saiu (duplicava a "Coxinha de frango" dos salgados comuns);
+      // REQ-7 — "Salgado Assado" saiu (os salgados comuns já cobrem).
       ...extraCategories(),
+      SUCO_NATURAL_CATEGORY,
     ],
     additionalGroupTemplates: [
       {
@@ -708,7 +737,8 @@ const SINGLE_BUSINESS_CATALOGS: Record<Exclude<BusinessType, 'restaurante'>, Def
           { name: 'Marmita Sobrecoxa de Frango', description: 'Arroz, feijão, macarrão e 2 sobrecoxas de frango.', price: 20, imageUrl: appImageUrl('marmita-sobrecoxa-frango.webp') },
         ],
       },
-      ...extraCategories(),
+      // specs/0325 REQ-1 — sem os salgados comuns (Lanches): não combinam com o ramo.
+      ...commonCategories('Bebidas', 'Sobremesas'),
     ],
     additionalGroupTemplates: [
       {
@@ -742,35 +772,44 @@ const SINGLE_BUSINESS_CATALOGS: Record<Exclude<BusinessType, 'restaurante'>, Def
   },
 };
 
-/** Grupos de adicionais próprios do ramo (sem os de bebida, que são iguais em todos). */
-function ownTemplates(catalog: DefaultCatalog): DefaultCatalogAdditionalGroupTemplate[] {
-  return catalog.additionalGroupTemplates.filter((template) => template !== REFRIGERANTES_TEMPLATE && template !== BEBIDAS_TEMPLATE);
+/** Grupo de adicionais de um ramo pelo nome (o mesmo objeto, pra nascer igual nos dois ramos). */
+function templateOf(catalog: DefaultCatalog, name: string): DefaultCatalogAdditionalGroupTemplate {
+  const template = catalog.additionalGroupTemplates.find((item) => item.name === name);
+  if (!template) throw new Error(`Grupo "${name}" não existe no catálogo de origem`);
+  return template;
 }
 
-/** Troca o nome genérico "Adicionais" por um específico do ramo, pra não nascerem 3 grupos com o mesmo nome. */
-function renameGenericAdicionais(templates: DefaultCatalogAdditionalGroupTemplate[], newName: string): DefaultCatalogAdditionalGroupTemplate[] {
-  return templates.map((template) => (template.name === 'Adicionais' ? { ...template, name: newName } : template));
-}
-
-// Pedido explícito do usuário (27/11/2026) — 8º tipo, "Restaurante": soma o cardápio de pizzaria,
-// hamburgueria, pastelaria e lanches em geral (categoria própria de cada um), mais as categorias
-// padrão (Lanches/Bebidas/Sobremesas) uma vez só. "Lanches" próprio de lanches_gerais e o padrão se
-// juntam numa categoria só em `seedDefaultCatalog` (mesmo nome). Grupos de bebida entram uma vez; os
-// três "Adicionais" ganham nome próprio. Nenhum produto vincula "Adicionais" pelo nome, então o
-// renomear não quebra `linkedAdditionalGroupTemplateNames`.
+// specs/0325-catalogo-padrao-por-ramo REQ-6 — pedido do usuário (16/12/2026): "Restaurante" deixa de ser a soma de
+// pizzaria + hamburgueria + pastelaria + lanches (pedido de 27/11/2026) e vira comida de restaurante de bairro:
+// pratos executivos, porções, salgados, bebidas e sobremesas. Frango grelhado e filé de peixe reaproveitam as fotos
+// das marmitas equivalentes; os outros pratos e as porções nascem sem foto própria (imagem padrão da loja).
 const RESTAURANTE_CATALOG: DefaultCatalog = {
   categories: [
-    SINGLE_BUSINESS_CATALOGS.pizzaria.categories[0],
-    SINGLE_BUSINESS_CATALOGS.hamburgueria.categories[0],
-    SINGLE_BUSINESS_CATALOGS.pastelaria.categories[0],
-    SINGLE_BUSINESS_CATALOGS.lanches_gerais.categories[0],
+    {
+      categoryName: 'Pratos executivos',
+      products: [
+        { name: 'Frango grelhado', description: 'Filé de frango grelhado, arroz, feijão e salada.', price: 28, imageUrl: appImageUrl('frango-grelhado.webp') },
+        { name: 'Bife acebolado', description: 'Bife acebolado, arroz, feijão, batata frita e salada.', price: 32, imageUrl: appImageUrl('bife-acebolado.webp'), linkedAdditionalGroupTemplateNames: ['Ponto da carne'] },
+        { name: 'Filé de peixe', description: 'Filé de peixe grelhado, arroz, purê e salada.', price: 34, imageUrl: appImageUrl('file-de-peixe.webp') },
+        { name: 'Parmegiana de frango', description: 'Filé de frango à parmegiana, arroz e batata frita.', price: 36, imageUrl: appImageUrl('parmegiana-de-frango.webp') },
+        { name: 'Strogonoff de frango', description: 'Strogonoff de frango, arroz e batata palha.', price: 30, imageUrl: appImageUrl('strogonoff-de-frango.webp') },
+      ],
+    },
+    {
+      categoryName: 'Porções',
+      products: [
+        BATATA_FRITA,
+        { name: 'Calabresa acebolada', description: 'Calabresa fatiada e acebolada.', price: 32, imageUrl: appImageUrl('calabresa-acebolada.webp') },
+        { name: 'Frango a passarinho', description: 'Pedaços de frango fritos com alho.', price: 38, imageUrl: appImageUrl('frango-a-passarinho.webp') },
+        { name: 'Mandioca frita', description: 'Porção de mandioca frita.', price: 22, imageUrl: appImageUrl('mandioca-frita.webp') },
+      ],
+    },
     ...extraCategories(),
+    SUCO_NATURAL_CATEGORY,
   ],
   additionalGroupTemplates: [
-    ...ownTemplates(SINGLE_BUSINESS_CATALOGS.pizzaria),
-    ...renameGenericAdicionais(ownTemplates(SINGLE_BUSINESS_CATALOGS.hamburgueria), 'Adicionais do hambúrguer'),
-    ...renameGenericAdicionais(ownTemplates(SINGLE_BUSINESS_CATALOGS.pastelaria), 'Adicionais do pastel'),
-    ...renameGenericAdicionais(ownTemplates(SINGLE_BUSINESS_CATALOGS.lanches_gerais), 'Adicionais do lanche'),
+    templateOf(SINGLE_BUSINESS_CATALOGS.marmitaria, 'Acompanhamentos extra'),
+    templateOf(SINGLE_BUSINESS_CATALOGS.hamburgueria, 'Ponto da carne'),
     REFRIGERANTES_TEMPLATE,
     BEBIDAS_TEMPLATE,
   ],

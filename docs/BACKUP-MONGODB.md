@@ -10,7 +10,7 @@
 Instância EC2 de produção (`54.87.117.64`), usuário `ubuntu`, crontab:
 
 ```
-0 3 * * * /home/ubuntu/backup-mongo.sh >> /home/ubuntu/backup-mongo.log 2>&1
+0 6 * * * /home/ubuntu/backup-mongo.sh >> /home/ubuntu/backup-mongo.log 2>&1
 ```
 
 O cron aponta hoje pro arquivo solto `/home/ubuntu/backup-mongo.sh`, **fora** do clone do repo em
@@ -21,7 +21,11 @@ futura óbvia: trocar a linha do cron pra apontar direto pro clone
 (`/home/ubuntu/mobbs-delivery-bff/scripts/backup-mongo.sh`), eliminando esse passo manual — não
 feito agora pra não mexer em mais infra de produção do que o necessário nesta rodada.
 
-Todo dia às 3h (horário do servidor, UTC), `scripts/backup-mongo.sh`:
+Todo dia às 6h UTC (= **3h de Brasília**; o servidor está em UTC e o Brasil não tem horário de verão desde 2019),
+`scripts/backup-mongo.sh`:
+
+> Até 16/12/2026 rodava às 3h UTC (meia-noite de Brasília) — trocado (`specs/0327`) porque loja aberta depois da
+> meia-noite ficava com o movimento da noite dividido entre dois backups. 3h de Brasília pega a noite inteira.
 
 1. Roda `mongodump --db mobbs-delivery --archive --gzip` dentro do container
    `mobbs-delivery-bff-mongo-1` e envia o resultado direto pro S3 via stream
@@ -74,7 +78,7 @@ Servidor de hml (`ssh.hml.bsdelivery.com.br`, EC2 `i-06473977aa896c822`), usuár
 
 ```
 PATH=/usr/local/bin:/usr/bin:/bin
-0 3 * * * BACKUP_S3_DIR=s3://mobbs-delivery-images-hml/backups/mongodb/ /home/ubuntu/mobbs-delivery-bff/scripts/backup-mongo.sh >> /home/ubuntu/backup-mongo.log 2>&1
+0 6 * * * BACKUP_S3_DIR=s3://mobbs-delivery-images-hml/backups/mongodb/ /home/ubuntu/mobbs-delivery-bff/scripts/backup-mongo.sh >> /home/ubuntu/backup-mongo.log 2>&1
 ```
 
 - Usa o script do **clone** (`git pull` atualiza), com o destino em `BACKUP_S3_DIR`; sem a variável o script
@@ -83,7 +87,7 @@ PATH=/usr/local/bin:/usr/bin:/bin
 - Credencial: a instance role `mobbs-delivery-hml-ec2-role` (nenhuma chave gravada no servidor) — testado
   gravar/listar/ler/apagar em `backups/mongodb/`.
 - O bucket `mobbs-delivery-images-hml` tem o mesmo bloco `DenyPublicBackups` (backup sem login → 403; imagens → 200).
-- O servidor de hml costuma ficar **desligado**: o cron só roda nos dias em que ele está ligado às 3h UTC.
+- O servidor de hml costuma ficar **desligado**: o cron só roda nos dias em que ele está ligado às 6h UTC (3h de Brasília).
 - Teste de restore em 01/12/2026: backup `mobbs-delivery_2026-12-01_18-38-54.archive.gz` restaurado num `mongo:7`
   descartável — 60 coleções, 555 documentos (44 pedidos, 3 restaurantes), igual ao banco de hml no momento.
 
@@ -95,7 +99,7 @@ Depois de clonar/atualizar o repo em `/home/ubuntu/mobbs-delivery-bff` no servid
 chmod +x /home/ubuntu/mobbs-delivery-bff/scripts/backup-mongo.sh
 crontab -e
 # adicionar a linha:
-# 0 3 * * * /home/ubuntu/mobbs-delivery-bff/scripts/backup-mongo.sh >> /home/ubuntu/backup-mongo.log 2>&1
+# 0 6 * * * /home/ubuntu/mobbs-delivery-bff/scripts/backup-mongo.sh >> /home/ubuntu/backup-mongo.log 2>&1
 ```
 
 Rodar uma vez manualmente pra confirmar que não tem erro antes de confiar no cron:

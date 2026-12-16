@@ -4152,6 +4152,43 @@ describe('OrdersController', () => {
     });
   });
 
+  describe('specs/0238-painel-de-senhas', () => {
+    it.each(['dono', 'gerente'])('AC-10: %s acessa GET /restaurants/me/customer-display/orders', async (operatorRole) => {
+      const { routes } = setup();
+
+      await expect(
+        routes['GET /restaurants/me/customer-display/orders'][2]({ operatorRole, restaurantId: 'r-1' }, { json: jest.fn() }),
+      ).resolves.toBeUndefined();
+    });
+
+    it.each(['garcom', 'motoboy', 'cozinha', 'financeiro', undefined])('AC-10: %s não acessa o Painel de senhas (403)', async (operatorRole) => {
+      const { routes } = setup();
+
+      await expect(
+        routes['GET /restaurants/me/customer-display/orders'][2]({ operatorRole, restaurantId: 'r-1' }, { json: jest.fn() }),
+      ).rejects.toMatchObject({ statusCode: 403 });
+    });
+
+    it('REQ-2/REQ-9: devolve só retirada, com o primeiro nome do cliente e sem dados do pedido', async () => {
+      const changedAt = new Date().toISOString();
+      const orders = [
+        buildOrder({ id: 'o-pickup', orderType: 'pickup', status: 'emPreparo', customerId: 'customer-1', statusHistory: [{ status: 'confirmado', changedAt }] }),
+        buildOrder({ id: 'o-delivery', orderType: 'delivery', status: 'emPreparo', statusHistory: [{ status: 'confirmado', changedAt }] }),
+      ];
+      const { routes } = setup({
+        orderRepository: { findActiveByRestaurant: jest.fn().mockResolvedValue(orders) },
+        customerRepository: { findManyByIds: jest.fn().mockResolvedValue([{ id: 'customer-1', name: 'Ana Maria Lima', phone: '85984224877' }]) },
+      });
+      const json = jest.fn();
+
+      await runOperatorChain(routes['GET /restaurants/me/customer-display/orders'], { restaurantId: 'r-1' }, { json });
+
+      expect(json).toHaveBeenCalledWith(200, [
+        { id: 'o-pickup', orderNumber: expect.any(Number), displayName: 'Ana', column: 'preparing', confirmedAt: changedAt },
+      ]);
+    });
+  });
+
   describe('specs/0187-kds-cozinha', () => {
     it('AC-1: cozinha é aceito por GET /restaurants/me/kitchen/orders e .../kitchen/stations, mas rejeitado (403) em rotas fora do KDS', async () => {
       const { routes } = setup();

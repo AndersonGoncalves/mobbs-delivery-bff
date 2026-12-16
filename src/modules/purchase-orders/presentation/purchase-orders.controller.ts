@@ -12,9 +12,14 @@ import { IRawMaterialRepository } from '../../raw-materials/domain/repositories/
 import { ISupplierRepository } from '../../suppliers/domain/repositories/supplier.repository.interface';
 import { IPurchaseOrderRepository } from '../domain/repositories/purchase-order.repository.interface';
 import { IReceivePurchaseOrderService } from '../domain/services/i-receive-purchase-order.service';
+import { recordAudit } from '../../audit-log/domain/audit-recorder';
 import { purchaseOrderListQuerySchema, savePurchaseOrderSchema } from './purchase-order.schemas';
 
 type AsyncHandler = (req: Request, res: Response) => Promise<void>;
+
+const moneyFormatter = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+const money = (value: number) => moneyFormatter.format(value);
+const itemsLabel = (count: number) => `${count} ${count === 1 ? 'item' : 'itens'}`;
 
 /**
  * specs/0015-estoque-compras REQ-2/REQ-3/REQ-7 — pedidos de compra do restaurante do operador
@@ -70,6 +75,14 @@ export class PurchaseOrdersController extends BaseRouter {
       const { supplierId, items } = parseBody(savePurchaseOrderSchema, req.body);
       await this.assertItemsTrackStock(req.restaurantId!, items);
       const order = await this.purchaseOrderRepository.create(req.restaurantId!, supplierId, items);
+      // specs/0322 REQ-6 — pedido de compra (criar, editar, receber) aparece na Auditoria.
+      const supplierName = await this.supplierName(supplierId);
+      recordAudit(req, {
+        area: 'financeiro',
+        action: 'purchase_order.created',
+        description: `Criou um pedido de compra para "${supplierName}" (${itemsLabel(items.length)}, ${money(order.totalValue)})`,
+        target: { type: 'purchase_order', id: order.id, label: supplierName },
+      });
       res.json(201, order);
     });
 
@@ -79,6 +92,13 @@ export class PurchaseOrdersController extends BaseRouter {
       ...authenticated,
       async (req: Request, res: Response) => {
         const order = await this.receivePurchaseOrderService.receive(req.params.id, req.restaurantId!);
+        const supplierName = await this.supplierName(order.supplierId);
+        recordAudit(req, {
+          area: 'financeiro',
+          action: 'purchase_order.received',
+          description: `Recebeu o pedido de compra de "${supplierName}" (${money(order.totalValue)}); o estoque foi somado`,
+          target: { type: 'purchase_order', id: order.id, label: supplierName },
+        });
         res.json(200, order);
       },
     );
@@ -100,8 +120,37 @@ export class PurchaseOrdersController extends BaseRouter {
       if (!updated) {
         throw new ConflictError('Pedido de compra já foi recebido, não pode mais ser editado');
       }
+      const supplierName = await this.supplierName(updated.supplierId);
+      const changes = [];
+      if (existing.supplierId !== updated.supplierId) {
+        changes.push({ field: 'supplierId', label: 'Fornecedor', from: await this.supplierName(existing.supplierId), to: supplierName });
+      }
+      if (existing.items.length !== updated.items.length) {
+        changes.push({ field: 'items', label: 'Itens', from: itemsLabel(existing.items.length), to: itemsLabel(updated.items.length) });
+      }
+      if (existing.totalValue !== updated.totalValue) {
+        changes.push({ field: 'totalValue', label: 'Total', from: money(existing.totalValue), to: money(updated.totalValue) });
+      }
+      recordAudit(req, {
+        area: 'financeiro',
+        action: 'purchase_order.updated',
+        description: `Editou o pedido de compra de "${supplierName}"`,
+        target: { type: 'purchase_order', id: updated.id, label: supplierName },
+        changes,
+        onlyIfChanged: true,
+      });
       res.json(200, updated);
     });
+  }
+
+  private async supplierName(supplierId: string): Promise<string> {
+    // Só para o texto da Auditoria: falhar aqui nunca derruba a ação principal.
+    try {
+      const supplier = await this.supplierRepository.findById(supplierId);
+      return supplier?.name ?? 'fornecedor';
+    } catch {
+      return 'fornecedor';
+    }
   }
 
   /** Compra só faz sentido pra item que controla estoque: o recebimento não somaria saldo em nenhum outro caso. */
