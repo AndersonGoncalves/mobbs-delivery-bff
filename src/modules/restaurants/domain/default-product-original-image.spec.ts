@@ -18,8 +18,9 @@ describe('default-product-original-image', () => {
     expect(findDefaultCatalogImageUrl('acai_sorveteria', 'Coxinha de frango')).toContain('app-imagens/coxinha-frango.jpeg');
   });
 
-  it('produto do catálogo sem foto, nome desconhecido ou ramo desconhecido: sem original', () => {
-    expect(findDefaultCatalogImageUrl('comida_japonesa', 'Hot Roll')).toBeUndefined();
+  // specs/0325 REQ-8 — o Hot Roll (antigo exemplo de produto sem foto) ganhou foto; hoje todo produto do padrão tem.
+  it('nome desconhecido ou ramo desconhecido: sem original', () => {
+    expect(findDefaultCatalogImageUrl('comida_japonesa', 'Hot Roll')).toContain('app-imagens/hot-roll.webp');
     expect(findDefaultCatalogImageUrl('pizzaria', 'Pizza da casa')).toBeUndefined();
     expect(findDefaultCatalogImageUrl(undefined, 'Pizza Mussarela')).toBeUndefined();
     expect(findDefaultCatalogImageUrl('loja_x', 'Pizza Mussarela')).toBeUndefined();

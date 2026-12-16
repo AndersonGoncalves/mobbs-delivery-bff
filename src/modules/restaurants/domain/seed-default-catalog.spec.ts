@@ -109,7 +109,7 @@ describe('seedDefaultCatalog', () => {
     ]);
   });
 
-  it('specs/0266 AC-1: combinados, temaki e yakisoba da Comida japonesa têm foto própria; Hot Roll ainda sem', () => {
+  it('specs/0266 AC-1: combinados, temaki e yakisoba da Comida japonesa têm foto própria (Hot Roll desde specs/0325 REQ-8)', () => {
     const combinados = DEFAULT_CATALOGS_BY_BUSINESS_TYPE.comida_japonesa.categories.find((category) => category.categoryName === 'Combinados')!.products;
 
     expect(combinados.map((product) => [product.name, product.imageUrl?.split('app-imagens/')[1]])).toEqual([
@@ -117,7 +117,7 @@ describe('seedDefaultCatalog', () => {
       ['Combinado 20 peças', 'combinado-20-pecas.webp'],
       ['Temaki Salmão', 'temaki-salmao.webp'],
       ['Yakisoba', 'yakisoba.webp'],
-      ['Hot Roll', undefined],
+      ['Hot Roll', 'hot-roll.webp'],
     ]);
   });
 
@@ -130,46 +130,89 @@ describe('seedDefaultCatalog', () => {
     expect(sobrecoxa).toEqual(expect.objectContaining({ description: 'Arroz, feijão, macarrão e 2 sobrecoxas de frango.', price: 20 }));
   });
 
-  // specs/0047-ajustes-diversos-onboarding-estoque-pagamento REQ-11 — "Lanche" virou "Lanches"
-  // (ajuste manual do usuário, fora desta spec, mas replicado aqui pra bater com o código real).
-  // "restaurante" soma 4 ramos (várias categorias próprias) — ordem coberta no describe dele, no fim.
-  // specs/0249 S19 — Açaí/Sorveteria saiu daqui (sem "Lanches", com "Sorvetes"); coberto no describe dele, no fim.
-  it.each(BUSINESS_TYPES.filter((type) => type !== 'restaurante' && type !== 'acai_sorveteria'))('AC-11: tipo "%s" tem as categorias na ordem [própria, Lanches, Bebidas, Sobremesas]', (businessType) => {
-    const categoryNames = DEFAULT_CATALOGS_BY_BUSINESS_TYPE[businessType].categories.map((category) => category.categoryName);
+  // specs/0325-catalogo-padrao-por-ramo REQ-1/REQ-2/REQ-3 — substitui o antigo AC-11 "[própria, Lanches, Bebidas,
+  // Sobremesas] em todo ramo": os salgados comuns (Lanches) só entram em pastelaria, lanches em geral e restaurante;
+  // o açaí não traz sobremesas. Lista de categorias já juntando as de mesmo nome, como o seed faz.
+  const mergedCategoryNames = (businessType: (typeof BUSINESS_TYPES)[number]) => [
+    ...new Set(DEFAULT_CATALOGS_BY_BUSINESS_TYPE[businessType].categories.map((category) => category.categoryName)),
+  ];
 
-    expect(categoryNames).toHaveLength(4);
-    expect(categoryNames.slice(1)).toEqual(['Lanches', 'Bebidas', 'Sobremesas']);
+  it.each([
+    ['pizzaria', ['Pizzas', 'Lanches', 'Bebidas', 'Sobremesas']],
+    ['hamburgueria', ['Hambúrgueres', 'Porções', 'Bebidas', 'Sobremesas']],
+    ['pastelaria', ['Pastéis', 'Lanches', 'Bebidas', 'Sobremesas']],
+    ['comida_japonesa', ['Combinados', 'Bebidas', 'Sobremesas']],
+    ['acai_sorveteria', ['Açaí', 'Sorvetes', 'Bebidas']],
+    ['lanches_gerais', ['Lanches', 'Bebidas', 'Sobremesas']],
+    ['marmitaria', ['Marmitas', 'Bebidas', 'Sobremesas']],
+    ['restaurante', ['Pratos executivos', 'Porções', 'Lanches', 'Bebidas', 'Sobremesas']],
+  ] as const)('specs/0325 AC-1: tipo "%s" nasce com as categorias %j', (businessType, expected) => {
+    expect(mergedCategoryNames(businessType)).toEqual(expected);
   });
 
-  // Checagem por posição (não por nome): pro tipo "lanches_gerais", a categoria própria (posição
-  // 0) já se chama "Lanches" — desde que "Lanche" virou "Lanches" (ajuste manual do usuário), esse
-  // tipo específico fica com 2 categorias de nome igual (achado real, sinalizado à parte). Por
-  // posição continua correto: `extraCategories()` sempre entra em [1]="Lanches" (extra, vazia),
-  // [2]="Bebidas" (com produtos, REQ-17), [3]="Sobremesas" (vazia) — não depende do nome bater.
-  it('AC-11: as categorias extras "Lanches" e "Sobremesas" trazem os produtos básicos, em todos os tipos', () => {
+  it('specs/0325 AC-1: salgados comuns só em pizzaria, pastelaria, lanches em geral e restaurante', () => {
     for (const businessType of BUSINESS_TYPES) {
-      const categories = DEFAULT_CATALOGS_BY_BUSINESS_TYPE[businessType].categories;
-      // `lanches_gerais` tem uma categoria "Lanches" própria além da padrão; as duas somam os produtos.
-      const productsOf = (categoryName: string) =>
-        categories.filter((category) => category.categoryName === categoryName).flatMap((category) => category.products.map((product) => product.name));
-      // specs/0249 S19 — Açaí/Sorveteria não traz mais "Lanches".
-      if (businessType !== 'acai_sorveteria') {
-        expect(productsOf('Lanches')).toEqual(expect.arrayContaining(['Coxinha de frango', 'Risole de carne']));
-      }
-      expect(productsOf('Sobremesas')).toEqual(expect.arrayContaining(['Pudim de leite']));
+      const names = allProducts(businessType).map((product) => product.name);
+      const expected = ['pizzaria', 'pastelaria', 'lanches_gerais', 'restaurante'].includes(businessType);
+      expect([businessType, names.includes('Coxinha de frango')]).toEqual([businessType, expected]);
     }
   });
 
-  it('AC-20: ao cadastrar "lanches_gerais" não cria duas categorias "Lanches" nem duplica a "Coxinha" já existente', async () => {
+  it('specs/0325 AC-2: açaí sem sobremesas comuns (nem salgados)', () => {
+    const names = allProducts('acai_sorveteria').map((product) => product.name);
+    expect(names).not.toContain('Pudim de leite');
+    expect(names).not.toContain('Coxinha de frango');
+  });
+
+  it('specs/0325 AC-3: lanches em geral sem "Coxinha" repetida e com o Suco Natural no fim de Bebidas', async () => {
     const deps = buildDeps();
 
     await seedDefaultCatalog('r-1', 'lanches_gerais', deps);
 
     const categoryNames = (deps.menuCategoryRepository.create as jest.Mock).mock.calls.map((call) => call[1]);
-    expect(categoryNames.filter((name) => name === 'Lanches')).toHaveLength(1);
-    const productNames = (deps.productRepository.create as jest.Mock).mock.calls.map((call) => call[1].name);
-    expect(productNames.filter((name) => name === 'Coxinha')).toHaveLength(1);
-    expect(productNames.filter((name) => name === 'Coxinha de frango')).toHaveLength(1);
+    expect(categoryNames).toEqual(['Lanches', 'Bebidas', 'Sobremesas']);
+    const created = (deps.productRepository.create as jest.Mock).mock.calls.map((call) => ({ name: call[1].name, menuCategoryId: call[1].menuCategoryId }));
+    expect(created.filter((product) => product.name === 'Coxinha')).toHaveLength(0);
+    expect(created.filter((product) => product.name === 'Coxinha de frango')).toHaveLength(1);
+    // specs/0325 AC-7
+    expect(created.filter((product) => product.name === 'Salgado Assado')).toHaveLength(0);
+    const bebidas = created.filter((product) => product.menuCategoryId === 'c-Bebidas').map((product) => product.name);
+    expect(bebidas).toHaveLength(13);
+    expect(bebidas[12]).toBe('Suco Natural');
+  });
+
+  it('specs/0325 AC-8: os 11 produtos que estavam sem foto têm a sua em app-imagens/, e nenhum produto do padrão fica sem foto', () => {
+    const expected: Record<string, string> = {
+      'Batata frita': 'batata-frita.webp',
+      'Bife acebolado': 'bife-acebolado.webp',
+      'Parmegiana de frango': 'parmegiana-de-frango.webp',
+      'Strogonoff de frango': 'strogonoff-de-frango.webp',
+      'Calabresa acebolada': 'calabresa-acebolada.webp',
+      'Frango a passarinho': 'frango-a-passarinho.webp',
+      'Mandioca frita': 'mandioca-frita.webp',
+      'Hot Roll': 'hot-roll.webp',
+      'Misto Quente': 'misto-quente.webp',
+      Bauru: 'bauru.webp',
+      'Suco Natural': 'suco-natural.webp',
+    };
+    const products = Object.values(DEFAULT_CATALOGS_BY_BUSINESS_TYPE).flatMap((catalog) => catalog.categories.flatMap((category) => category.products));
+
+    expect(products.filter((product) => !product.imageUrl).map((product) => product.name)).toEqual([]);
+    for (const [name, file] of Object.entries(expected)) {
+      const found = products.filter((product) => product.name === name);
+      expect(found.length).toBeGreaterThan(0);
+      found.forEach((product) => expect(product.imageUrl).toContain(`app-imagens/${file}`));
+    }
+  });
+
+  it('specs/0325 AC-4: molhos da comida japonesa são Shoyu, Tarê, Wasabi e Gengibre', () => {
+    const molhos = DEFAULT_CATALOGS_BY_BUSINESS_TYPE.comida_japonesa.additionalGroupTemplates.find((template) => template.name === 'Molhos')!;
+    expect(molhos.options.map((option) => option.name)).toEqual(['Shoyu', 'Tarê', 'Wasabi', 'Gengibre']);
+  });
+
+  it('specs/0325 AC-5: hamburgueria traz a porção de Batata frita', () => {
+    const porcoes = DEFAULT_CATALOGS_BY_BUSINESS_TYPE.hamburgueria.categories.find((category) => category.categoryName === 'Porções')!;
+    expect(porcoes.products).toEqual([expect.objectContaining({ name: 'Batata frita', price: 18 })]);
   });
 
   // specs/0049-catalogo-padrao-bebidas-reais REQ-17.
@@ -306,67 +349,52 @@ describe('seedDefaultCatalog', () => {
     }
   });
 
-  // Pedido explícito do usuário (27/11/2026) — 8º tipo "restaurante" = pizzaria + hamburgueria +
-  // pastelaria + lanches em geral, sem categoria/grupo repetido.
-  describe('tipo "restaurante"', () => {
-    const ownProductsOf = (businessType: (typeof BUSINESS_TYPES)[number]) =>
-      DEFAULT_CATALOGS_BY_BUSINESS_TYPE[businessType].categories[0].products.map((product) => product.name);
+  // specs/0325 REQ-6 — "Restaurante" reformulado (16/12/2026): pratos executivos, porções, salgados, bebidas e
+  // sobremesas (antes era a soma de pizzaria + hamburgueria + pastelaria + lanches, pedido de 27/11/2026).
+  describe('specs/0325 AC-6: tipo "restaurante"', () => {
+    const catalog = DEFAULT_CATALOGS_BY_BUSINESS_TYPE.restaurante;
+    const productsOf = (categoryName: string) =>
+      catalog.categories.filter((category) => category.categoryName === categoryName).flatMap((category) => category.products.map((product) => product.name));
 
-    it('cria as categorias próprias dos 4 ramos + as padrão, cada uma uma vez só', async () => {
+    it('cria cada categoria uma vez só, na ordem [Pratos executivos, Porções, Lanches, Bebidas, Sobremesas]', async () => {
       const deps = buildDeps();
 
       await seedDefaultCatalog('r-1', 'restaurante', deps);
 
       const categoryNames = (deps.menuCategoryRepository.create as jest.Mock).mock.calls.map((call) => call[1]);
-      expect(categoryNames).toEqual(['Pizzas', 'Hambúrgueres', 'Pastéis', 'Lanches', 'Bebidas', 'Sobremesas']);
+      expect(categoryNames).toEqual(['Pratos executivos', 'Porções', 'Lanches', 'Bebidas', 'Sobremesas']);
     });
 
-    it('traz todos os produtos de pizzaria, hamburgueria, pastelaria e lanches em geral, sem repetir', async () => {
-      const deps = buildDeps();
-
-      await seedDefaultCatalog('r-1', 'restaurante', deps);
-
-      const productNames: string[] = (deps.productRepository.create as jest.Mock).mock.calls.map((call) => call[1].name);
-      for (const businessType of ['pizzaria', 'hamburgueria', 'pastelaria', 'lanches_gerais'] as const) {
-        expect(productNames).toEqual(expect.arrayContaining(ownProductsOf(businessType)));
-      }
-      expect(productNames).toEqual(expect.arrayContaining(['Coxinha de frango', 'Pudim de leite', 'Coca-Cola 1 litro']));
-      expect(new Set(productNames).size).toBe(productNames.length);
+    it('traz os pratos executivos e as porções sugeridos, sem pizza, hambúrguer ou pastel', () => {
+      expect(productsOf('Pratos executivos')).toEqual(['Frango grelhado', 'Bife acebolado', 'Filé de peixe', 'Parmegiana de frango', 'Strogonoff de frango']);
+      expect(productsOf('Porções')).toEqual(['Batata frita', 'Calabresa acebolada', 'Frango a passarinho', 'Mandioca frita']);
+      expect(productsOf('Bebidas')).toContain('Suco Natural');
+      const all = allProducts('restaurante').map((name) => name.name);
+      expect(all.some((name) => /^Pizza|^X-|^Pastel/.test(name))).toBe(false);
+      expect(new Set(all).size).toBe(all.length);
     });
 
-    it('grupos de adicionais sem nome repetido: bebidas uma vez, "Adicionais" com nome de cada ramo', async () => {
-      const deps = buildDeps();
-
-      await seedDefaultCatalog('r-1', 'restaurante', deps);
-
-      const templateNames: string[] = (deps.additionalGroupTemplateRepository.create as jest.Mock).mock.calls.map((call) => call[1].name);
-      expect(new Set(templateNames).size).toBe(templateNames.length);
-      expect(templateNames).toEqual(
-        expect.arrayContaining(['Tamanho', 'Bordas', 'Sabores da Pizza', 'Ponto da carne', 'Adicionais do hambúrguer', 'Adicionais do pastel', 'Adicionais do lanche', 'Refri?', 'Bebidas?']),
-      );
-      expect(templateNames).not.toContain('Adicionais');
+    // specs/0325 REQ-9 — foto própria (prato servido), não mais a foto da marmita.
+    it('frango grelhado e filé de peixe têm foto própria de prato, não a da marmita', () => {
+      const products = catalog.categories.flatMap((category) => category.products);
+      expect(products.find((product) => product.name === 'Frango grelhado')?.imageUrl).toContain('app-imagens/frango-grelhado.webp');
+      expect(products.find((product) => product.name === 'Filé de peixe')?.imageUrl).toContain('app-imagens/file-de-peixe.webp');
     });
 
-    it('"Pizza grande 2 sabores" continua vinculada a Bordas + Sabores da Pizza + Refri?', async () => {
+    it('grupos "Acompanhamentos extra", "Ponto da carne" e os de bebida, sem nome repetido', () => {
+      const names = catalog.additionalGroupTemplates.map((template) => template.name);
+      expect(names).toEqual(['Acompanhamentos extra', 'Ponto da carne', 'Refri?', 'Bebidas?']);
+    });
+
+    it('"Bife acebolado" nasce ligado ao "Ponto da carne"', async () => {
       const deps = buildDeps();
 
       await seedDefaultCatalog('r-1', 'restaurante', deps);
 
       expect(deps.productRepository.update).toHaveBeenCalledWith(
-        'p-Pizza grande 2 sabores + Refri 1L grátis',
-        expect.objectContaining({
-          additionalGroups: expect.arrayContaining([
-            expect.objectContaining({ templateId: 'agt-Bordas' }),
-            expect.objectContaining({ templateId: 'agt-Sabores da Pizza' }),
-            expect.objectContaining({ templateId: 'agt-Refri?' }),
-          ]),
-        }),
+        'p-Bife acebolado',
+        expect.objectContaining({ additionalGroups: [expect.objectContaining({ templateId: 'agt-Ponto da carne' })] }),
       );
-    });
-
-    it('não altera o catálogo dos ramos originais (o "Adicionais" da hamburgueria continua com esse nome)', () => {
-      const names = DEFAULT_CATALOGS_BY_BUSINESS_TYPE.hamburgueria.additionalGroupTemplates.map((template) => template.name);
-      expect(names).toContain('Adicionais');
     });
   });
 
@@ -397,8 +425,9 @@ describe('seedDefaultCatalog', () => {
     const catalog = DEFAULT_CATALOGS_BY_BUSINESS_TYPE.acai_sorveteria;
     const template = (name: string) => catalog.additionalGroupTemplates.find((item) => item.name === name)!;
 
-    it('categorias [Açaí, Sorvetes, Bebidas, Sobremesas], sem "Lanches" (coxinha etc.)', () => {
-      expect(catalog.categories.map((category) => category.categoryName)).toEqual(['Açaí', 'Sorvetes', 'Bebidas', 'Sobremesas']);
+    // specs/0325 REQ-2 — sem "Sobremesas" também.
+    it('categorias [Açaí, Sorvetes, Bebidas], sem "Lanches" (coxinha etc.)', () => {
+      expect(catalog.categories.map((category) => category.categoryName)).toEqual(['Açaí', 'Sorvetes', 'Bebidas']);
       const names = catalog.categories.flatMap((category) => category.products.map((product) => product.name));
       expect(names).not.toContain('Coxinha de frango');
     });

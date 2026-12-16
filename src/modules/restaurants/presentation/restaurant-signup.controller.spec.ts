@@ -290,7 +290,8 @@ describe('RestaurantSignupController', () => {
         showHighlights: false,
         showBanners: false,
         allowCustomerCancelOrder: false,
-        productImageOnRight: false,
+        // specs/0326 AC-1
+        productImageOnRight: true,
         deliveryFeeMode: 'free',
         deliveryFeeCents: 0,
       }),
@@ -302,18 +303,28 @@ describe('RestaurantSignupController', () => {
   // Pedido explícito do usuário (11/11/2026) — restaurante nasce com a identidade visual padrão
   // da plataforma (App do cliente), em vez de primaryColor/onPrimaryColor ausentes e fundo
   // colorido (defaults do schema), até o dono configurar de verdade na retaguarda.
-  it('restaurante novo nasce com primaryColor/onPrimaryColor/useWhiteBackground da identidade visual padrão', async () => {
+  // specs/0324-cor-primaria-por-ramo AC-1 — a cor primária agora é a do ramo escolhido.
+  it.each([
+    ['pizzaria', '#EB0031'],
+    ['comida_japonesa', '#EB0031'],
+    ['acai_sorveteria', '#7B1FA2'],
+    ['hamburgueria', '#F57C00'],
+    ['marmitaria', '#5D4037'],
+    ['restaurante', '#5D4037'],
+    ['pastelaria', '#3E44E8'],
+    ['lanches_gerais', '#3E44E8'],
+  ])('specs/0324 AC-1: ramo %s nasce com primaryColor %s, texto branco e fundo branco', async (businessType, primaryColor) => {
     const { restaurantRepository, routes } = setup();
 
     await runAuthenticatedChain(
       routes['POST /restaurants/signup'],
-      { body: { name: 'Pizzaria do João', ownerName: 'João da Silva', whatsapp: '11999999999', businessType: 'pizzaria' }, user: { email: 'joao@exemplo.com' } },
+      { body: { name: 'Loja do João', ownerName: 'João da Silva', whatsapp: '11999999999', businessType }, user: { email: 'joao@exemplo.com' } },
       { json: jest.fn() },
     );
 
     expect(restaurantRepository.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        primaryColor: '#3E44E8',
+        primaryColor,
         onPrimaryColor: '#FFFFFF',
         useWhiteBackground: true,
       }),
