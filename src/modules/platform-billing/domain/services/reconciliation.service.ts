@@ -73,6 +73,8 @@ export class ReconciliationService {
             for (const observer of this.deps.observers) await observer.onObligationPaid(obligation);
           }
           await this.deps.obligationRepository.markPartiallyRefunded(obligation.id, refundedCents);
+          // specs/0309 REQ-15(b) — a comissão pendente do revendedor passa a valer sobre o que ficou pago.
+          for (const observer of this.deps.observers) await observer.onObligationPartiallyRefunded?.(obligation, refundedCents);
           console.warn(`[platform-billing] estorno parcial de R$ ${(refundedCents / 100).toFixed(2)} na obrigação ${obligation.id} — aguardando decisão da plataforma`);
         }
         return;

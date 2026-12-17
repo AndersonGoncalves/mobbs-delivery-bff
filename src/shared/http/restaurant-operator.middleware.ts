@@ -8,8 +8,10 @@ import { IRestaurant } from '../../modules/restaurants/domain/entities/restauran
 import { BillingBlockedError } from './billing-blocked.error';
 import { OperatorRemovedError } from './operator-removed.error';
 import {
+  buildResellerSupportOperator,
   buildSupportOperator,
   isSupportEmail,
+  type ResellerSupportAccess,
   SUPPORT_RESTAURANT_HEADER,
   SupportRestaurantRequiredError,
 } from './support-access';
@@ -49,6 +51,8 @@ export function buildRestaurantOperatorMiddleware(
   restaurantRepository?: { findById(id: string): Promise<IRestaurant | null> },
   // specs/0254 — e-mails de suporte (`SUPPORT_EMAILS`): entram em qualquer restaurante, escolhido pelo cabeçalho.
   support?: { emails: string[]; restaurantRepository: { findById(id: string): Promise<IRestaurant | null> } },
+  // specs/0309 REQ-21 — revendedor que faz o suporte do restaurante (cabeçalho X-Restaurant-Id), papel Gerente.
+  resellerSupport?: ResellerSupportAccess,
 ) {
   return async function restaurantOperatorMiddleware(req: Request): Promise<void> {
     const email = req.user?.email;
@@ -64,8 +68,27 @@ export function buildRestaurantOperatorMiddleware(
       applyOperator(req, buildSupportOperator(restaurant.id, email));
       return;
     }
+    // specs/0309 REQ-21 — com o cabeçalho de restaurante, um revendedor com vínculo ativo ali entra como Gerente.
+    // Checado a cada requisição: encerrar o vínculo corta o acesso na hora (AC-13). Diferente do suporte da
+    // plataforma, respeita o bloqueio por cobrança (quem resolve cobrança é a plataforma).
+    const headerValue = resellerSupport ? req.headers?.[SUPPORT_RESTAURANT_HEADER] : undefined;
+    const requestedRestaurantId = (Array.isArray(headerValue) ? headerValue[0] : headerValue)?.trim();
+    if (resellerSupport && requestedRestaurantId) {
+      const access = await resellerSupport.resolve(email, requestedRestaurantId);
+      if (access) {
+        if (restaurantRepository) {
+          const restaurant = await restaurantRepository.findById(requestedRestaurantId);
+          if (restaurant && isBillingBlocked(restaurant.billing)) throw new BillingBlockedError();
+        }
+        applyOperator(req, buildResellerSupportOperator(requestedRestaurantId, email, access.resellerId, access.resellerName));
+        return;
+      }
+    }
     const operator = await repository.findActiveOperatorByEmail(email);
     if (!operator) {
+      // specs/0309 REQ-21 — revendedor (sem loja própria) sem restaurante escolhido, ou com um sem vínculo ativo:
+      // a retaguarda volta para a escolha "Seus clientes".
+      if (resellerSupport && (await resellerSupport.listRestaurantIds(email)).length > 0) throw new SupportRestaurantRequiredError();
       // specs/0249 S52 — já teve vínculo (removido/desativado) -> erro próprio, com `code: 'operator_removed'`;
       // e-mail que nunca foi operador segue com o 403 genérico de sempre.
       const previous = await repository.findByEmail(email);

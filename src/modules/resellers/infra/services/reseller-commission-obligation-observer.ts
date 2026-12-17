@@ -18,4 +18,8 @@ export class ResellerCommissionObligationObserver implements IObligationPaymentO
   onObligationRefunded(obligation: ISubscriptionObligation): Promise<void> {
     return this.service.onObligationRefunded(obligation);
   }
+
+  onObligationPartiallyRefunded(obligation: ISubscriptionObligation, refundedCents: number): Promise<void> {
+    return this.service.onObligationPartiallyRefunded(obligation, refundedCents);
+  }
 }

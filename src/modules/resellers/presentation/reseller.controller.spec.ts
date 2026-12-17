@@ -8,6 +8,9 @@ import { IResellerRepository } from '../domain/repositories/reseller.repository.
 import { IResellerProspectRepository } from '../domain/repositories/reseller-prospect.repository.interface';
 import { IResellerClientRepository } from '../domain/repositories/reseller-client.repository.interface';
 import { IResellerCommissionRepository } from '../domain/repositories/reseller-commission.repository.interface';
+import type { IResellerSupportAgreementRepository } from '../domain/repositories/reseller-support-agreement.repository.interface';
+import { ResellerSupportService } from '../domain/services/reseller-support.service';
+import type { IResellerCommission } from '../domain/entities/reseller-commission.entity';
 import { ResellerController } from './reseller.controller';
 
 type RouteHandler = (req: Request, res: Response) => Promise<void>;
@@ -50,6 +53,7 @@ describe('ResellerController (specs/0189-painel-revenda)', () => {
     client?: Partial<IResellerClientRepository>;
     restaurant?: Partial<IRestaurantRepository>;
     commission?: Partial<IResellerCommissionRepository>;
+    supportAgreement?: Partial<IResellerSupportAgreementRepository>;
   } = {}) {
     const resellerRepository = {
       findById: jest.fn().mockResolvedValue(buildReseller()),
@@ -83,9 +87,26 @@ describe('ResellerController (specs/0189-painel-revenda)', () => {
       listByReseller: jest.fn().mockResolvedValue([]),
       ...overrides.commission,
     } as unknown as IResellerCommissionRepository;
+    // specs/0309 — vínculos de suporte e auditoria.
+    const supportAgreementRepository = {
+      listActiveByReseller: jest.fn().mockResolvedValue([]),
+      listByReseller: jest.fn().mockResolvedValue([]),
+      ...overrides.supportAgreement,
+    } as unknown as IResellerSupportAgreementRepository;
+    const auditRepository = { create: jest.fn().mockImplementation(async (input) => ({ id: 'ev-1', ...input })), listByReseller: jest.fn() };
+    const supportService = new ResellerSupportService({
+      resellerRepository,
+      resellerClientRepository: clientRepository,
+      supportAgreementRepository,
+      programSettingsRepository: { get: async () => ({ supportRateBps: 4000 }), update: async (s) => s },
+      auditRepository,
+    });
     const { application, routes } = buildFakeApplication();
-    new ResellerController(resellerRepository, prospectRepository, clientRepository, restaurantRepository, commissionRepository, jest.fn()).initializeRoutes(application);
-    return { resellerRepository, prospectRepository, clientRepository, restaurantRepository, commissionRepository, routes };
+    new ResellerController(
+      resellerRepository, prospectRepository, clientRepository, restaurantRepository, commissionRepository, jest.fn(),
+      supportAgreementRepository, supportService,
+    ).initializeRoutes(application);
+    return { resellerRepository, prospectRepository, clientRepository, restaurantRepository, commissionRepository, routes, auditRepository };
   }
 
   // Ajuste explícito do usuário (02/11/2026) — autocadastro público (`/revenda/cadastro`): só
@@ -291,5 +312,103 @@ describe('ResellerController (specs/0189-painel-revenda)', () => {
     await runChain(routes['GET /reseller/me/clients'], { resellerId: 'reseller-1' }, { json });
 
     expect(json).toHaveBeenCalledWith(200, [expect.objectContaining({ restaurantId: 'r-1', restaurantName: 'Pizzaria do João', origin: 'link' })]);
+  });
+
+  // ---------------- specs/0309 — suporte pelo revendedor ----------------
+  const req = { resellerId: 'reseller-1' } as unknown as Partial<Request>;
+
+  it('specs/0309 AC-1: cadastra o contato de suporte (WhatsApp, horário) e audita a mudança', async () => {
+    const updateSupportContact = jest.fn().mockImplementation(async (_id, supportContact) => buildReseller({ supportContact }));
+    const { routes, auditRepository } = setup({ reseller: { updateSupportContact } });
+    const json = jest.fn();
+
+    await runChain(routes['PATCH /reseller/me/support-contact'], { ...req, body: { whatsapp: '11988887777', email: '', businessHours: 'Seg a sex, 9h às 18h' } }, { json });
+
+    expect(updateSupportContact).toHaveBeenCalledWith('reseller-1', { whatsapp: '11988887777', email: undefined, businessHours: 'Seg a sex, 9h às 18h' });
+    expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ supportContact: expect.objectContaining({ whatsapp: '11988887777' }) }));
+    expect(auditRepository.create).toHaveBeenCalledWith(expect.objectContaining({ action: 'support_contact_changed', actor: { kind: 'reseller', email: 'ana@revenda.com' } }));
+  });
+
+  it('specs/0309 AC-1: WhatsApp sem DDD é recusado', async () => {
+    const { routes } = setup();
+    await expect(runChain(routes['PATCH /reseller/me/support-contact'], { ...req, body: { whatsapp: '988887777', businessHours: 'x' } }, { json: jest.fn() }))
+      .rejects.toMatchObject({ statusCode: 400 });
+  });
+
+  it('specs/0309 AC-1: aceite do aditivo exige accepted: true e a versão atual; grava data e versão', async () => {
+    const acceptSupportAddendum = jest.fn().mockImplementation(async (_id, at, version) => buildReseller({ supportAddendumAcceptedAt: at, supportAddendumVersion: version }));
+    const { routes } = setup({ reseller: { acceptSupportAddendum } });
+
+    await expect(runChain(routes['POST /reseller/me/support-addendum'], { ...req, body: { accepted: false, version: '2026-12-v1' } }, { json: jest.fn() }))
+      .rejects.toMatchObject({ statusCode: 400 });
+    await expect(runChain(routes['POST /reseller/me/support-addendum'], { ...req, body: { accepted: true, version: '2025-01-v0' } }, { json: jest.fn() }))
+      .rejects.toMatchObject({ statusCode: 409 });
+
+    const json = jest.fn();
+    await runChain(routes['POST /reseller/me/support-addendum'], { ...req, body: { accepted: true, version: '2026-12-v1' } }, { json });
+    expect(acceptSupportAddendum).toHaveBeenCalledWith('reseller-1', expect.any(Date), '2026-12-v1');
+    expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ supportAddendumVersion: '2026-12-v1' }));
+  });
+
+  it('specs/0309 REQ-22: clientes mostram se o suporte é do revendedor e desde quando', async () => {
+    const since = new Date('2026-12-01T12:00:00Z');
+    const { routes } = setup({
+      client: { listByReseller: jest.fn().mockResolvedValue([buildClient(), buildClient({ id: 'client-2', restaurantId: 'r-2' })]) },
+      supportAgreement: { listActiveByReseller: jest.fn().mockResolvedValue([{ id: 'ag-1', restaurantId: 'r-1', startedAt: since }]) },
+    });
+    const json = jest.fn();
+
+    await runChain(routes['GET /reseller/me/clients'], req, { json });
+
+    const rows = json.mock.calls[0][1];
+    expect(rows[0].support).toEqual({ byReseller: true, since });
+    expect(rows[1].support).toEqual({ byReseller: false });
+  });
+
+  it('specs/0309 AC-14: extrato com regra, percentual e base; filtros e totais batem com as linhas filtradas', async () => {
+    const commission = (overrides: Partial<IResellerCommission>): IResellerCommission => ({
+      id: 'c', resellerId: 'reseller-1', restaurantId: 'r-1', subscriptionObligationId: 'ob', obligationKind: 'monthly',
+      obligationAmountCents: 7990, commissionCents: 3196, status: 'pendente', createdAt: new Date('2026-12-05T15:00:00Z'),
+      rule: 'suporte_mensal', rateBps: 4000, baseCents: 7990, referenceMonth: '2026-11', ...overrides,
+    });
+    const { routes } = setup({
+      commission: {
+        listByReseller: jest.fn().mockResolvedValue([
+          commission({ id: 'c1' }),
+          commission({ id: 'c2', status: 'pago', createdAt: new Date('2026-11-05T15:00:00Z') }),
+          commission({ id: 'c3', rule: 'venda_mensal', rateBps: 10000, commissionCents: 7990 }),
+          commission({ id: 'c4', rule: 'suporte_anual', obligationKind: 'annual-renewal', obligationAmountCents: 79900, baseCents: 79900, commissionCents: 31960, referenceMonth: undefined }),
+          commission({ id: 'c5', rule: 'venda_anual', rateBps: 3333, obligationKind: 'annual-initial', commissionCents: 26633, status: 'pago' }),
+        ]),
+      },
+    });
+
+    const all = jest.fn();
+    await runChain(routes['GET /reseller/me/commissions'], { ...req, query: {} }, { json: all });
+    expect(all.mock.calls[0][1].commissions[0]).toMatchObject({ rule: 'suporte_mensal', rateBps: 4000, baseCents: 7990, referenceMonth: '2026-11', commissionCents: 3196 });
+    expect(all.mock.calls[0][1]).toMatchObject({ pendingCents: 3196 + 7990 + 31960, paidCents: 3196 + 26633 });
+
+    const filtered = jest.fn();
+    await runChain(routes['GET /reseller/me/commissions'], { ...req, query: { rule: 'suporte_mensal', from: '2026-12-01', to: '2026-12-31' } }, { json: filtered });
+    expect(filtered.mock.calls[0][1].commissions.map((c: { id: string }) => c.id)).toEqual(['c1']);
+    expect(filtered.mock.calls[0][1]).toMatchObject({ pendingCents: 3196, paidCents: 0 });
+  });
+
+  it('specs/0309 REQ-24: histórico de vínculos com cliente, início, fim e motivo', async () => {
+    const { routes } = setup({
+      supportAgreement: {
+        listByReseller: jest.fn().mockResolvedValue([{
+          id: 'ag-1', restaurantId: 'r-1', rateBps: 4000, startedAt: new Date('2026-10-01'), endedAt: new Date('2026-11-01'), endReason: 'qualidade',
+        }]),
+      },
+    });
+    const json = jest.fn();
+
+    await runChain(routes['GET /reseller/me/support-agreements'], req, { json });
+
+    expect(json).toHaveBeenCalledWith(200, {
+      addendumVersion: '2026-12-v1',
+      agreements: [expect.objectContaining({ restaurantName: 'Pizzaria do João', endReason: 'qualidade', rateBps: 4000 })],
+    });
   });
 });

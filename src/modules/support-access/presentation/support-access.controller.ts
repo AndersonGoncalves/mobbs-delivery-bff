@@ -3,10 +3,8 @@ import { ForbiddenError } from 'restify-errors';
 
 import { BaseRouter } from '../../../shared/router/base.router';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
-import { isSupportEmail } from '../../../shared/http/support-access';
+import { isSupportEmail, type ResellerSupportAccess } from '../../../shared/http/support-access';
 import type { IRestaurant } from '../../restaurants/domain/entities/restaurant.entity';
-
-type AsyncHandler = (req: Request, res: Response) => Promise<void>;
 
 /** specs/0254 REQ-9 — no máximo esta quantidade por busca; o total real vai em `X-Total-Count`. */
 export const SUPPORT_RESTAURANTS_LIMIT = 50;
@@ -24,22 +22,34 @@ export class SupportAccessController extends BaseRouter {
   constructor(
     private readonly restaurantRepository: { listAll(): Promise<IRestaurant[]> },
     private readonly supportEmails: string[],
+    // specs/0309 REQ-21 — revendedor que faz o suporte de clientes: só vê esses clientes na escolha.
+    private readonly resellerSupport?: ResellerSupportAccess,
   ) {
     super();
   }
 
   initializeRoutes(application: Server): void {
-    const supportOnly: AsyncHandler = async (req) => {
-      if (!isSupportEmail(req.user?.email, this.supportEmails)) throw new ForbiddenError('Acesso restrito ao suporte');
+    // specs/0309 REQ-21 — `platform` (todos os restaurantes) ou `reseller` (só os clientes com vínculo de suporte ativo).
+    const resolveKind = async (email: string | undefined): Promise<{ kind: 'platform' } | { kind: 'reseller'; restaurantIds: string[] } | null> => {
+      if (isSupportEmail(email, this.supportEmails)) return { kind: 'platform' };
+      if (email && this.resellerSupport) {
+        const restaurantIds = await this.resellerSupport.listRestaurantIds(email);
+        if (restaurantIds.length > 0) return { kind: 'reseller', restaurantIds };
+      }
+      return null;
     };
 
     application.get('/support-access/me', firebaseAuthMiddleware, async (req: Request, res: Response) => {
-      res.json(200, { isSupport: isSupportEmail(req.user?.email, this.supportEmails) });
+      const access = await resolveKind(req.user?.email);
+      res.json(200, access ? { isSupport: true, kind: access.kind } : { isSupport: false });
     });
 
-    application.get('/support-access/restaurants', firebaseAuthMiddleware, supportOnly, async (req: Request, res: Response) => {
+    application.get('/support-access/restaurants', firebaseAuthMiddleware, async (req: Request, res: Response) => {
+      const access = await resolveKind(req.user?.email);
+      if (!access) throw new ForbiddenError('Acesso restrito ao suporte');
       const search = typeof req.query?.search === 'string' ? normalize(req.query.search.trim()) : '';
-      const restaurants = await this.restaurantRepository.listAll();
+      const allowed = access.kind === 'reseller' ? new Set(access.restaurantIds) : null;
+      const restaurants = (await this.restaurantRepository.listAll()).filter((restaurant) => !allowed || allowed.has(restaurant.id));
       const matches = restaurants
         .filter((restaurant) => !search || normalize(restaurant.name).includes(search) || restaurant.slug.includes(search))
         .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));

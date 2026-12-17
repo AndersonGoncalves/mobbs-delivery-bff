@@ -21,4 +21,16 @@ export interface IReseller {
    * cadastro (`POST /reseller/signup`). Sempre preenchido pra revendedor novo (REQ-18 valida no
    * servidor); ausente só em registros criados antes desta spec existir. */
   contractAcceptedAt?: Date;
+  /** specs/0309 REQ-1 — contato de atendimento que o restaurante vê quando o suporte é deste revendedor. */
+  supportContact?: IResellerSupportContact;
+  /** specs/0309 REQ-2 — aceite do aditivo "Revendedor com suporte" (data e versão do texto). */
+  supportAddendumAcceptedAt?: Date;
+  supportAddendumVersion?: string;
+}
+
+/** specs/0309 REQ-1. */
+export interface IResellerSupportContact {
+  whatsapp: string;
+  email?: string;
+  businessHours: string;
 }

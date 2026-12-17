@@ -12,4 +12,7 @@ import type { ISubscriptionObligation } from '../entities/subscription-obligatio
 export interface IObligationPaymentObserver {
   onObligationPaid(obligation: ISubscriptionObligation): Promise<void>;
   onObligationRefunded(obligation: ISubscriptionObligation): Promise<void>;
+  /** specs/0309 REQ-15(b) — estorno parcial (o Asaas mantém a cobrança paga e devolve `refundedCents`). Opcional
+   * para não obrigar todo observer a tratar. */
+  onObligationPartiallyRefunded?(obligation: ISubscriptionObligation, refundedCents: number): Promise<void>;
 }

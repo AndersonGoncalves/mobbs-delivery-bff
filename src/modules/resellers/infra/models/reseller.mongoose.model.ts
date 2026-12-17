@@ -14,6 +14,13 @@ const resellerSchema = new Schema(
     // specs/0205-comissao-revendedor REQ-17 — ausente em contas criadas pelo admin (sem fluxo de
     // contrato) ou antes desta spec existir.
     contractAcceptedAt: { type: Date, required: false },
+    // specs/0309 REQ-1/REQ-2 — revendedor que também dá suporte.
+    supportContact: {
+      type: new Schema({ whatsapp: { type: String, required: true }, email: { type: String }, businessHours: { type: String, required: true } }, { _id: false }),
+      required: false,
+    },
+    supportAddendumAcceptedAt: { type: Date, required: false },
+    supportAddendumVersion: { type: String, required: false },
   },
   { _id: false },
 );

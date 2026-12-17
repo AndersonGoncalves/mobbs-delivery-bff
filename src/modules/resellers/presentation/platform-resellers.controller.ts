@@ -10,8 +10,12 @@ import { IResellerProspectRepository } from '../domain/repositories/reseller-pro
 import { IResellerClientRepository } from '../domain/repositories/reseller-client.repository.interface';
 import { IResellerCommissionRepository } from '../domain/repositories/reseller-commission.repository.interface';
 import { generateUniqueResellerCode } from '../domain/generate-reseller-code';
-import { createResellerSchema, setResellerActiveSchema } from './resellers.schemas';
-import { buildCommissionsSummary } from './build-commissions-summary';
+import { createResellerSchema, endSupportAgreementSchema, resellerProgramSettingsSchema, setResellerActiveSchema } from './resellers.schemas';
+import { buildCommissionsSummary, parseCommissionsFilter } from './build-commissions-summary';
+import type { IResellerSupportAgreementRepository } from '../domain/repositories/reseller-support-agreement.repository.interface';
+import type { IResellerAuditEventRepository } from '../domain/entities/reseller-audit-event.entity';
+import type { IResellerProgramSettingsRepository } from '../domain/entities/reseller-program-settings';
+import { ResellerSupportError, supportEnablementIssues, type ResellerSupportService } from '../domain/services/reseller-support.service';
 
 type AsyncHandler = (req: Request, res: Response) => Promise<void>;
 
@@ -28,6 +32,11 @@ export class PlatformResellersController extends BaseRouter {
     private readonly restaurantRepository: IRestaurantRepository,
     private readonly commissionRepository: IResellerCommissionRepository,
     private readonly platformAdminMiddleware: AsyncHandler,
+    // specs/0309 — suporte pelo revendedor.
+    private readonly supportAgreementRepository: IResellerSupportAgreementRepository,
+    private readonly supportService: ResellerSupportService,
+    private readonly programSettingsRepository: IResellerProgramSettingsRepository,
+    private readonly auditRepository: IResellerAuditEventRepository,
   ) {
     super();
   }
@@ -59,14 +68,18 @@ export class PlatformResellersController extends BaseRouter {
       const reseller = await this.resellerRepository.findById(req.params.id);
       if (!reseller) throw new NotFoundError('Revendedor não encontrado');
 
-      const [prospects, clients] = await Promise.all([
+      const [prospects, clients, actives] = await Promise.all([
         this.prospectRepository.listByReseller(reseller.id),
         this.clientRepository.listByReseller(reseller.id),
+        this.supportAgreementRepository.listActiveByReseller(reseller.id),
       ]);
+      const activeByRestaurant = new Map(actives.map((agreement) => [agreement.restaurantId, agreement]));
       const restaurants = await Promise.all(clients.map((client) => this.restaurantRepository.findById(client.restaurantId)));
 
       res.json(200, {
         reseller,
+        // specs/0309 REQ-4 — o que falta para poder ligar o suporte (vazio = habilitado).
+        supportIssues: supportEnablementIssues(reseller),
         prospects,
         clients: clients.map((client, index) => ({
           id: client.id,
@@ -74,6 +87,10 @@ export class PlatformResellersController extends BaseRouter {
           restaurantName: restaurants[index]?.name ?? null,
           origin: client.origin,
           createdAt: client.createdAt,
+          // specs/0309 REQ-22.
+          support: activeByRestaurant.has(client.restaurantId)
+            ? { byReseller: true, since: activeByRestaurant.get(client.restaurantId)!.startedAt, rateBps: activeByRestaurant.get(client.restaurantId)!.rateBps }
+            : { byReseller: false },
         })),
       });
     });
@@ -83,6 +100,8 @@ export class PlatformResellersController extends BaseRouter {
       const { isActive } = parseBody(setResellerActiveSchema, req.body);
       const updated = await this.resellerRepository.setActive(req.params.id, isActive);
       if (!updated) throw new NotFoundError('Revendedor não encontrado');
+      // specs/0309 REQ-6 — inativar devolve o suporte de todos os clientes à plataforma (reativar não religa).
+      if (!isActive) await this.supportService.endAllForReseller(updated.id);
       res.json(200, updated);
     });
 
@@ -90,7 +109,45 @@ export class PlatformResellersController extends BaseRouter {
     application.get('/platform/resellers/:id/commissions', ...adminAuthenticated, async (req: Request, res: Response) => {
       const reseller = await this.resellerRepository.findById(req.params.id);
       if (!reseller) throw new NotFoundError('Revendedor não encontrado');
-      res.json(200, await buildCommissionsSummary(reseller.id, this.commissionRepository, this.restaurantRepository));
+      res.json(200, await buildCommissionsSummary(
+        reseller.id, this.commissionRepository, this.restaurantRepository, parseCommissionsFilter(req.query as Record<string, unknown>),
+      ));
+    });
+
+    // specs/0309 REQ-3/REQ-4/REQ-7 — liga o suporte pelo revendedor para um cliente dele.
+    application.post('/platform/resellers/:id/clients/:restaurantId/support-agreement', ...adminAuthenticated, async (req: Request, res: Response) => {
+      const agreement = await this.withSupportErrors(() =>
+        this.supportService.start(req.params.id, req.params.restaurantId, req.user!.email!));
+      res.json(201, agreement);
+    });
+
+    // specs/0309 REQ-5 — devolve o suporte à plataforma, com motivo.
+    application.del('/platform/resellers/:id/clients/:restaurantId/support-agreement', ...adminAuthenticated, async (req: Request, res: Response) => {
+      const input = parseBody(endSupportAgreementSchema, req.body);
+      const agreement = await this.withSupportErrors(() =>
+        this.supportService.end(req.params.id, req.params.restaurantId, input, { kind: 'admin', email: req.user!.email! }));
+      res.json(200, agreement);
+    });
+
+    // specs/0309 REQ-25 — histórico (somente leitura).
+    application.get('/platform/resellers/:id/audit', ...adminAuthenticated, async (req: Request, res: Response) => {
+      const reseller = await this.resellerRepository.findById(req.params.id);
+      if (!reseller) throw new NotFoundError('Revendedor não encontrado');
+      const events = await this.auditRepository.listByReseller(reseller.id);
+      const restaurantIds = [...new Set(events.map((event) => event.restaurantId).filter((id): id is string => Boolean(id)))];
+      const restaurants = await Promise.all(restaurantIds.map((id) => this.restaurantRepository.findById(id)));
+      const nameById = new Map(restaurantIds.map((id, index) => [id, restaurants[index]?.name ?? null]));
+      res.json(200, events.map((event) => ({ ...event, restaurantName: event.restaurantId ? nameById.get(event.restaurantId) ?? null : null })));
+    });
+
+    // specs/0309 REQ-8 — percentual da modalidade (vale para vínculos ligados depois).
+    application.get('/platform/reseller-program-settings', ...adminAuthenticated, async (_req: Request, res: Response) => {
+      res.json(200, await this.programSettingsRepository.get());
+    });
+
+    application.put('/platform/reseller-program-settings', ...adminAuthenticated, async (req: Request, res: Response) => {
+      const { supportRateBps } = parseBody(resellerProgramSettingsSchema, req.body);
+      res.json(200, await this.supportService.updateProgramRate(supportRateBps, req.user!.email!));
     });
 
     // REQ-11 — mesmo padrão idempotente de `PlatformReferralsController` (`markPaid` só troca
@@ -103,5 +160,14 @@ export class PlatformResellersController extends BaseRouter {
       const updated = await this.commissionRepository.markPaid(commission.id, new Date());
       res.json(200, updated ?? commission);
     });
+  }
+
+  private async withSupportErrors<T>(action: () => Promise<T>): Promise<T> {
+    try {
+      return await action();
+    } catch (error) {
+      if (error instanceof ResellerSupportError) throw new ConflictError(error.message);
+      throw error;
+    }
   }
 }

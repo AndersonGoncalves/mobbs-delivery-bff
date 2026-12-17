@@ -1,4 +1,10 @@
-import { IResellerCommission, ResellerCommissionObligationKind, ResellerCommissionStatus } from '../../domain/entities/reseller-commission.entity';
+import {
+  IResellerCommission,
+  legacyRuleFromKind,
+  ResellerCommissionObligationKind,
+  ResellerCommissionRule,
+  ResellerCommissionStatus,
+} from '../../domain/entities/reseller-commission.entity';
 import { IResellerCommissionRepository } from '../../domain/repositories/reseller-commission.repository.interface';
 import { ResellerCommissionModel } from '../models/reseller-commission.mongoose.model';
 
@@ -15,9 +21,18 @@ interface ResellerCommissionLeanDocument {
   paidAt?: Date;
   cancelledAt?: Date;
   obligationRefundedAt?: Date;
+  rule?: ResellerCommissionRule;
+  rateBps?: number;
+  baseCents?: number;
+  supportAgreementId?: string;
+  referenceMonth?: string;
+  recalculatedAt?: Date;
+  reactivatedAt?: Date;
 }
 
 function toEntity(doc: ResellerCommissionLeanDocument): IResellerCommission {
+  // specs/0309 — leitura tolerante: comissão gravada antes do backfill deriva a regra do `kind`.
+  const legacy = legacyRuleFromKind(doc.obligationKind);
   return {
     id: doc._id,
     resellerId: doc.resellerId,
@@ -31,6 +46,13 @@ function toEntity(doc: ResellerCommissionLeanDocument): IResellerCommission {
     paidAt: doc.paidAt,
     cancelledAt: doc.cancelledAt,
     obligationRefundedAt: doc.obligationRefundedAt,
+    rule: doc.rule ?? legacy.rule,
+    rateBps: doc.rateBps ?? legacy.rateBps,
+    baseCents: doc.baseCents ?? doc.obligationAmountCents,
+    supportAgreementId: doc.supportAgreementId,
+    referenceMonth: doc.referenceMonth,
+    recalculatedAt: doc.recalculatedAt,
+    reactivatedAt: doc.reactivatedAt,
   };
 }
 
@@ -42,6 +64,11 @@ export class ResellerCommissionMongooseRepository implements IResellerCommission
     obligationKind: ResellerCommissionObligationKind;
     obligationAmountCents: number;
     commissionCents: number;
+    rule: ResellerCommissionRule;
+    rateBps: number;
+    baseCents: number;
+    supportAgreementId?: string;
+    referenceMonth?: string;
   }): Promise<IResellerCommission> {
     const doc = await ResellerCommissionModel.create(input);
     return toEntity(doc.toObject());
@@ -92,6 +119,24 @@ export class ResellerCommissionMongooseRepository implements IResellerCommission
     const doc = await ResellerCommissionModel.findOneAndUpdate(
       { _id: id, status: 'pago' },
       { $set: { obligationRefundedAt } },
+      { new: true },
+    ).lean<ResellerCommissionLeanDocument>();
+    return doc ? toEntity(doc) : null;
+  }
+
+  async reactivate(id: string, reactivatedAt: Date): Promise<IResellerCommission | null> {
+    const doc = await ResellerCommissionModel.findOneAndUpdate(
+      { _id: id, status: 'cancelada' },
+      { $set: { status: 'pendente', reactivatedAt }, $unset: { cancelledAt: 1 } },
+      { new: true },
+    ).lean<ResellerCommissionLeanDocument>();
+    return doc ? toEntity(doc) : null;
+  }
+
+  async recalculate(id: string, input: { baseCents: number; commissionCents: number; recalculatedAt: Date }): Promise<IResellerCommission | null> {
+    const doc = await ResellerCommissionModel.findOneAndUpdate(
+      { _id: id, status: 'pendente' },
+      { $set: input },
       { new: true },
     ).lean<ResellerCommissionLeanDocument>();
     return doc ? toEntity(doc) : null;

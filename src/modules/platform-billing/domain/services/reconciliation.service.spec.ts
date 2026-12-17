@@ -198,6 +198,20 @@ describe('ReconciliationService — estorno parcial (T058)', () => {
     expect(obligationRepository.markPartiallyRefunded).toHaveBeenCalledWith('ob-annual', 15000);
   });
 
+  // specs/0309 REQ-15(b) / AC-10 — a comissão pendente do revendedor é recalculada pelo observer.
+  it('specs/0309: estorno parcial avisa os observers com o valor devolvido; observer sem o método é ignorado', async () => {
+    const observer = { onObligationPaid: jest.fn(), onObligationRefunded: jest.fn(), onObligationPartiallyRefunded: jest.fn() };
+    const legacyObserver = { onObligationPaid: jest.fn(), onObligationRefunded: jest.fn() };
+    const { service, asaasClient } = setup({ obligations: [annualPaid()], observers: [observer, legacyObserver] as never });
+    asaasClient.getPayment.mockResolvedValue({ id: 'pay_9', status: 'RECEIVED', refundedValue: 100 });
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    await service.reconcile(new Date('2026-11-28T18:00:00Z'), { obligationId: 'ob-annual' });
+
+    expect(observer.onObligationPartiallyRefunded).toHaveBeenCalledWith(expect.objectContaining({ id: 'ob-annual' }), 10000);
+    expect(observer.onObligationRefunded).not.toHaveBeenCalled();
+  });
+
   it('fatura já partially_refunded com o mesmo valor fica como está (não volta a "paga")', async () => {
     const { service, obligationRepository, asaasClient } = setup({ obligations: [annualPaid({ status: 'partially_refunded', partialRefundCents: 10000 })] });
     asaasClient.getPayment.mockResolvedValue({ id: 'pay_9', status: 'RECEIVED', refundedValue: 100 });

@@ -1,5 +1,7 @@
 import type { Request, Response, Server } from 'restify';
 import { ConflictError, NotFoundError } from 'restify-errors';
+import type { IResellerSupportAgreementRepository } from '../domain/repositories/reseller-support-agreement.repository.interface';
+import { RESELLER_SUPPORT_ADDENDUM_VERSION, ResellerSupportError, type ResellerSupportService } from '../domain/services/reseller-support.service';
 
 import { BaseRouter } from '../../../shared/router/base.router';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
@@ -10,8 +12,15 @@ import { IResellerProspectRepository } from '../domain/repositories/reseller-pro
 import { IResellerClientRepository } from '../domain/repositories/reseller-client.repository.interface';
 import { IResellerCommissionRepository } from '../domain/repositories/reseller-commission.repository.interface';
 import { generateUniqueResellerCode } from '../domain/generate-reseller-code';
-import { convertProspectSchema, resellerProspectInputSchema, resellerSignupSchema, updateResellerPixKeySchema } from './resellers.schemas';
-import { buildCommissionsSummary } from './build-commissions-summary';
+import {
+  convertProspectSchema,
+  resellerProspectInputSchema,
+  resellerSignupSchema,
+  resellerSupportAddendumSchema,
+  resellerSupportContactSchema,
+  updateResellerPixKeySchema,
+} from './resellers.schemas';
+import { buildCommissionsSummary, parseCommissionsFilter } from './build-commissions-summary';
 
 type AsyncHandler = (req: Request, res: Response) => Promise<void>;
 
@@ -31,6 +40,9 @@ export class ResellerController extends BaseRouter {
     private readonly restaurantRepository: IRestaurantRepository,
     private readonly commissionRepository: IResellerCommissionRepository,
     private readonly resellerMiddleware: AsyncHandler,
+    // specs/0309 — suporte pelo revendedor.
+    private readonly supportAgreementRepository: IResellerSupportAgreementRepository,
+    private readonly supportService: ResellerSupportService,
   ) {
     super();
   }
@@ -111,18 +123,59 @@ export class ResellerController extends BaseRouter {
     application.get('/reseller/me/clients', ...authenticated, async (req: Request, res: Response) => {
       const clients = await this.clientRepository.listByReseller(req.resellerId!);
       const restaurants = await Promise.all(clients.map((client) => this.restaurantRepository.findById(client.restaurantId)));
+      // specs/0309 REQ-22 — de quem é o suporte de cada cliente, e desde quando.
+      const actives = await this.supportAgreementRepository.listActiveByReseller(req.resellerId!);
+      const activeByRestaurant = new Map(actives.map((agreement) => [agreement.restaurantId, agreement]));
       res.json(200, clients.map((client, index) => ({
         id: client.id,
         restaurantId: client.restaurantId,
         restaurantName: restaurants[index]?.name ?? null,
         origin: client.origin,
         createdAt: client.createdAt,
+        support: activeByRestaurant.has(client.restaurantId)
+          ? { byReseller: true, since: activeByRestaurant.get(client.restaurantId)!.startedAt }
+          : { byReseller: false },
       })));
     });
 
     // specs/0205-comissao-revendedor REQ-12 — comissões do revendedor logado + totais.
     application.get('/reseller/me/commissions', ...authenticated, async (req: Request, res: Response) => {
-      res.json(200, await buildCommissionsSummary(req.resellerId!, this.commissionRepository, this.restaurantRepository));
+      res.json(200, await buildCommissionsSummary(
+        req.resellerId!, this.commissionRepository, this.restaurantRepository, parseCommissionsFilter(req.query as Record<string, unknown>),
+      ));
+    });
+
+    // specs/0309 REQ-1 — contato de suporte que o restaurante verá.
+    application.patch('/reseller/me/support-contact', ...authenticated, async (req: Request, res: Response) => {
+      const contact = parseBody(resellerSupportContactSchema, req.body);
+      const updated = await this.withSupportErrors(() => this.supportService.updateContact(req.resellerId!, contact));
+      res.json(200, { ...updated, referralLink: `${REFERRAL_LINK_BASE}${updated.code}` });
+    });
+
+    // specs/0309 REQ-2 — aceite do aditivo, validado no servidor (`accepted: true` e a versão atual do texto).
+    application.post('/reseller/me/support-addendum', ...authenticated, async (req: Request, res: Response) => {
+      const { version } = parseBody(resellerSupportAddendumSchema, req.body);
+      const updated = await this.withSupportErrors(() => this.supportService.acceptAddendum(req.resellerId!, version));
+      res.json(200, { ...updated, referralLink: `${REFERRAL_LINK_BASE}${updated.code}` });
+    });
+
+    // specs/0309 REQ-24 — histórico de vínculos de suporte (cliente, início, fim, motivo).
+    application.get('/reseller/me/support-agreements', ...authenticated, async (req: Request, res: Response) => {
+      const agreements = await this.supportAgreementRepository.listByReseller(req.resellerId!);
+      const restaurants = await Promise.all(agreements.map((agreement) => this.restaurantRepository.findById(agreement.restaurantId)));
+      res.json(200, {
+        addendumVersion: RESELLER_SUPPORT_ADDENDUM_VERSION,
+        agreements: agreements.map((agreement, index) => ({
+          id: agreement.id,
+          restaurantId: agreement.restaurantId,
+          restaurantName: restaurants[index]?.name ?? null,
+          rateBps: agreement.rateBps,
+          startedAt: agreement.startedAt,
+          endedAt: agreement.endedAt ?? null,
+          endReason: agreement.endReason ?? null,
+          endNote: agreement.endNote ?? null,
+        })),
+      });
     });
 
     // REQ-8 — restaurantes ainda sem revendedor, pra escolher na conversão manual.
@@ -159,5 +212,14 @@ export class ResellerController extends BaseRouter {
       const client = await this.clientRepository.create({ resellerId: req.resellerId!, restaurantId, origin: 'manual' });
       res.json(200, { prospect, client });
     });
+  }
+
+  private async withSupportErrors<T>(action: () => Promise<T>): Promise<T> {
+    try {
+      return await action();
+    } catch (error) {
+      if (error instanceof ResellerSupportError) throw new ConflictError(error.message);
+      throw error;
+    }
   }
 }

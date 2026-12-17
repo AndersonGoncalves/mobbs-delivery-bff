@@ -34,6 +34,34 @@ export function buildSupportOperator(restaurantId: string, email: string): IRest
   };
 }
 
+/**
+ * specs/0309 REQ-21 (Q7) — revendedor que faz o suporte de um cliente entra na retaguarda DESSE cliente como Gerente,
+ * só enquanto o vínculo estiver ativo (checado a cada requisição). Interface aqui em `shared`, implementada em
+ * `modules/resellers` e ligada no `main.ts`.
+ */
+export interface ResellerSupportAccess {
+  /** Revendedor ativo, com vínculo de suporte ativo neste restaurante; `null` se não. */
+  resolve(email: string, restaurantId: string): Promise<{ resellerId: string; resellerName: string } | null>;
+  /** Ids dos restaurantes com vínculo de suporte ativo deste e-mail de revendedor (vazio se não for revendedor ativo). */
+  listRestaurantIds(email: string): Promise<string[]>;
+}
+
+export const RESELLER_SUPPORT_OPERATOR_PREFIX = 'revendedor-';
+
+/** Operador virtual do revendedor (não existe no banco): papel Gerente, sem acesso total. */
+export function buildResellerSupportOperator(restaurantId: string, email: string, resellerId: string, resellerName: string): IRestaurantOperator {
+  return {
+    id: `${RESELLER_SUPPORT_OPERATOR_PREFIX}${resellerId}`,
+    restaurantId,
+    email,
+    name: `Revendedor ${resellerName}`,
+    role: 'gerente',
+    hasFullAccess: false,
+    isActive: true,
+    createdAt: new Date(0),
+  };
+}
+
 /** REQ-7 — suporte sem restaurante escolhido (ou com um que não existe). O handler de erro acrescenta
  * `code: 'support_restaurant_required'`, para a retaguarda abrir a escolha do restaurante. */
 export class SupportRestaurantRequiredError extends ForbiddenError {

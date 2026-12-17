@@ -3,6 +3,7 @@ import type { ISubscriptionObligation } from '../../../platform-billing/domain/e
 import type { IResellerClientRepository } from '../repositories/reseller-client.repository.interface';
 import type { IResellerRepository } from '../repositories/reseller.repository.interface';
 import type { IResellerCommissionRepository } from '../repositories/reseller-commission.repository.interface';
+import type { IResellerSupportAgreementRepository } from '../repositories/reseller-support-agreement.repository.interface';
 import type { IReseller } from '../entities/reseller.entity';
 import type { IResellerClient } from '../entities/reseller-client.entity';
 import type { IResellerCommission } from '../entities/reseller-commission.entity';
@@ -28,7 +29,7 @@ function buildCommission(overrides: Partial<IResellerCommission> = {}): IReselle
   return {
     id: 'c-1', resellerId: 'reseller-1', restaurantId: 'r-1', subscriptionObligationId: 'ob-1',
     obligationKind: 'monthly', obligationAmountCents: 7990, commissionCents: 7990, status: 'pendente',
-    createdAt: new Date('2026-10-05'), ...overrides,
+    createdAt: new Date('2026-10-05'), rule: 'venda_mensal', rateBps: 10000, baseCents: 7990, ...overrides,
   };
 }
 
@@ -53,7 +54,9 @@ function setup(overrides: {
     findById: jest.fn().mockResolvedValue(buildReseller()),
     ...overrides.reseller,
   } as unknown as IResellerRepository;
-  const service = new ResellerCommissionService({ commissionRepository, resellerClientRepository, resellerRepository });
+  // specs/0309 — sem vínculo de suporte nestes testes (regras de venda da 0205, inalteradas).
+  const supportAgreementRepository = { findCoveringDate: jest.fn().mockResolvedValue(null) } as unknown as IResellerSupportAgreementRepository;
+  const service = new ResellerCommissionService({ commissionRepository, resellerClientRepository, resellerRepository, supportAgreementRepository });
   return { service, commissionRepository, resellerClientRepository, resellerRepository };
 }
 
