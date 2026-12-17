@@ -589,6 +589,16 @@ export class OrdersController extends BaseRouter {
       res.json(200, this.attachAutoPrintMissed(withCustomersAndPayments, restaurant!));
     });
 
+    // specs/0329 REQ-2 — um pedido da loja pelo id (botão "Detalhes" do Movimento de caixa, que só tem o
+    // `orderId` do lançamento). Pedido de outra loja = 404, igual a inexistente (nunca revela que existe).
+    // As rotas fixas acima (`map`, `motoboy-locations`, `my-deliveries`) têm prioridade no router do Restify.
+    application.get('/restaurants/me/orders/:id', ...operatorAuthenticated, async (req: Request, res: Response) => {
+      const order = await this.orderRepository.findById(req.params.id);
+      if (!order || order.restaurantId !== req.restaurantId) throw new NotFoundError('Pedido não encontrado');
+      const [withCustomer] = await this.attachCustomers(await this.attachPaymentSummaries([order]));
+      res.json(200, withCustomer);
+    });
+
     // specs/0187-kds-cozinha REQ-6/REQ-9/REQ-10/REQ-20 — leitura dedicada e redigida pro KDS,
     // separada de `GET /restaurants/me/orders` (que devolve o `IOrder` cru completo, incluindo
     // total/pagamento/endereço/contato — exatamente o que REQ-20 proíbe pro papel `cozinha`;

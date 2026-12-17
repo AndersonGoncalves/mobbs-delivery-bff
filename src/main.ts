@@ -47,6 +47,12 @@ import { ResellerCommissionMongooseRepository } from './modules/resellers/infra/
 import { ResellerCommissionService } from './modules/resellers/domain/services/reseller-commission.service';
 import { ResellerCommissionObligationObserver } from './modules/resellers/infra/services/reseller-commission-obligation-observer';
 import { ResellerController } from './modules/resellers/presentation/reseller.controller';
+import { ResellerSupportAgreementMongooseRepository } from './modules/resellers/infra/repositories/reseller-support-agreement.mongoose.repository';
+import { ResellerProgramSettingsMongooseRepository } from './modules/resellers/infra/repositories/reseller-program-settings.mongoose.repository';
+import { ResellerAuditEventMongooseRepository } from './modules/resellers/infra/repositories/reseller-audit-event.mongoose.repository';
+import { ResellerSupportService } from './modules/resellers/domain/services/reseller-support.service';
+import { ResellerSupportProviderResolver } from './modules/resellers/infra/services/reseller-support-provider-resolver';
+import { ResellerSupportAccessResolver } from './modules/resellers/infra/services/reseller-support-access';
 import { IFoodOnboardingController } from './modules/ifood-integration/presentation/ifood-onboarding.controller';
 import { IFoodAuthService } from './modules/ifood-integration/infra/ifood-auth.service';
 import { IFoodClient } from './modules/ifood-integration/infra/ifood-client';
@@ -248,20 +254,34 @@ const restaurantRepository = new RestaurantMongooseRepository();
 // specs/0254 — e-mails de suporte entram em qualquer restaurante (escolhido pelo cabeçalho X-Restaurant-Id).
 const supportEmails = parseSupportEmails(process.env.SUPPORT_EMAILS);
 const supportAccess = { emails: supportEmails, restaurantRepository };
-const restaurantOperatorMiddleware = buildRestaurantOperatorMiddleware(restaurantOperatorRepository, restaurantRepository, supportAccess);
 // specs/0189-painel-revenda — instâncias únicas, compartilhadas por `RestaurantSignupController`
 // (vínculo automático via `?revenda=`), `ResellerController` e `PlatformResellersController`.
 const resellerRepository = new ResellerMongooseRepository();
 const resellerProspectRepository = new ResellerProspectMongooseRepository();
 const resellerClientRepository = new ResellerClientMongooseRepository();
 const resellerMiddleware = buildResellerMiddleware(resellerRepository);
+// specs/0309 REQ-21 — vínculos de suporte do revendedor; o revendedor entra como Gerente nos clientes que atende.
+const resellerSupportAgreementRepository = new ResellerSupportAgreementMongooseRepository();
+const resellerSupportAccess = new ResellerSupportAccessResolver(resellerRepository, resellerSupportAgreementRepository);
+const restaurantOperatorMiddleware = buildRestaurantOperatorMiddleware(restaurantOperatorRepository, restaurantRepository, supportAccess, resellerSupportAccess);
 // specs/0205-comissao-revendedor — observer injetado no webhook/reconciliação de
 // `platform-billing` (ver abaixo), sem que aquele módulo importe nada de `resellers`.
 const resellerCommissionRepository = new ResellerCommissionMongooseRepository();
+// specs/0309 — suporte pelo revendedor (percentual da plataforma, auditoria).
+const resellerProgramSettingsRepository = new ResellerProgramSettingsMongooseRepository();
+const resellerAuditEventRepository = new ResellerAuditEventMongooseRepository();
+const resellerSupportService = new ResellerSupportService({
+  resellerRepository,
+  resellerClientRepository,
+  supportAgreementRepository: resellerSupportAgreementRepository,
+  programSettingsRepository: resellerProgramSettingsRepository,
+  auditRepository: resellerAuditEventRepository,
+});
 const resellerCommissionService = new ResellerCommissionService({
   commissionRepository: resellerCommissionRepository,
   resellerClientRepository,
   resellerRepository,
+  supportAgreementRepository: resellerSupportAgreementRepository,
 });
 const resellerCommissionObligationObserver = new ResellerCommissionObligationObserver(resellerCommissionService);
 // specs/0044-promocoes-produtos — instância única, compartilhada por ProductMongooseRepository
@@ -379,7 +399,7 @@ const prospectOutreachService = new ProspectOutreachService(prospectRepository, 
 // `restaurantOperatorMiddlewareWithoutBillingGuard` (sem `restaurantRepository`, ao contrário de
 // `restaurantOperatorMiddleware` acima) nunca lança `BillingBlockedError` — REQ-26 exige que o
 // lojista BLOQUEADO continue acessando a própria página de regularização.
-const restaurantOperatorMiddlewareWithoutBillingGuard = buildRestaurantOperatorMiddleware(restaurantOperatorRepository, undefined, supportAccess);
+const restaurantOperatorMiddlewareWithoutBillingGuard = buildRestaurantOperatorMiddleware(restaurantOperatorRepository, undefined, supportAccess, resellerSupportAccess);
 const billingPayerRepository = new BillingPayerMongooseRepository();
 const billingSettingsVersionRepository = new BillingSettingsVersionMongooseRepository();
 const obligationRepository = new SubscriptionObligationMongooseRepository();
@@ -587,10 +607,13 @@ configureAuditRecorder(auditEventRepository);
 server
   .bootstrap([
     // specs/0254 REQ-2 — escolha do restaurante pelo suporte.
-    new SupportAccessController(restaurantRepository, supportEmails),
+    new SupportAccessController(restaurantRepository, supportEmails, resellerSupportAccess),
     new SupportController(
       new SupportSettingsMongooseRepository(),
       buildPlatformAdminMiddleware(parsePlatformAdminEmails(process.env.PLATFORM_ADMIN_EMAILS)),
+      // specs/0309 REQ-18 — `GET /support/mine`.
+      new ResellerSupportProviderResolver(resellerSupportAgreementRepository, resellerRepository),
+      restaurantOperatorMiddlewareWithoutBillingGuard,
     ),
     // specs/0183-conteudo-pagina-inicial — conteúdo da home pública e depoimentos.
     new LandingContentController(
@@ -955,6 +978,8 @@ server
       restaurantRepository,
       resellerCommissionRepository,
       resellerMiddleware,
+      resellerSupportAgreementRepository,
+      resellerSupportService,
     ),
     new PlatformResellersController(
       resellerRepository,
@@ -963,6 +988,10 @@ server
       restaurantRepository,
       resellerCommissionRepository,
       buildPlatformAdminMiddleware(parsePlatformAdminEmails(process.env.PLATFORM_ADMIN_EMAILS)),
+      resellerSupportAgreementRepository,
+      resellerSupportService,
+      resellerProgramSettingsRepository,
+      resellerAuditEventRepository,
     ),
   ], [
     deactivateDuplicateActiveOperators,

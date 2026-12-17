@@ -1409,6 +1409,28 @@ describe('OrdersController', () => {
     expect(json).toHaveBeenCalledWith(200, { blocked: true });
   });
 
+  // specs/0329 REQ-2 — detalhe de um pedido da loja (botão "Detalhes" do Movimento de caixa).
+  it('specs/0329 AC-2: GET /restaurants/me/orders/:id devolve o pedido da loja com cliente e pagamento', async () => {
+    const { routes } = setup({ orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ id: 'o-9', restaurantId: 'r-1', deliveryFee: 18 })) } });
+    const json = jest.fn();
+
+    await runOperatorChain(routes['GET /restaurants/me/orders/:id'], { restaurantId: 'r-1', params: { id: 'o-9' } }, { json });
+
+    expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ id: 'o-9', deliveryFee: 18 }));
+  });
+
+  it('specs/0329 AC-2: GET /restaurants/me/orders/:id de outra loja ou inexistente devolve 404', async () => {
+    const other = setup({ orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ id: 'o-x', restaurantId: 'r-outra' })) } });
+    await expect(
+      runOperatorChain(other.routes['GET /restaurants/me/orders/:id'], { restaurantId: 'r-1', params: { id: 'o-x' } }, { json: jest.fn() }),
+    ).rejects.toMatchObject({ statusCode: 404 });
+
+    const missing = setup({ orderRepository: { findById: jest.fn().mockResolvedValue(null) } });
+    await expect(
+      runOperatorChain(missing.routes['GET /restaurants/me/orders/:id'], { restaurantId: 'r-1', params: { id: 'nada' } }, { json: jest.fn() }),
+    ).rejects.toMatchObject({ statusCode: 404 });
+  });
+
   it('AC-1: GET /restaurants/me/orders lista os pedidos em andamento do restaurante do operador (token, não da rota)', async () => {
     const { orderRepository, routes } = setup();
     const json = jest.fn();

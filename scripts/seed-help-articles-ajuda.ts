@@ -30,6 +30,8 @@ const ARTICLES = [
     passos: [
       { t: 'No menu, abra Ajuda > Suporte. Cada assunto (por exemplo, suporte técnico, comercial e financeiro) tem o telefone e o e-mail.', img: 'suporte' },
       { t: 'Clique em "Chamar no WhatsApp" para abrir a conversa com a equipe, ou em "Enviar e-mail".' },
+      // specs/0309 REQ-18.
+      { t: 'Se o seu suporte é feito pelo revendedor que vendeu o sistema, o primeiro cartão se chama "Seu suporte" e mostra o WhatsApp e o horário dele. Comercial e Financeiro continuam com a BsDelivery, e o link "Falar com a BsDelivery" abre a conversa direto com a plataforma.' },
     ],
     dicas: ['Antes de chamar, procure o assunto na Central de Ajuda (Ajuda > Central de Ajuda): ela tem um artigo para cada tela, muitos com vídeo.'],
     relacao: ['Ajuda > Treinamento: a montagem do cardápio pela nossa equipe.', 'Ajuda > Sugestões: ideias para melhorar o sistema.'],

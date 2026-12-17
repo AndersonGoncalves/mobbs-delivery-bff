@@ -1,4 +1,4 @@
-import { IReseller } from '../entities/reseller.entity';
+import { IReseller, IResellerSupportContact } from '../entities/reseller.entity';
 
 export interface IResellerRepository {
   create(input: { name: string; email: string; phone: string; code: string; contractAcceptedAt?: Date }): Promise<IReseller>;
@@ -15,4 +15,8 @@ export interface IResellerRepository {
   /** Pedido explícito do usuário (follow-up) — dados bancários (chave Pix) autoatendidos pelo
    * próprio revendedor, sem precisar chamar o financeiro no WhatsApp. */
   updatePixKey(id: string, pixKey: string): Promise<IReseller | null>;
+  /** specs/0309 REQ-1. */
+  updateSupportContact(id: string, supportContact: IResellerSupportContact): Promise<IReseller | null>;
+  /** specs/0309 REQ-2. */
+  acceptSupportAddendum(id: string, acceptedAt: Date, version: string): Promise<IReseller | null>;
 }

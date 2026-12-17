@@ -5,6 +5,7 @@ import { BaseRouter } from '../../../shared/router/base.router';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
 import { parseBody } from '../../../shared/http/validate';
 import type { ISupportSettingsRepository } from '../domain/support-settings';
+import type { IRestaurantSupportProviderResolver } from '../domain/restaurant-support-provider';
 
 type AsyncHandler = (req: Request, res: Response) => Promise<void>;
 // Pedido explícito do usuário (18/11/2026) — sem DDI (é sempre Brasil, "55" completado só na
@@ -29,6 +30,9 @@ export class SupportController extends BaseRouter {
   constructor(
     private readonly settingsRepository: ISupportSettingsRepository,
     private readonly platformAdminMiddleware: AsyncHandler,
+    // specs/0309 REQ-18 — opcionais: sem eles, `/support/mine` não é registrada.
+    private readonly supportProviderResolver?: IRestaurantSupportProviderResolver,
+    private readonly restaurantOperatorMiddleware?: AsyncHandler,
   ) {
     super();
   }
@@ -37,6 +41,14 @@ export class SupportController extends BaseRouter {
     application.get('/support/public', async (_req: Request, res: Response) => {
       res.json(200, await this.settingsRepository.get());
     });
+    // specs/0309 REQ-18/REQ-19/REQ-20 — quem faz o suporte DESTE restaurante (revendedor ou plataforma). Sem a guarda
+    // de cobrança: restaurante bloqueado também precisa achar o suporte.
+    if (this.supportProviderResolver && this.restaurantOperatorMiddleware) {
+      const resolver = this.supportProviderResolver;
+      application.get('/support/mine', firebaseAuthMiddleware, this.restaurantOperatorMiddleware, async (req: Request, res: Response) => {
+        res.json(200, await resolver.resolve(req.restaurantId!));
+      });
+    }
     const adminAuthenticated = [firebaseAuthMiddleware, this.platformAdminMiddleware];
     application.get('/platform/support-settings', ...adminAuthenticated, async (_req: Request, res: Response) => {
       res.json(200, await this.settingsRepository.get());

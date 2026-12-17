@@ -39,7 +39,7 @@ describe('specs/0254 — SupportAccessController', () => {
     const me = await run('GET /support-access/me', { user: { email: 'dono@loja.com' } });
     expect(me).toHaveBeenCalledWith(200, { isSupport: false });
     const support = await run('GET /support-access/me', { user: { email: 'suporte@bsdelivery.com.br' } });
-    expect(support).toHaveBeenCalledWith(200, { isSupport: true });
+    expect(support).toHaveBeenCalledWith(200, { isSupport: true, kind: 'platform' });
   });
 
   it('AC-8: devolve no máximo 50 e o total real em X-Total-Count', async () => {

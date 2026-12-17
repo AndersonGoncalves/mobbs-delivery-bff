@@ -1,4 +1,4 @@
-import { IResellerCommission, ResellerCommissionObligationKind } from '../entities/reseller-commission.entity';
+import { IResellerCommission, ResellerCommissionObligationKind, ResellerCommissionRule } from '../entities/reseller-commission.entity';
 
 export interface IResellerCommissionRepository {
   create(input: {
@@ -8,6 +8,11 @@ export interface IResellerCommissionRepository {
     obligationKind: ResellerCommissionObligationKind;
     obligationAmountCents: number;
     commissionCents: number;
+    rule: ResellerCommissionRule;
+    rateBps: number;
+    baseCents: number;
+    supportAgreementId?: string;
+    referenceMonth?: string;
   }): Promise<IResellerCommission>;
 
   findById(id: string): Promise<IResellerCommission | null>;
@@ -32,4 +37,10 @@ export interface IResellerCommissionRepository {
 
   /** REQ-9 — só grava a data de estorno, nunca muda o status (chamado só quando já está `pago`). */
   markObligationRefunded(id: string, obligationRefundedAt: Date): Promise<IResellerCommission | null>;
+
+  /** specs/0309 REQ-16 — só se `cancelada`: volta a `pendente`, limpa `cancelledAt`, grava `reactivatedAt`. */
+  reactivate(id: string, reactivatedAt: Date): Promise<IResellerCommission | null>;
+
+  /** specs/0309 REQ-15(b) — só se `pendente`: nova base e novo valor depois de estorno parcial. */
+  recalculate(id: string, input: { baseCents: number; commissionCents: number; recalculatedAt: Date }): Promise<IResellerCommission | null>;
 }

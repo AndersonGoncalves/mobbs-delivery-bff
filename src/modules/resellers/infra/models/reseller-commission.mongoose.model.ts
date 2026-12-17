@@ -17,6 +17,14 @@ const resellerCommissionSchema = new Schema(
     paidAt: { type: Date, required: false },
     cancelledAt: { type: Date, required: false },
     obligationRefundedAt: { type: Date, required: false },
+    // specs/0309 — opcionais no schema: comissões antigas não têm; o repositório deriva do `obligationKind`.
+    rule: { type: String, enum: ['venda_mensal', 'venda_anual', 'suporte_mensal', 'suporte_anual'], required: false },
+    rateBps: { type: Number, required: false },
+    baseCents: { type: Number, required: false },
+    supportAgreementId: { type: String, required: false },
+    referenceMonth: { type: String, required: false },
+    recalculatedAt: { type: Date, required: false },
+    reactivatedAt: { type: Date, required: false },
   },
   { _id: false },
 );

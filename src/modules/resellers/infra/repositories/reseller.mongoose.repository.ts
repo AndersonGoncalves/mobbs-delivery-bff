@@ -1,4 +1,4 @@
-import { IReseller } from '../../domain/entities/reseller.entity';
+import { IReseller, IResellerSupportContact } from '../../domain/entities/reseller.entity';
 import { IResellerRepository } from '../../domain/repositories/reseller.repository.interface';
 import { ResellerModel } from '../models/reseller.mongoose.model';
 
@@ -12,6 +12,9 @@ interface ResellerLeanDocument {
   createdAt: Date;
   pixKey?: string;
   contractAcceptedAt?: Date;
+  supportContact?: IResellerSupportContact;
+  supportAddendumAcceptedAt?: Date;
+  supportAddendumVersion?: string;
 }
 
 function toEntity(doc: ResellerLeanDocument): IReseller {
@@ -25,6 +28,11 @@ function toEntity(doc: ResellerLeanDocument): IReseller {
     createdAt: doc.createdAt,
     pixKey: doc.pixKey,
     contractAcceptedAt: doc.contractAcceptedAt,
+    supportContact: doc.supportContact
+      ? { whatsapp: doc.supportContact.whatsapp, email: doc.supportContact.email || undefined, businessHours: doc.supportContact.businessHours }
+      : undefined,
+    supportAddendumAcceptedAt: doc.supportAddendumAcceptedAt,
+    supportAddendumVersion: doc.supportAddendumVersion,
   };
 }
 
@@ -61,6 +69,20 @@ export class ResellerMongooseRepository implements IResellerRepository {
 
   async updatePixKey(id: string, pixKey: string): Promise<IReseller | null> {
     const doc = await ResellerModel.findByIdAndUpdate(id, { $set: { pixKey } }, { new: true }).lean<ResellerLeanDocument>();
+    return doc ? toEntity(doc) : null;
+  }
+
+  async updateSupportContact(id: string, supportContact: IResellerSupportContact): Promise<IReseller | null> {
+    const doc = await ResellerModel.findByIdAndUpdate(id, { $set: { supportContact } }, { new: true }).lean<ResellerLeanDocument>();
+    return doc ? toEntity(doc) : null;
+  }
+
+  async acceptSupportAddendum(id: string, acceptedAt: Date, version: string): Promise<IReseller | null> {
+    const doc = await ResellerModel.findByIdAndUpdate(
+      id,
+      { $set: { supportAddendumAcceptedAt: acceptedAt, supportAddendumVersion: version } },
+      { new: true },
+    ).lean<ResellerLeanDocument>();
     return doc ? toEntity(doc) : null;
   }
 }
