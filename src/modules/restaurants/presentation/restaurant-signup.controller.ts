@@ -110,7 +110,7 @@ export class RestaurantSignupController extends BaseRouter {
       // specs/0312 REQ-5 — boas-vindas no WhatsApp do dono DEPOIS da resposta: o cadastro nunca espera nem falha
       // por causa delas (o notificador não lança; o `.catch` é só a última garantia).
       if (whatsapp && this.signupWelcomeNotifier) {
-        void this.signupWelcomeNotifier.notify({ phone: whatsapp, ownerName, restaurantName: name, slug: restaurant.slug }).catch((error: unknown) => {
+        void this.signupWelcomeNotifier.notify({ phone: whatsapp, restaurantName: name, slug: restaurant.slug }).catch((error: unknown) => {
           console.error('[signup-welcome] erro inesperado:', error);
         });
       }

@@ -7,18 +7,12 @@
  */
 export const SIGNUP_WELCOME_VIDEOS_URL = 'https://www.youtube.com/watch?v=TehB2GI0FFI&list=PLfqH7XcA4sVk';
 
-/** Só o primeiro nome do dono ("João da Silva" → "João"); sem nome, a saudação fica sem ele. */
-function firstName(ownerName: string): string {
-  return ownerName.trim().split(/\s+/)[0] ?? '';
-}
-
 /** `publicAppBaseUrl`: `environment.publicApp.baseUrl` (produção `https://bsdelivery.com.br`, hml o domínio de hml). */
-export function buildSignupWelcomeMessage(input: { ownerName: string; restaurantName: string; slug: string; publicAppBaseUrl: string }): string {
+// Ajuste do usuário (18/12/2026) — o cadastro não pede mais o nome do dono: a saudação é sempre "Olá! 🎉".
+export function buildSignupWelcomeMessage(input: { restaurantName: string; slug: string; publicAppBaseUrl: string }): string {
   const baseUrl = input.publicAppBaseUrl.replace(/\/+$/, '');
-  const name = firstName(input.ownerName);
-  const greeting = name ? `Olá, *${name}*! 🎉` : 'Olá! 🎉';
   return [
-    `${greeting} Sua loja *${input.restaurantName.trim()}* já está criada na BsDelivery.`,
+    `Olá! 🎉 Sua loja *${input.restaurantName.trim()}* já está criada na BsDelivery.`,
     '',
     '🛍️ Link da sua loja para os clientes:',
     `${baseUrl}/${input.slug}`,

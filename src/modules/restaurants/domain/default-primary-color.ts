@@ -1,4 +1,4 @@
-import { BUSINESS_TYPES, BusinessType } from './business-type';
+import { BUSINESS_TYPES, BusinessType, LEGACY_BUSINESS_TYPES } from './business-type';
 
 /** Cor primária padrão da plataforma — gravada no autocadastro dos ramos sem cor própria
  * (ver `PRIMARY_COLOR_BY_BUSINESS_TYPE`). specs/0249 S18 — o checklist de onboarding não conta a
@@ -13,15 +13,25 @@ const PRIMARY_COLOR_BY_BUSINESS_TYPE: Record<BusinessType, string> = {
   hamburgueria: '#F57C00',
   pastelaria: DEFAULT_PRIMARY_COLOR,
   comida_japonesa: '#EB0031',
-  acai_sorveteria: '#7B1FA2',
+  // specs/0332 — Açaí mantém o roxo de antes; Sorveteria ganha o rosa da paleta.
+  acai: '#7B1FA2',
+  sorveteria: '#C2185B',
   lanches_gerais: DEFAULT_PRIMARY_COLOR,
   marmitaria: '#5D4037',
   restaurante: '#5D4037',
+  // specs/0334 — tons da mesma paleta.
+  doceria: '#C2185B',
+  emporio: '#5D4037',
+  espetaria: '#EB0031',
+  padaria: '#FFA000',
+  produtos_naturais: '#2E7D32',
 };
 
 /** Cor primária padrão do ramo; ramo ausente/desconhecido (lojas antigas, seeds) cai no azul padrão. */
 export function defaultPrimaryColorFor(businessType: string | undefined | null): string {
-  return businessType && (BUSINESS_TYPES as readonly string[]).includes(businessType)
-    ? PRIMARY_COLOR_BY_BUSINESS_TYPE[businessType as BusinessType]
-    : DEFAULT_PRIMARY_COLOR;
+  if (!businessType) return DEFAULT_PRIMARY_COLOR;
+  if ((BUSINESS_TYPES as readonly string[]).includes(businessType)) return PRIMARY_COLOR_BY_BUSINESS_TYPE[businessType as BusinessType];
+  // specs/0332 — loja antiga `acai_sorveteria` continua com a cor que nasceu (a do Açaí, primeiro substituto).
+  const legacy = LEGACY_BUSINESS_TYPES[businessType];
+  return legacy?.[0] ? PRIMARY_COLOR_BY_BUSINESS_TYPE[legacy[0]] : DEFAULT_PRIMARY_COLOR;
 }

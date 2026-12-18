@@ -1,12 +1,12 @@
 import { buildSignupWelcomeMessage } from './signup-welcome-message';
 
-const BASE = { ownerName: 'João da Silva', restaurantName: 'Pizzaria do João', slug: 'pizzaria-do-joao', publicAppBaseUrl: 'https://bsdelivery.com.br/' };
+const BASE = { restaurantName: 'Pizzaria do João', slug: 'pizzaria-do-joao', publicAppBaseUrl: 'https://bsdelivery.com.br/' };
 
 describe('buildSignupWelcomeMessage (specs/0312 REQ-5)', () => {
   it('mensagem completa na ordem aprovada: loja, painel, playlist e Central de Ajuda', () => {
     expect(buildSignupWelcomeMessage(BASE)).toBe(
       [
-        'Olá, *João*! 🎉 Sua loja *Pizzaria do João* já está criada na BsDelivery.',
+        'Olá! 🎉 Sua loja *Pizzaria do João* já está criada na BsDelivery.',
         '',
         '🛍️ Link da sua loja para os clientes:',
         'https://bsdelivery.com.br/pizzaria-do-joao',
@@ -32,7 +32,4 @@ describe('buildSignupWelcomeMessage (specs/0312 REQ-5)', () => {
     expect(text).toContain('https://hml.bsdelivery.com.br/ajuda');
   });
 
-  it('sem nome do dono, a saudação fica sem o nome', () => {
-    expect(buildSignupWelcomeMessage({ ...BASE, ownerName: '  ' })).toMatch(/^Olá! 🎉 Sua loja \*Pizzaria do João\*/);
-  });
 });

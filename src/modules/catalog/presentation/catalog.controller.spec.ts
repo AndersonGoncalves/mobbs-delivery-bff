@@ -1241,7 +1241,8 @@ describe('CatalogController', () => {
     it('PUT devolve o produto salvo já com originalImageUrl (a web atualiza o formulário com ele)', async () => {
       const { routes } = setup({
         productRepository: { update: jest.fn().mockResolvedValue(buildProduct({ name: 'Pizza Calabresa' })) },
-        restaurantRepository: { findById: jest.fn().mockResolvedValue({ id: 'r-1', category: 'restaurante' }) },
+        // Desde a specs/0325 o cardápio de Restaurante não tem pizza: a loja do teste é uma pizzaria.
+        restaurantRepository: { findById: jest.fn().mockResolvedValue({ id: 'r-1', category: 'pizzaria' }) },
       });
       const json = jest.fn();
 

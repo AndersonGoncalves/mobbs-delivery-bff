@@ -6,10 +6,16 @@ const RAMO_BY_BUSINESS_TYPE: Record<BusinessType, string> = {
   hamburgueria: 'à nossa hamburgueria',
   pastelaria: 'à nossa pastelaria',
   comida_japonesa: 'à nossa cozinha japonesa',
-  acai_sorveteria: 'à nossa casa de açaí e sorvetes',
+  acai: 'à nossa casa de açaí',
+  sorveteria: 'à nossa sorveteria',
   lanches_gerais: 'à nossa lanchonete',
   marmitaria: 'à nossa marmitaria',
   restaurante: 'ao nosso restaurante',
+  doceria: 'à nossa doceria',
+  emporio: 'ao nosso empório',
+  espetaria: 'à nossa espetaria',
+  padaria: 'à nossa padaria',
+  produtos_naturais: 'à nossa loja de produtos naturais',
 };
 
 /** specs/0094-mensagem-boas-vindas-home REQ-2 — texto inicial da mensagem de boas-vindas, nascido
