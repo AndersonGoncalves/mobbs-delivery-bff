@@ -314,6 +314,11 @@ describe('RestaurantSignupController', () => {
     ['restaurante', '#5D4037'],
     ['pastelaria', '#3E44E8'],
     ['lanches_gerais', '#3E44E8'],
+    ['doceria', '#C2185B'],
+    ['emporio', '#5D4037'],
+    ['espetaria', '#EB0031'],
+    ['padaria', '#FFA000'],
+    ['produtos_naturais', '#2E7D32'],
   ])('specs/0324 AC-1: ramo %s nasce com primaryColor %s, texto branco e fundo branco', async (businessType, primaryColor) => {
     const { restaurantRepository, routes } = setup();
 

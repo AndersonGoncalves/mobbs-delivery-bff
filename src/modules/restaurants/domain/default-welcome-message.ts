@@ -11,6 +11,11 @@ const RAMO_BY_BUSINESS_TYPE: Record<BusinessType, string> = {
   lanches_gerais: 'à nossa lanchonete',
   marmitaria: 'à nossa marmitaria',
   restaurante: 'ao nosso restaurante',
+  doceria: 'à nossa doceria',
+  emporio: 'ao nosso empório',
+  espetaria: 'à nossa espetaria',
+  padaria: 'à nossa padaria',
+  produtos_naturais: 'à nossa loja de produtos naturais',
 };
 
 /** specs/0094-mensagem-boas-vindas-home REQ-2 — texto inicial da mensagem de boas-vindas, nascido

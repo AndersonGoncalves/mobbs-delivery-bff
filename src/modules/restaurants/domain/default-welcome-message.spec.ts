@@ -9,6 +9,12 @@ describe('buildDefaultWelcomeMessage (specs/0094-mensagem-boas-vindas-home REQ-2
     // specs/0332 AC-2.
     expect(buildDefaultWelcomeMessage('acai')).toContain('à nossa casa de açaí!');
     expect(buildDefaultWelcomeMessage('sorveteria')).toContain('à nossa sorveteria!');
+    // specs/0334 AC-3.
+    expect(buildDefaultWelcomeMessage('doceria')).toContain('à nossa doceria!');
+    expect(buildDefaultWelcomeMessage('emporio')).toContain('ao nosso empório!');
+    expect(buildDefaultWelcomeMessage('espetaria')).toContain('à nossa espetaria!');
+    expect(buildDefaultWelcomeMessage('padaria')).toContain('à nossa padaria!');
+    expect(buildDefaultWelcomeMessage('produtos_naturais')).toContain('à nossa loja de produtos naturais!');
   });
 
   it('AC-2: a mensagem padrão é a mesma para qualquer ramo, só muda o nome do ramo', () => {

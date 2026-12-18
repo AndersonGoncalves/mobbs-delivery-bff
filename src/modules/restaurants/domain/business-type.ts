@@ -18,6 +18,13 @@ export const BUSINESS_TYPES = [
   'lanches_gerais',
   'marmitaria',
   'restaurante',
+  // specs/0334 (18/12/2026) — ramos novos que nascem só com as categorias (sem produtos de exemplo, ainda sem fotos)
+  // + Bebidas.
+  'doceria',
+  'emporio',
+  'espetaria',
+  'padaria',
+  'produtos_naturais',
 ] as const;
 
 export type BusinessType = (typeof BUSINESS_TYPES)[number];

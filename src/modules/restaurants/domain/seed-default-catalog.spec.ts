@@ -149,6 +149,12 @@ describe('seedDefaultCatalog', () => {
     ['lanches_gerais', ['Lanches', 'Bebidas', 'Sobremesas']],
     ['marmitaria', ['Marmitas', 'Bebidas', 'Sobremesas']],
     ['restaurante', ['Pratos executivos', 'Porções', 'Lanches', 'Bebidas', 'Sobremesas']],
+    // specs/0334 — ramos novos, só com as categorias + Bebidas.
+    ['doceria', ['Doces', 'Bolos e tortas', 'Docinhos', 'Bebidas']],
+    ['emporio', ['Mercearia', 'Frios e laticínios', 'Grãos e cereais', 'Bebidas']],
+    ['espetaria', ['Espetinhos', 'Porções', 'Acompanhamentos', 'Bebidas']],
+    ['padaria', ['Pães', 'Salgados', 'Doces e bolos', 'Bebidas']],
+    ['produtos_naturais', ['Lanches naturais', 'Saladas', 'Sucos e vitaminas', 'Bebidas']],
   ] as const)('specs/0325 AC-1: tipo "%s" nasce com as categorias %j', (businessType, expected) => {
     expect(mergedCategoryNames(businessType)).toEqual(expected);
   });
@@ -173,6 +179,18 @@ describe('seedDefaultCatalog', () => {
     expect(allProducts('sorveteria').map((product) => product.name)).not.toContain('Açaí 500ml');
     expect(DEFAULT_CATALOGS_BY_BUSINESS_TYPE.sorveteria.additionalGroupTemplates.map((item) => item.name)).not.toContain('Acompanhamentos');
   });
+
+  // specs/0334 AC-2 — ramos novos sem produtos de exemplo: só as bebidas reais (com foto) e os grupos de bebidas.
+  it.each(['doceria', 'emporio', 'espetaria', 'padaria', 'produtos_naturais'] as const)(
+    'specs/0334 AC-2: "%s" nasce com as categorias do ramo vazias e só os produtos de Bebidas',
+    (businessType) => {
+      const catalog = DEFAULT_CATALOGS_BY_BUSINESS_TYPE[businessType];
+      const nonDrinks = catalog.categories.filter((category) => category.categoryName !== 'Bebidas');
+      expect(nonDrinks.every((category) => category.products.length === 0)).toBe(true);
+      expect(allProducts(businessType).every((product) => Boolean(product.imageUrl))).toBe(true);
+      expect(catalog.additionalGroupTemplates.map((template) => template.name)).toEqual(['Refri?', 'Bebidas?']);
+    },
+  );
 
   it('specs/0325 AC-3: lanches em geral sem "Coxinha" repetida e com o Suco Natural no fim de Bebidas', async () => {
     const deps = buildDeps();

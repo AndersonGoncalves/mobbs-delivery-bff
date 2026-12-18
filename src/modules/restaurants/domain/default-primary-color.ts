@@ -19,6 +19,12 @@ const PRIMARY_COLOR_BY_BUSINESS_TYPE: Record<BusinessType, string> = {
   lanches_gerais: DEFAULT_PRIMARY_COLOR,
   marmitaria: '#5D4037',
   restaurante: '#5D4037',
+  // specs/0334 — tons da mesma paleta.
+  doceria: '#C2185B',
+  emporio: '#5D4037',
+  espetaria: '#EB0031',
+  padaria: '#FFA000',
+  produtos_naturais: '#2E7D32',
 };
 
 /** Cor primária padrão do ramo; ramo ausente/desconhecido (lojas antigas, seeds) cai no azul padrão. */

@@ -356,7 +356,7 @@ const BATATA_FRITA: DefaultCatalogProduct = { name: 'Batata frita', description:
 
 const SUCO_NATURAL_CATEGORY: DefaultCatalogCategory = { categoryName: 'Bebidas', products: [{ name: 'Suco Natural', price: 8, imageUrl: appImageUrl('suco-natural.webp') }] };
 
-const SINGLE_BUSINESS_CATALOGS: Record<Exclude<BusinessType, 'restaurante'>, DefaultCatalog> = {
+const SINGLE_BUSINESS_CATALOGS: Record<Exclude<BusinessType, 'restaurante' | 'doceria' | 'emporio' | 'espetaria' | 'padaria' | 'produtos_naturais'>, DefaultCatalog> = {
   pizzaria: {
     categories: [
       {
@@ -822,7 +822,21 @@ const RESTAURANTE_CATALOG: DefaultCatalog = {
   ],
 };
 
+/** specs/0334 — ramo novo, ainda sem produtos de exemplo (nem fotos): nasce só com as categorias do ramo, vazias
+ * para o dono preencher, + Bebidas (as bebidas reais, com foto, e os grupos de refrigerantes/bebidas). */
+function categoriesOnlyCatalog(...categoryNames: string[]): DefaultCatalog {
+  return {
+    categories: [...categoryNames.map((categoryName) => ({ categoryName, products: [] })), ...commonCategories('Bebidas')],
+    additionalGroupTemplates: [REFRIGERANTES_TEMPLATE, BEBIDAS_TEMPLATE],
+  };
+}
+
 export const DEFAULT_CATALOGS_BY_BUSINESS_TYPE: Record<BusinessType, DefaultCatalog> = {
   ...SINGLE_BUSINESS_CATALOGS,
   restaurante: RESTAURANTE_CATALOG,
+  doceria: categoriesOnlyCatalog('Doces', 'Bolos e tortas', 'Docinhos'),
+  emporio: categoriesOnlyCatalog('Mercearia', 'Frios e laticínios', 'Grãos e cereais'),
+  espetaria: categoriesOnlyCatalog('Espetinhos', 'Porções', 'Acompanhamentos'),
+  padaria: categoriesOnlyCatalog('Pães', 'Salgados', 'Doces e bolos'),
+  produtos_naturais: categoriesOnlyCatalog('Lanches naturais', 'Saladas', 'Sucos e vitaminas'),
 };
