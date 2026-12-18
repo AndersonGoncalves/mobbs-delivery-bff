@@ -7,7 +7,7 @@ function buildPlatformWhatsApp(connected: boolean, sendMessage = jest.fn().mockR
   };
 }
 
-const INPUT = { phone: '5511999999999', ownerName: 'João da Silva', restaurantName: 'Pizzaria do João', slug: 'pizzaria-do-joao' };
+const INPUT = { phone: '5511999999999', restaurantName: 'Pizzaria do João', slug: 'pizzaria-do-joao' };
 
 describe('PlatformWhatsAppSignupWelcomeNotifier (specs/0312 REQ-5)', () => {
   it('conectado: manda a mensagem de boas-vindas para o número do dono', async () => {

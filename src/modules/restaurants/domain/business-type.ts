@@ -11,10 +11,19 @@ export const BUSINESS_TYPES = [
   'hamburgueria',
   'pastelaria',
   'comida_japonesa',
-  'acai_sorveteria',
+  // specs/0332 (18/12/2026) — "Açaí/Sorveteria" separado em dois ramos, cada um com o seu cardápio. Lojas antigas
+  // continuam gravadas como `acai_sorveteria` (ver `LEGACY_BUSINESS_TYPES`).
+  'acai',
+  'sorveteria',
   'lanches_gerais',
   'marmitaria',
   'restaurante',
 ] as const;
 
 export type BusinessType = (typeof BUSINESS_TYPES)[number];
+
+/** specs/0332 — ramo que não é mais oferecido no cadastro, mas continua gravado em lojas antigas
+ * (`Restaurant.category`): o de cada um aponta para os ramos que o substituíram. */
+export const LEGACY_BUSINESS_TYPES: Record<string, readonly BusinessType[]> = {
+  acai_sorveteria: ['acai', 'sorveteria'],
+};

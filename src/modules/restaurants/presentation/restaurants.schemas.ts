@@ -265,7 +265,9 @@ export const setActiveSchema = z.object({ isActive: z.boolean() });
 // decide o catálogo inicial (REQ-9), sempre pedido no formulário de cadastro.
 export const signupSchema = z.object({
   name: z.string().min(1),
-  ownerName: z.string().trim().min(1),
+  // Ajuste do usuário (18/12/2026) — o cadastro grátis não pede mais o nome do responsável; opcional para clientes
+  // antigos que ainda mandam (vira o nome do operador dono; sem nome, a retaguarda mostra o e-mail).
+  ownerName: z.string().trim().max(120).optional().default(''),
   // specs/0047-ajustes-diversos-onboarding-estoque-pagamento REQ-3.
   whatsapp: z.string().min(1).transform(normalizePhoneNumber),
   businessType: z.enum(BUSINESS_TYPES),

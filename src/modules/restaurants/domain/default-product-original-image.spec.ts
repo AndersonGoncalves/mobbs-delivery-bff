@@ -18,6 +18,13 @@ describe('default-product-original-image', () => {
     expect(findDefaultCatalogImageUrl('acai_sorveteria', 'Coxinha de frango')).toContain('app-imagens/coxinha-frango.jpeg');
   });
 
+  // specs/0332 AC-4 — o ramo antigo procura nos cardápios do Açaí e da Sorveteria.
+  it('specs/0332 AC-4: loja antiga acai_sorveteria acha a foto do copo de açaí e do sundae', () => {
+    expect(findDefaultCatalogImageUrl('acai_sorveteria', 'Açaí 500ml')).toContain('app-imagens/acai-500ml.webp');
+    expect(findDefaultCatalogImageUrl('acai_sorveteria', 'Sundae')).toContain('app-imagens/sundae.webp');
+    expect(findDefaultCatalogImageUrl('acai', 'Sundae')).toBeUndefined();
+  });
+
   // specs/0325 REQ-8 — o Hot Roll (antigo exemplo de produto sem foto) ganhou foto; hoje todo produto do padrão tem.
   it('nome desconhecido ou ramo desconhecido: sem original', () => {
     expect(findDefaultCatalogImageUrl('comida_japonesa', 'Hot Roll')).toContain('app-imagens/hot-roll.webp');

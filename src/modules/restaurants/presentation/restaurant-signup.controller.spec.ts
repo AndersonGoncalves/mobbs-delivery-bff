@@ -237,7 +237,7 @@ describe('RestaurantSignupController', () => {
     );
 
     expect(json).toHaveBeenCalledWith(201, { restaurantId: 'r-1', slug: 'pizzaria-do-joao' });
-    expect(signupWelcomeNotifier.notify).toHaveBeenCalledWith({ phone: '5511999999999', ownerName: 'João da Silva', restaurantName: 'Pizzaria do João', slug: 'pizzaria-do-joao' });
+    expect(signupWelcomeNotifier.notify).toHaveBeenCalledWith({ phone: '5511999999999', restaurantName: 'Pizzaria do João', slug: 'pizzaria-do-joao' });
   });
 
   it('specs/0312 AC-6: falha nas boas-vindas não muda a resposta do cadastro', async () => {
@@ -307,7 +307,8 @@ describe('RestaurantSignupController', () => {
   it.each([
     ['pizzaria', '#EB0031'],
     ['comida_japonesa', '#EB0031'],
-    ['acai_sorveteria', '#7B1FA2'],
+    ['acai', '#7B1FA2'],
+    ['sorveteria', '#C2185B'],
     ['hamburgueria', '#F57C00'],
     ['marmitaria', '#5D4037'],
     ['restaurante', '#5D4037'],
@@ -445,23 +446,32 @@ describe('RestaurantSignupController', () => {
     ).rejects.toMatchObject({ statusCode: 400 });
   });
 
-  it('rejeita com 400 quando o nome do responsável está ausente ou vazio', async () => {
+  // specs/0332 AC-1 — "Açaí/Sorveteria" não é mais oferecido: o cadastro com o ramo antigo é recusado.
+  it('specs/0332 AC-1: recusa o ramo antigo acai_sorveteria (400)', async () => {
     const { routes } = setup();
+    await expect(
+      runAuthenticatedChain(
+        routes['POST /restaurants/signup'],
+        { body: { name: 'Açaí do João', whatsapp: '11999999999', businessType: 'acai_sorveteria' }, user: { email: 'joao@exemplo.com' } },
+        { json: jest.fn() },
+      ),
+    ).rejects.toMatchObject({ statusCode: 400 });
+  });
 
-    await expect(
-      runAuthenticatedChain(
-        routes['POST /restaurants/signup'],
-        { body: { name: 'Pizzaria do João', ownerName: '   ', whatsapp: '11999999999', businessType: 'pizzaria' }, user: { email: 'joao@exemplo.com' } },
-        { json: jest.fn() },
-      ),
-    ).rejects.toMatchObject({ statusCode: 400 });
-    await expect(
-      runAuthenticatedChain(
-        routes['POST /restaurants/signup'],
-        { body: { name: 'Pizzaria do João', whatsapp: '11999999999', businessType: 'pizzaria' }, user: { email: 'joao@exemplo.com' } },
-        { json: jest.fn() },
-      ),
-    ).rejects.toMatchObject({ statusCode: 400 });
+  // Ajuste do usuário (18/12/2026) — o nome do responsável deixou de ser pedido: sem ele, o cadastro segue e o
+  // operador dono fica sem nome (a retaguarda mostra o e-mail).
+  it('aceita o cadastro sem o nome do responsável', async () => {
+    const { routes, operatorRepository } = setup();
+    const json = jest.fn();
+
+    await runAuthenticatedChain(
+      routes['POST /restaurants/signup'],
+      { body: { name: 'Pizzaria do João', whatsapp: '11999999999', businessType: 'pizzaria' }, user: { email: 'joao@exemplo.com' } },
+      { json },
+    );
+
+    expect(json).toHaveBeenCalledWith(201, expect.objectContaining({ slug: 'pizzaria-do-joao' }));
+    expect(operatorRepository.create).toHaveBeenCalledWith('r-1', 'joao@exemplo.com', 'dono', '');
   });
 
   it('rejeita com 400 quando businessType não é um dos tipos aceitos', async () => {

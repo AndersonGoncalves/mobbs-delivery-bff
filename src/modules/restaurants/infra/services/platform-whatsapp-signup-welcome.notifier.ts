@@ -11,7 +11,7 @@ import { environment } from '../../../../shared/config/environment';
 export class PlatformWhatsAppSignupWelcomeNotifier implements ISignupWelcomeNotifier {
   constructor(private readonly platformWhatsApp: IPlatformWhatsAppConnectionService) {}
 
-  async notify(input: { phone: string; ownerName: string; restaurantName: string; slug: string }): Promise<void> {
+  async notify(input: { phone: string; restaurantName: string; slug: string }): Promise<void> {
     const phone = input.phone.replace(/\D/g, '');
     if (!phone) return;
     try {

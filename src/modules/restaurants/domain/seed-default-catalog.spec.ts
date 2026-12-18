@@ -93,7 +93,8 @@ describe('seedDefaultCatalog', () => {
   });
 
   it('specs/0265 AC-1: açaís e sorvetes do Açaí/Sorveteria têm foto própria em app-imagens/', () => {
-    const photos = DEFAULT_CATALOGS_BY_BUSINESS_TYPE.acai_sorveteria.categories
+    // specs/0332 — mesmas fotos, agora divididas entre os ramos Açaí e Sorveteria.
+    const photos = [...DEFAULT_CATALOGS_BY_BUSINESS_TYPE.acai.categories, ...DEFAULT_CATALOGS_BY_BUSINESS_TYPE.sorveteria.categories]
       .filter((category) => ['Açaí', 'Sorvetes'].includes(category.categoryName))
       .flatMap((category) => category.products.map((product) => [product.name, product.imageUrl?.split('app-imagens/')[1]]));
 
@@ -142,7 +143,9 @@ describe('seedDefaultCatalog', () => {
     ['hamburgueria', ['Hambúrgueres', 'Porções', 'Bebidas', 'Sobremesas']],
     ['pastelaria', ['Pastéis', 'Lanches', 'Bebidas', 'Sobremesas']],
     ['comida_japonesa', ['Combinados', 'Bebidas', 'Sobremesas']],
-    ['acai_sorveteria', ['Açaí', 'Sorvetes', 'Bebidas']],
+    // specs/0332 — Açaí e Sorveteria separados.
+    ['acai', ['Açaí', 'Bebidas']],
+    ['sorveteria', ['Sorvetes', 'Bebidas']],
     ['lanches_gerais', ['Lanches', 'Bebidas', 'Sobremesas']],
     ['marmitaria', ['Marmitas', 'Bebidas', 'Sobremesas']],
     ['restaurante', ['Pratos executivos', 'Porções', 'Lanches', 'Bebidas', 'Sobremesas']],
@@ -158,10 +161,17 @@ describe('seedDefaultCatalog', () => {
     }
   });
 
-  it('specs/0325 AC-2: açaí sem sobremesas comuns (nem salgados)', () => {
-    const names = allProducts('acai_sorveteria').map((product) => product.name);
+  it.each(['acai', 'sorveteria'] as const)('specs/0325 AC-2 / 0332: "%s" sem sobremesas comuns (nem salgados)', (businessType) => {
+    const names = allProducts(businessType).map((product) => product.name);
     expect(names).not.toContain('Pudim de leite');
     expect(names).not.toContain('Coxinha de frango');
+  });
+
+  // specs/0332 AC-1 — cada ramo só com os seus produtos.
+  it('specs/0332 AC-1: Açaí sem sorvetes e Sorveteria sem açaí nem os grupos do copo', () => {
+    expect(allProducts('acai').map((product) => product.name)).not.toContain('Sundae');
+    expect(allProducts('sorveteria').map((product) => product.name)).not.toContain('Açaí 500ml');
+    expect(DEFAULT_CATALOGS_BY_BUSINESS_TYPE.sorveteria.additionalGroupTemplates.map((item) => item.name)).not.toContain('Acompanhamentos');
   });
 
   it('specs/0325 AC-3: lanches em geral sem "Coxinha" repetida e com o Suco Natural no fim de Bebidas', async () => {
@@ -421,19 +431,20 @@ describe('seedDefaultCatalog', () => {
   });
 
   // specs/0249 S19 + specs/0248 D11 — cardápio padrão de Açaí/Sorveteria (só lojas novas).
-  describe('specs/0249 S19 / 0248 D11: Açaí/Sorveteria', () => {
-    const catalog = DEFAULT_CATALOGS_BY_BUSINESS_TYPE.acai_sorveteria;
+  // specs/0332 — agora dois ramos: o copo de açaí no Açaí, os sorvetes na Sorveteria.
+  describe('specs/0249 S19 / 0248 D11 / 0332: Açaí e Sorveteria', () => {
+    const catalog = DEFAULT_CATALOGS_BY_BUSINESS_TYPE.acai;
     const template = (name: string) => catalog.additionalGroupTemplates.find((item) => item.name === name)!;
 
     // specs/0325 REQ-2 — sem "Sobremesas" também.
-    it('categorias [Açaí, Sorvetes, Bebidas], sem "Lanches" (coxinha etc.)', () => {
-      expect(catalog.categories.map((category) => category.categoryName)).toEqual(['Açaí', 'Sorvetes', 'Bebidas']);
+    it('Açaí: categorias [Açaí, Bebidas], sem "Lanches" (coxinha etc.)', () => {
+      expect(catalog.categories.map((category) => category.categoryName)).toEqual(['Açaí', 'Bebidas']);
       const names = catalog.categories.flatMap((category) => category.products.map((product) => product.name));
       expect(names).not.toContain('Coxinha de frango');
     });
 
-    it('"Sorvetes" traz sorvetes com preço', () => {
-      const sorvetes = catalog.categories.find((category) => category.categoryName === 'Sorvetes')!.products;
+    it('Sorveteria: "Sorvetes" traz sorvetes com preço', () => {
+      const sorvetes = DEFAULT_CATALOGS_BY_BUSINESS_TYPE.sorveteria.categories.find((category) => category.categoryName === 'Sorvetes')!.products;
       expect(sorvetes.map((product) => product.name)).toEqual(
         expect.arrayContaining(['Sorvete 1 bola', 'Sorvete 2 bolas', 'Casquinha', 'Milkshake 300 ml']),
       );
@@ -453,7 +464,7 @@ describe('seedDefaultCatalog', () => {
     it('os 3 copos de açaí (um por tamanho, sem grupo de tamanho) nascem ligados aos dois grupos por templateId', async () => {
       const deps = buildDeps();
 
-      await seedDefaultCatalog('r-1', 'acai_sorveteria', deps);
+      await seedDefaultCatalog('r-1', 'acai', deps);
 
       expect(catalog.additionalGroupTemplates.map((item) => item.name)).not.toContain('Tamanho do copo');
       const updates = (deps.productRepository.update as jest.Mock).mock.calls;

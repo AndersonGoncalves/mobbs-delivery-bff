@@ -3,6 +3,9 @@ import { DEFAULT_PRIMARY_COLOR, defaultPrimaryColorFor } from './default-primary
 
 describe('defaultPrimaryColorFor (specs/0324-cor-primaria-por-ramo REQ-1)', () => {
   it('AC-1: cor do ramo escolhido no cadastro', () => {
+    // specs/0332 — Açaí mantém o roxo; Sorveteria rosa; loja antiga `acai_sorveteria` continua roxa.
+    expect(defaultPrimaryColorFor('acai')).toBe('#7B1FA2');
+    expect(defaultPrimaryColorFor('sorveteria')).toBe('#C2185B');
     expect(defaultPrimaryColorFor('acai_sorveteria')).toBe('#7B1FA2');
     expect(defaultPrimaryColorFor('pizzaria')).toBe('#EB0031');
     expect(defaultPrimaryColorFor('comida_japonesa')).toBe('#EB0031');

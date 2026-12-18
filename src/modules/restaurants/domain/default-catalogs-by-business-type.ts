@@ -634,7 +634,8 @@ const SINGLE_BUSINESS_CATALOGS: Record<Exclude<BusinessType, 'restaurante'>, Def
   // quantidade do app (min == max > 1).
   // specs/0265 REQ-1 (09/12/2026) — fotos próprias em `app-imagens/` (prod e hml, com miniatura); os 3 copos de
   // açaí e as 2 opções de sorvete em bolas usam hoje a mesma foto, mas cada produto tem o seu arquivo (troca um só).
-  acai_sorveteria: {
+  // specs/0332 (18/12/2026) — Açaí e Sorveteria separados (antes um ramo só, `acai_sorveteria`): mesmas fotos.
+  acai: {
     categories: [
       {
         categoryName: 'Açaí',
@@ -642,16 +643,6 @@ const SINGLE_BUSINESS_CATALOGS: Record<Exclude<BusinessType, 'restaurante'>, Def
           { name: 'Açaí 300ml', price: 12, imageUrl: appImageUrl('acai-300ml.webp'), linkedAdditionalGroupTemplateNames: ACAI_CUP_TEMPLATE_NAMES },
           { name: 'Açaí 500ml', price: 16, imageUrl: appImageUrl('acai-500ml.webp'), linkedAdditionalGroupTemplateNames: ACAI_CUP_TEMPLATE_NAMES },
           { name: 'Açaí 700ml', price: 20, imageUrl: appImageUrl('acai-700ml.webp'), linkedAdditionalGroupTemplateNames: ACAI_CUP_TEMPLATE_NAMES },
-        ],
-      },
-      {
-        categoryName: 'Sorvetes',
-        products: [
-          { name: 'Sorvete 1 bola', description: 'Uma bola do sabor que preferir, no copinho.', price: 7, imageUrl: appImageUrl('sorvete-1-bola.webp') },
-          { name: 'Sorvete 2 bolas', description: 'Duas bolas dos sabores que preferir, no copinho.', price: 12, imageUrl: appImageUrl('sorvete-2-bolas.webp') },
-          { name: 'Casquinha', description: 'Sorvete na casquinha crocante.', price: 6, imageUrl: appImageUrl('casquinha.webp') },
-          { name: 'Sundae', description: 'Sorvete com calda e cobertura.', price: 10, imageUrl: appImageUrl('sundae.webp') },
-          { name: 'Milkshake 300 ml', description: 'Sorvete batido com leite.', price: 14, imageUrl: appImageUrl('milkshake-300ml.webp') },
         ],
       },
       // specs/0325 REQ-2 — só Bebidas: sem salgados (S19) e sem as sobremesas comuns (o ramo já é sobremesa).
@@ -690,6 +681,22 @@ const SINGLE_BUSINESS_CATALOGS: Record<Exclude<BusinessType, 'restaurante'>, Def
       REFRIGERANTES_TEMPLATE,
       BEBIDAS_TEMPLATE,
     ],
+  },
+  sorveteria: {
+    categories: [
+      {
+        categoryName: 'Sorvetes',
+        products: [
+          { name: 'Sorvete 1 bola', description: 'Uma bola do sabor que preferir, no copinho.', price: 7, imageUrl: appImageUrl('sorvete-1-bola.webp') },
+          { name: 'Sorvete 2 bolas', description: 'Duas bolas dos sabores que preferir, no copinho.', price: 12, imageUrl: appImageUrl('sorvete-2-bolas.webp') },
+          { name: 'Casquinha', description: 'Sorvete na casquinha crocante.', price: 6, imageUrl: appImageUrl('casquinha.webp') },
+          { name: 'Sundae', description: 'Sorvete com calda e cobertura.', price: 10, imageUrl: appImageUrl('sundae.webp') },
+          { name: 'Milkshake 300 ml', description: 'Sorvete batido com leite.', price: 14, imageUrl: appImageUrl('milkshake-300ml.webp') },
+        ],
+      },
+      ...commonCategories('Bebidas'),
+    ],
+    additionalGroupTemplates: [REFRIGERANTES_TEMPLATE, BEBIDAS_TEMPLATE],
   },
   lanches_gerais: {
     categories: [
