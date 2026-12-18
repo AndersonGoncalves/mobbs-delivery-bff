@@ -54,7 +54,7 @@ const ARTICLES = [
   articleV2({
     id: `help-retaguarda-${MODULE_KEY}-ifood`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
     itemOrder: 3, itemLabel: 'iFood', linkTo: '/settings/ifood', title: 'iFood (pedidos do iFood no painel)',
-    slug: 'ifood',
+    slug: 'ifood', videos: helpVideos(49),
     para: 'Traz os pedidos feitos no iFood para a tela Pedidos do app, junto com os pedidos do seu app. Assim você atende tudo num lugar só.',
     quem: ['Só o dono.'],
     passos: [
@@ -73,7 +73,7 @@ const ARTICLES = [
   articleV2({
     id: `help-retaguarda-${MODULE_KEY}-99food`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
     itemOrder: 4, itemLabel: '99Food', linkTo: '/settings/99food', title: '99Food (pedidos do 99Food no painel)',
-    slug: '99food',
+    slug: '99food', videos: helpVideos(50),
     para: 'Traz os pedidos feitos no 99Food para a tela Pedidos do app, junto com os pedidos do seu app. Com o 99 Entrega ativado, você também pode chamar um entregador da 99 para esses pedidos.',
     quem: ['Só o dono.'],
     passos: [

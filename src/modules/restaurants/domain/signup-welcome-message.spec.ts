@@ -15,7 +15,7 @@ describe('buildSignupWelcomeMessage (specs/0312 REQ-5)', () => {
         'https://bsdelivery.com.br/painel',
         '',
         '🎬 Primeiros passos:',
-        'https://www.youtube.com/watch?v=TehB2GI0FFI&list=PLfqH7XcA4sVk',
+        'https://www.youtube.com/playlist?list=PLfqH7XcA4sVk',
         '',
         '📚 Central de Ajuda:',
         'https://bsdelivery.com.br/ajuda',

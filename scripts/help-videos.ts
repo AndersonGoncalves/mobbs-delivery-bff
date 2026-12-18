@@ -236,6 +236,23 @@ export const HELP_VIDEOS: Record<number, HelpArticleVideo> = {
     title: 'Como mandar uma campanha no WhatsApp para os meus clientes?',
     url: `${VIDEO_BASE}/48-como-mandar-uma-campanha-no-whatsapp-para-os-meus-clientes.mp4`,
   },
+  // specs/0303 T023 (18/12/2026) — bloco L gravado com dados simulados no banco de hml (pedidos fictícios; iFood e
+  // 99Food sem loja real; impressão com o programa de verdade e impressora simulada).
+  49: {
+    number: 49,
+    title: 'Como receber os pedidos do iFood no BsDelivery?',
+    url: `${VIDEO_BASE}/49-como-receber-os-pedidos-do-ifood-no-bsdelivery.mp4`,
+  },
+  50: {
+    number: 50,
+    title: 'Como conectar o 99Food e usar o 99 Entrega?',
+    url: `${VIDEO_BASE}/50-como-conectar-o-99food-e-usar-o-99-entrega.mp4`,
+  },
+  51: {
+    number: 51,
+    title: 'Como deixar a impressão automática funcionando?',
+    url: `${VIDEO_BASE}/51-como-deixar-a-impressao-automatica-funcionando.mp4`,
+  },
   52: {
     number: 52,
     title: 'Como tirar os relatórios de vendas, caixa e contas?',
