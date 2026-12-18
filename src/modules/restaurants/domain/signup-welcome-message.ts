@@ -5,7 +5,9 @@
  * primeiros passos e, embaixo, a Central de Ajuda. Ajuste de 15/12/2026 (pedido do usuário): cada link numa linha
  * própria, abaixo do título, com uma linha em branco entre os blocos; "Seu painel administrativo" e "Primeiros passos".
  */
-export const SIGNUP_WELCOME_VIDEOS_URL = 'https://www.youtube.com/watch?v=TehB2GI0FFI&list=PLfqH7XcA4sVk';
+// Ajuste do usuário (18/12/2026): link da playlist (não de um vídeo dela) — o vídeo 01 foi trocado no YouTube e o link
+// antigo (`watch?v=TehB2GI0FFI…`) quebrou; a playlist mantém o endereço quando os vídeos são trocados.
+export const SIGNUP_WELCOME_VIDEOS_URL = 'https://www.youtube.com/playlist?list=PLfqH7XcA4sVk';
 
 /** `publicAppBaseUrl`: `environment.publicApp.baseUrl` (produção `https://bsdelivery.com.br`, hml o domínio de hml). */
 // Ajuste do usuário (18/12/2026) — o cadastro não pede mais o nome do dono: a saudação é sempre "Olá! 🎉".

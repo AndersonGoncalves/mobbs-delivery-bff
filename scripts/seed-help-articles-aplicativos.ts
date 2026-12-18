@@ -11,17 +11,18 @@ dotenv.config({ path: '.env' });
 
 import { HelpArticleModel } from '../src/modules/help/infra/help-article.mongoose.model';
 import { articleV2 } from './help-article-v2';
+import { helpVideos } from './help-videos';
 
 const MODULE_KEY = 'aplicativos';
 const MODULE_LABEL = 'Aplicativos';
 const MODULE_ORDER = 11;
 
 const ARTICLES = [
-  // specs/0244 (13/12/2026) — versão 2 (capturas em v2/aplicativos e slug público; sem vídeo).
+  // specs/0244 (13/12/2026) — versão 2 (capturas em v2/aplicativos e slug público); vídeo 51 desde 18/12/2026.
   articleV2({
     id: `help-retaguarda-${MODULE_KEY}-impressao-automatica`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
     itemOrder: 1, itemLabel: 'Impressão Automática', linkTo: '/auto-print', title: 'Impressão Automática',
-    slug: 'impressao-automatica',
+    slug: 'impressao-automatica', videos: helpVideos(51),
     para: 'Imprime o pedido sozinho, sem ninguém clicar em "Imprimir". Funciona com um programa instalado no computador ligado à impressora.',
     quem: ['Dono, gerente e financeiro.'],
     passos: [
