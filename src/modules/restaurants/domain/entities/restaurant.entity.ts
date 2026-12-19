@@ -360,6 +360,9 @@ export interface IRestaurant {
   /** "HH:mm", default "04:00" (madrugada — horário em que a esmagadora maioria dos restaurantes
    * já não tem nenhum movimento). Só relevante quando `cashRegisterAutoCloseMode === 'automatic'`. */
   cashRegisterAutoCloseTime: string;
+  /** specs/0342 REQ-1 — fundo de troco usado quando o caixa abre sozinho (abertura automática ou primeira venda do
+   * dia). Ausente/0 = abre com R$ 0,00, como antes. */
+  cashRegisterDefaultOpeningBalance?: number;
   /** Pedido explícito do usuário — liga/desliga global do bloqueio de clientes por telefone
    * (`BlockedCustomer`, módulo `customer-blocking`); desligado (default) não bloqueia ninguém
    * mesmo com números cadastrados na lista — a lista e o liga/desliga são independentes. */

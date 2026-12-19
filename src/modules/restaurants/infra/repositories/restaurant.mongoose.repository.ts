@@ -121,6 +121,7 @@ interface RestaurantLeanDocument {
   cashRegisterMode?: CashRegisterMode;
   cashRegisterAutoCloseMode?: CashRegisterMode;
   cashRegisterAutoCloseTime?: string;
+  cashRegisterDefaultOpeningBalance?: number;
   customerBlockingEnabled?: boolean;
   driveThruEnabled?: boolean;
   autoPrintEnabled?: boolean;
@@ -268,6 +269,7 @@ function toEntity(doc: RestaurantLeanDocument): IRestaurant {
     cashRegisterMode: doc.cashRegisterMode ?? 'manual',
     cashRegisterAutoCloseMode: doc.cashRegisterAutoCloseMode ?? 'manual',
     cashRegisterAutoCloseTime: doc.cashRegisterAutoCloseTime ?? '04:00',
+    cashRegisterDefaultOpeningBalance: doc.cashRegisterDefaultOpeningBalance ?? 0,
     customerBlockingEnabled: doc.customerBlockingEnabled ?? false,
     driveThruEnabled: doc.driveThruEnabled ?? false,
     autoPrintEnabled: doc.autoPrintEnabled ?? false,

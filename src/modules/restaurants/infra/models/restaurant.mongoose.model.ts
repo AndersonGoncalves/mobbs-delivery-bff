@@ -187,6 +187,8 @@ const restaurantSchema = new Schema(
     // nasce 'automatic' pra restaurante novo).
     cashRegisterAutoCloseMode: { type: String, enum: ['manual', 'automatic'], required: true, default: 'manual' },
     cashRegisterAutoCloseTime: { type: String, required: true, default: '04:00' },
+    // specs/0342 REQ-1 — fundo de troco da abertura automática.
+    cashRegisterDefaultOpeningBalance: { type: Number, min: 0 },
     // Pedido explícito do usuário — default desligado preserva o comportamento atual (sem
     // nenhuma restrição) de todo restaurante já existente.
     customerBlockingEnabled: { type: Boolean, required: true, default: false },

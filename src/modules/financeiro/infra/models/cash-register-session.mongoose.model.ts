@@ -23,6 +23,9 @@ const cashRegisterSessionSchema = new Schema(
     // Ajuste explícito do usuário (02/11/2026) — auditoria de reabertura (só dono).
     reopenedBy: { type: String },
     reopenedAt: { type: Date },
+    // specs/0342 REQ-3 — conferência do fundo de troco.
+    openingConfirmedBy: { type: String },
+    openingConfirmedAt: { type: Date },
   },
   { _id: false, timestamps: false },
 );

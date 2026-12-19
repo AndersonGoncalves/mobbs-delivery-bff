@@ -153,6 +153,8 @@ export const restaurantProfileSchema = z
     // abaixo ("HH:mm").
     cashRegisterAutoCloseMode: z.enum(['manual', 'automatic']),
     cashRegisterAutoCloseTime: z.string().regex(/^\d{2}:\d{2}$/),
+    // specs/0342 REQ-1 — fundo de troco da abertura automática.
+    cashRegisterDefaultOpeningBalance: z.number().nonnegative().max(1_000_000),
     // Pedido explícito do usuário — liga/desliga global do bloqueio de clientes.
     customerBlockingEnabled: z.boolean(),
     // specs/0262 REQ-1 — chave "Tenho Drive-Thru" da tela Mesas.

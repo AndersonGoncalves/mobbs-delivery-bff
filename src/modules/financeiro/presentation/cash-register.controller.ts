@@ -268,6 +268,30 @@ export class CashRegisterController extends BaseRouter {
       }
     });
 
+    // specs/0342 REQ-2/REQ-3 — confere (ou corrige) o fundo de troco de um caixa aberto. Usado principalmente quando o
+    // caixa abriu sozinho (abertura automática ou primeira venda): a tela pede a confirmação no primeiro acesso.
+    application.patch(
+      '/restaurants/me/cash-register/:id/opening-balance',
+      ...authenticated,
+      async (req: Request, res: Response) => {
+        const { openingBalance } = parseBody(openCashRegisterSchema, req.body);
+        const session = await this.findOwnedSession(req.params.id, req.restaurantId!);
+        if (session.status !== 'aberto') throw new BadRequestError('Sessão de caixa já está fechada');
+        const updated = await this.cashRegisterRepository.confirmOpeningBalance(session.id, openingBalance, req.operatorId);
+        const changed = session.openingBalance !== openingBalance;
+        recordAudit(req, {
+          area: 'caixa',
+          action: 'cash_register.opening_confirmed',
+          description: changed
+            ? `Corrigiu o fundo de troco do caixa de ${formatAuditValue(session.openingBalance, 'money')} para ${formatAuditValue(openingBalance, 'money')}`
+            : `Confirmou o fundo de troco do caixa (${formatAuditValue(openingBalance, 'money')})`,
+          target: { type: 'cash_register_session', id: session.id, label: `Caixa de ${session.businessDate ?? cashRegisterDate(new Date(session.openedAt))}` },
+          ...(changed ? { changes: [{ field: 'openingBalance', label: 'Fundo de troco', from: formatAuditValue(session.openingBalance, 'money'), to: formatAuditValue(openingBalance, 'money') }] } : {}),
+        });
+        res.json(200, updated);
+      },
+    );
+
     // AC-6 — lançamento manual (entrada ou saída), só numa sessão aberta e do próprio restaurante.
     application.post(
       '/restaurants/me/cash-register/:id/movements',

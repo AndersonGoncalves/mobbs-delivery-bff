@@ -53,6 +53,7 @@ export const RESTAURANT_AUDIT_FIELDS: Record<string, AuditFieldSpec> = {
   cashRegisterMode: { label: 'Abertura do caixa', values: { manual: 'Abrir manualmente', automatic: 'Abrir automaticamente' } },
   cashRegisterAutoCloseMode: { label: 'Fechamento do caixa', values: { manual: 'Fechar manualmente', automatic: 'Fechar automaticamente' } },
   cashRegisterAutoCloseTime: 'Horário de fechamento do caixa',
+  cashRegisterDefaultOpeningBalance: { label: 'Fundo de troco da abertura automática', format: 'money' },
   customerBlockingEnabled: 'Bloqueio de clientes',
   driveThruEnabled: 'Drive-Thru',
   autoPrintEnabled: 'Impressão automática',

@@ -67,6 +67,7 @@ export type RestaurantProfileUpdate = Partial<
     | 'orderCancelledWhatsAppTemplate'
     | 'facebookUrl'
     | 'cashRegisterMode'
+    | 'cashRegisterDefaultOpeningBalance'
     | 'customerBlockingEnabled'
     | 'driveThruEnabled'
     | 'autoPrintEnabled'

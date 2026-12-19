@@ -21,6 +21,9 @@ function buildFakeApplication() {
     post: (path: string, ...handlers: RouteHandler[]) => {
       routes[`POST ${path}`] = handlers;
     },
+    patch: (path: string, ...handlers: RouteHandler[]) => {
+      routes[`PATCH ${path}`] = handlers;
+    },
   };
   return { application: application as unknown as Server, routes };
 }
@@ -646,6 +649,46 @@ describe('CashRegisterController', () => {
   // `runOperatorChain` (slice(3)) passa por `requireOwnerRole()` de verdade aqui (diferente das
   // outras rotas acima, só `requireOperatorRole` é pulado) — por isso os testes setam
   // `req.operatorRole` explicitamente, no mesmo padrão de `restaurant-operators.controller.spec.ts`.
+  describe('specs/0342 PATCH /restaurants/me/cash-register/:id/opening-balance', () => {
+    const route = 'PATCH /restaurants/me/cash-register/:id/opening-balance';
+
+    it('AC-2: corrige o fundo de troco de um caixa aberto e registra quem conferiu', async () => {
+      const confirmOpeningBalance = jest.fn().mockResolvedValue(buildSession({ openingBalance: 120, openingConfirmedBy: 'op-1' }));
+      const { routes } = setup({
+        cashRegisterRepository: { findById: jest.fn().mockResolvedValue(buildSession({ openingBalance: 0, openedAutomatically: true })), confirmOpeningBalance },
+      });
+      const json = jest.fn();
+
+      await runOperatorChain(routes[route], { restaurantId: 'r-1', operatorRole: 'gerente', operatorId: 'op-1', params: { id: 'cr-1' }, body: { openingBalance: 120 } }, { json });
+
+      expect(confirmOpeningBalance).toHaveBeenCalledWith('cr-1', 120, 'op-1');
+      expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ openingBalance: 120, openingConfirmedBy: 'op-1' }));
+    });
+
+    it('AC-2: recusa caixa fechado (400) e valor negativo', async () => {
+      const confirmOpeningBalance = jest.fn();
+      const { routes } = setup({
+        cashRegisterRepository: { findById: jest.fn().mockResolvedValue(buildSession({ status: 'fechado' })), confirmOpeningBalance },
+      });
+
+      await expect(
+        runOperatorChain(routes[route], { restaurantId: 'r-1', operatorRole: 'dono', params: { id: 'cr-1' }, body: { openingBalance: 50 } }, { json: jest.fn() }),
+      ).rejects.toMatchObject({ statusCode: 400 });
+      await expect(
+        runOperatorChain(routes[route], { restaurantId: 'r-1', operatorRole: 'dono', params: { id: 'cr-1' }, body: { openingBalance: -1 } }, { json: jest.fn() }),
+      ).rejects.toMatchObject({ statusCode: 400 });
+      expect(confirmOpeningBalance).not.toHaveBeenCalled();
+    });
+
+    it('AC-2: garçom não confere o caixa (403)', async () => {
+      const { routes } = setup();
+
+      await expect(
+        routes[route][2]({ restaurantId: 'r-1', operatorRole: 'garcom', params: { id: 'cr-1' }, body: { openingBalance: 50 } }, { json: jest.fn() }),
+      ).rejects.toMatchObject({ statusCode: 403 });
+    });
+  });
+
   describe('POST /restaurants/me/cash-register/:id/reopen', () => {
     it('dono consegue reabrir um caixa fechado', async () => {
       const { cashRegisterRepository, routes } = setup({

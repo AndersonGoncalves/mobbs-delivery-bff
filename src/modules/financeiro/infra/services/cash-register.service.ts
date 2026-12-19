@@ -225,8 +225,10 @@ export class CashRegisterService implements ICashRegisterService {
   }
 
   private async openSessionForFirstSale(restaurantId: string): Promise<{ id: string } | null> {
+    // specs/0342 REQ-1 — mesma regra da abertura automática: começa com o fundo de troco padrão da loja.
+    const restaurant = await this.restaurantRepository.findById(restaurantId);
     try {
-      return await this.cashRegisterRepository.open(restaurantId, 0, AUTOMATIC_ACTOR, true);
+      return await this.cashRegisterRepository.open(restaurantId, restaurant?.cashRegisterDefaultOpeningBalance ?? 0, AUTOMATIC_ACTOR, true);
     } catch (error) {
       // Corrida: duas vendas chegaram juntas e a outra já abriu uma sessão (specs/0219 — o
       // conflito agora é sobre "existe sessão aberta", não mais sobre "existe sessão desta
@@ -380,7 +382,8 @@ export class CashRegisterService implements ICashRegisterService {
       const hasStuckOpenSession = (await this.cashRegisterRepository.findPendingSessions(restaurantId)).length > 0;
       if (hasStuckOpenSession) return;
       try {
-        await this.cashRegisterRepository.open(restaurantId, 0, AUTOMATIC_ACTOR, true, now);
+        // specs/0342 REQ-1 — abre com o fundo de troco padrão da loja (0 quando não configurado).
+        await this.cashRegisterRepository.open(restaurantId, restaurant.cashRegisterDefaultOpeningBalance ?? 0, AUTOMATIC_ACTOR, true, now);
       } catch (error) {
         // Outra requisição pode ter aberto o mesmo caixa enquanto consultávamos.
         if (!(await this.cashRegisterRepository.findSessionByDate(restaurantId, cashRegisterDate(now)))) throw error;
