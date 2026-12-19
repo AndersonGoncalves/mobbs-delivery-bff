@@ -108,6 +108,9 @@ import { OrderMongooseRepository } from './modules/orders/infra/repositories/ord
 import { StockReservationService } from './modules/orders/domain/services/stock-reservation.service';
 import { PaymentMongooseRepository } from './modules/orders/infra/repositories/payment.mongoose.repository';
 import { OrderPixChargeService } from './modules/orders/domain/services/order-pix-charge.service';
+import type { IOrder } from './modules/orders/domain/entities/order.entity';
+import { PendingMercadoPagoPixCanceller } from './modules/orders/domain/services/pending-mercado-pago-pix-canceller';
+import { TableOrderService } from './modules/table-service/domain/services/table-order.service';
 import { OrdersController } from './modules/orders/presentation/orders.controller';
 import { PaymentWebhookController } from './modules/orders/presentation/payment-webhook.controller';
 import { AsaasOnboardingController } from './modules/payments-asaas/presentation/asaas-onboarding.controller';
@@ -502,6 +505,23 @@ const fiscalEmissionService = new FiscalEmissionService(fiscalConfigRepository, 
   homologacao: 'https://homologacao.focusnfe.com.br',
   producao: 'https://api.focusnfe.com.br',
 });
+
+// specs/0337 — Pix do Mercado Pago no balcão do PDV: cancelar/fechar à mão cancela a cobrança pendente (REQ-4/REQ-5) e
+// o aviso de Pix pago fecha a venda (REQ-3), com o mesmo fechamento de balcão do PDV.
+const pendingPixCanceller = new PendingMercadoPagoPixCanceller(paymentRepository, restaurantRepository);
+const counterPixTableOrderService = new TableOrderService(
+  orderRepository, new RestaurantTableMongooseRepository(), new TableWaiterMongooseRepository(), new TableMapLayoutMongooseRepository(),
+  productRepository, customerRepository, restaurantRepository,
+  new StockReservationService(productRepository, rawMaterialRepository, stockMovementRepository),
+  restaurantOperatorRepository, cashRegisterService, fiscalEmissionService, pendingPixCanceller,
+);
+const closeCounterOrderPaidByPix = (order: IOrder) => {
+  const paid = (order.tablePayments ?? []).reduce((sum, payment) => sum + payment.amount, 0);
+  return counterPixTableOrderService.closeOrder(
+    order.restaurantId, order.id, [{ method: 'pix', amount: Math.round((order.total - paid) * 100) / 100 }],
+    order.operatorId ?? 'mercadopago', `mercadopago-pix:${order.id}`,
+  );
+};
 // specs/0201-controle-integracoes-cnpj-plataforma — switch global (Asaas subconta/Mercado
 // Pago/Cartão de Crédito Online), lido por 3 controllers abaixo além do endpoint público.
 const platformConfigRepository = new PlatformConfigMongooseRepository();
@@ -719,6 +739,7 @@ server
       // specs/0271 REQ-1 — Pix do Mercado Pago no PDV (delivery/retirada).
       new OrderPixChargeService(customerRepository, paymentRepository),
       platformConfigRepository,
+      pendingPixCanceller,
     ),
     // specs/0250-encomendas REQ-1/REQ-7 — Dono/Gerente/Caixa; conversão leva ao rascunho do PDV.
     new EncomendasController(encomendaRepository, operatorDraftRepository, restaurantOperatorMiddleware),
@@ -739,7 +760,7 @@ server
     // specs/0170-integracao-mercado-pago — cobrança de cartão de crédito via Checkout Pro.
     new MercadoPagoOAuthController(restaurantRepository, restaurantOperatorMiddleware, paymentRepository, platformConfigRepository),
     new InstagramAutomationController(restaurantRepository, instagramPostRepository, restaurantOperatorMiddleware),
-    new MercadoPagoWebhookController(orderRepository, paymentRepository, restaurantRepository, whatsAppNotificationService, recomputeRestaurantBilling, cashRegisterService),
+    new MercadoPagoWebhookController(orderRepository, paymentRepository, restaurantRepository, whatsAppNotificationService, recomputeRestaurantBilling, cashRegisterService, closeCounterOrderPaidByPix),
     // specs/0106 — painel da plataforma, restrito à lista PLATFORM_ADMIN_EMAILS.
     new PlatformController(
       restaurantRepository,
@@ -887,6 +908,7 @@ server
       cashRegisterService,
       // specs/0202-emissao-fiscal-pedidos-mesa.
       fiscalEmissionService,
+      pendingPixCanceller,
     ),
     // specs/0242 — exclusão só sem pedido de compra nem conta a pagar ligados.
     new SuppliersController(new SupplierMongooseRepository(), restaurantOperatorMiddleware, [purchaseOrderRepository, accountPayableRepository]),

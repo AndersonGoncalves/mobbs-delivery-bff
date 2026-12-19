@@ -46,6 +46,9 @@ export interface NewOrderInput {
   /** specs/0080-troco-pagamento-dinheiro-checkout REQ-2 — ver `IOrder.cashChangeFor`. */
   cashChangeFor?: number;
   initialStatus?: OrderStatus;
+  /** specs/0337 REQ-1 — cria o `Payment` também num pedido `table` (balcão com Pix do Mercado Pago aguardando o
+   * pagamento); sem isso, mesa/balcão não têm `Payment` (os pagamentos ficam em `tablePayments`). */
+  trackPayment?: boolean;
   tableId?: string;
   tableName?: string;
   tableWaiter?: { id: string; name: string };

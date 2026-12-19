@@ -190,7 +190,7 @@ export class OrderMongooseRepository implements IOrderRepository {
     // docs/architecture/data-model.md §Payment — registro separado, usado por
     // specs/0008-acompanhamento-vendas mais adiante; não retornado nesta resposta (o cliente não
     // precisa dele de volta, só o BFF/retaguarda).
-    if (input.orderType !== 'table') {
+    if (input.orderType !== 'table' || input.trackPayment) {
       await PaymentModel.create({
         orderId: doc.id,
         method: input.paymentMethod,

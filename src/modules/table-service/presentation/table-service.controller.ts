@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import type { PendingMercadoPagoPixCanceller } from '../../orders/domain/services/pending-mercado-pago-pix-canceller';
 import type { Request, Response, Server } from 'restify';
 import { ConflictError, NotFoundError } from 'restify-errors';
 import { BaseRouter } from '../../../shared/router/base.router';
@@ -59,12 +60,14 @@ export class TableServiceController extends BaseRouter {
     private readonly cashRegisterService?: ICashRegisterService,
     // specs/0202-emissao-fiscal-pedidos-mesa.
     private readonly fiscalEmissionService?: FiscalEmissionService,
+    // specs/0337 REQ-5 — fechar/cancelar aqui um balcão com Pix do Mercado Pago pendente cancela a cobrança.
+    pendingPixCanceller?: Pick<PendingMercadoPagoPixCanceller, 'cancel'>,
   ) {
     super();
     this.tableOrders = new TableOrderService(
       orderRepository, tableRepository, waiterRepository, layoutRepository, productRepository, customerRepository,
       restaurantRepository, stockReservationService, restaurantOperatorRepository, cashRegisterService,
-      fiscalEmissionService,
+      fiscalEmissionService, pendingPixCanceller,
     );
   }
 

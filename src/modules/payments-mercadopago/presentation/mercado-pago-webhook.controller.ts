@@ -59,6 +59,8 @@ export class MercadoPagoWebhookController extends BaseRouter {
     private readonly recomputeRestaurantBilling?: RestaurantBillingRecomputer,
     // specs/0213 T013 — Pix/cartão online confirmado pelo pagamento entra no caixa na confirmação.
     private readonly cashRegisterService?: Pick<ICashRegisterService, 'addAutomaticEntry'>,
+    // specs/0337 REQ-3 — balcão do PDV aguardando o Pix: pago, a venda fecha sozinha (mesmo fechamento do balcão).
+    private readonly closeCounterOrderPaidByPix?: (order: IOrder) => Promise<unknown>,
   ) {
     super();
   }
@@ -296,8 +298,20 @@ export class MercadoPagoWebhookController extends BaseRouter {
         this.cashRegisterService,
       ).confirm(order);
 
-      markSuccessLog(req, 'pagamento aprovado', updatedOrder); // specs/0249 S09 — Pix ou cartão online aprovado
-      res.json(200, { ...updatedOrder, payment: this.toPaymentSummary(updatedPayment) });
+      // specs/0337 REQ-3 — balcão (pedido `table` sem mesa) ainda aberto: fecha com o Pix. Falha só é logada: o
+      // pagamento já está aprovado e o operador ainda fecha em Atendimento de mesas.
+      let responseOrder = updatedOrder;
+      if (this.closeCounterOrderPaidByPix && updatedOrder.orderType === 'table' && !updatedOrder.tableId
+        && updatedOrder.status !== 'entregue' && updatedOrder.status !== 'cancelado') {
+        try {
+          responseOrder = ((await this.closeCounterOrderPaidByPix(updatedOrder)) as IOrder | undefined) ?? updatedOrder;
+        } catch (error) {
+          console.error(`[mercadopago] Pix pago, mas erro fechando o balcão #${updatedOrder.orderNumber} (${updatedOrder.id}):`, error);
+        }
+      }
+
+      markSuccessLog(req, 'pagamento aprovado', responseOrder); // specs/0249 S09 — Pix ou cartão online aprovado
+      res.json(200, { ...responseOrder, payment: this.toPaymentSummary(updatedPayment) });
     });
   }
 }

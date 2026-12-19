@@ -221,6 +221,7 @@ function buildController(overrides: {
   encomendaRepository?: Partial<IEncomendaRepository>;
   orderPixChargeService?: { charge: jest.Mock };
   platformConfigRepository?: { isMercadoPagoIntegrationEnabled: jest.Mock };
+  pendingPixCanceller?: { cancel: jest.Mock; hasPendingPix: jest.Mock };
 } = {}) {
   const operatorDraftRepository = overrides.operatorDraftRepository ?? new FakeOperatorDraftRepository();
   const createdOrders = new Map<string, Record<string, unknown>>();
@@ -305,6 +306,7 @@ function buildController(overrides: {
     overrides.encomendaRepository as IEncomendaRepository | undefined,
     overrides.orderPixChargeService as unknown as OrderPixChargeService | undefined,
     overrides.platformConfigRepository as unknown as IPlatformConfigRepository | undefined,
+    overrides.pendingPixCanceller,
   ).initializeRoutes(application);
 
   return { routes, operatorDraftRepository, orderRepository, restaurantRepository, customerRepository, blockedCustomerRepository, fiscalEmissionService, cashRegisterService, tableRepository };
@@ -902,7 +904,6 @@ describe('OperatorDraftsController (specs/0174-pdv-extensao-chrome-lateral)', ()
     });
 
     it.each([
-      ['balcão', 'counter' as const, {}],
       ['sem Mercado Pago', 'pickup' as const, { mercadoPagoAccessToken: undefined }],
       ['integração desligada na plataforma', 'pickup' as const, { integrationEnabled: false }],
       ['outra forma de pagamento', 'pickup' as const, { paymentMethod: 'cash' }],
@@ -911,6 +912,85 @@ describe('OperatorDraftsController (specs/0174-pdv-extensao-chrome-lateral)', ()
 
       expect(charge).not.toHaveBeenCalled();
       expect(body.pix).toBeUndefined();
+    });
+  });
+
+  // specs/0337 — Pix do Mercado Pago no balcão: a venda espera o pagamento em vez de fechar na hora.
+  describe('POST .../finalize — specs/0337 Pix no balcão', () => {
+    function req(body: Record<string, unknown>) {
+      return { ...baseReq, params: { slot: '1' }, body };
+    }
+
+    async function finalizeCounter(options: { charge?: jest.Mock; mercadoPagoAccessToken?: string; paymentMethod?: string } = {}) {
+      const charge = options.charge ?? jest.fn().mockResolvedValue('000201-pix-balcao');
+      const pendingPixCanceller = { cancel: jest.fn().mockResolvedValue(undefined), hasPendingPix: jest.fn().mockResolvedValue(false) };
+      const built = buildController({
+        enableTableOrderService: true,
+        restaurantRepository: {
+          findById: jest.fn().mockResolvedValue(buildRestaurant({ mercadoPagoAccessToken: 'mercadoPagoAccessToken' in options ? options.mercadoPagoAccessToken : 'token-loja' })),
+        },
+        orderPixChargeService: { charge },
+        platformConfigRepository: { isMercadoPagoIntegrationEnabled: jest.fn().mockResolvedValue(true) },
+        pendingPixCanceller,
+      });
+      await runOperatorChain(
+        built.routes['PUT /restaurants/me/operator-drafts/:slot'],
+        req({ revision: 0, modality: 'counter', items: [buildItem({ unitPrice: 20 })], paymentMethod: options.paymentMethod ?? 'pix' }),
+        { json: jest.fn() },
+      );
+      const res = { json: jest.fn() };
+      await runOperatorChain(built.routes['POST /restaurants/me/operator-drafts/:slot/finalize'], req({ revision: 1, clientRequestId: 'req-balcao' }), res);
+      return { ...built, body: (res.json as jest.Mock).mock.calls[0][1], charge, pendingPixCanceller };
+    }
+
+    it('specs/0337 AC-1: balcão com Pix e Mercado Pago gera o Pix, cria o Payment e NÃO fecha a venda', async () => {
+      const { body, charge, orderRepository } = await finalizeCounter();
+
+      expect(charge).toHaveBeenCalled();
+      expect(body.pix.code).toBe('000201-pix-balcao');
+      expect(body.order.status).not.toBe('entregue');
+      expect(orderRepository.create).toHaveBeenCalledWith(expect.objectContaining({ orderType: 'table', trackPayment: true }));
+      expect(orderRepository.closeTableOrder).not.toHaveBeenCalled();
+    });
+
+    it('specs/0337 AC-1/REQ-6: o Pix falhou — fecha na hora como antes e avisa (pix.error)', async () => {
+      const { body, orderRepository, pendingPixCanceller } = await finalizeCounter({ charge: jest.fn().mockResolvedValue(undefined) });
+
+      expect(body.pix).toEqual({ error: true });
+      expect(body.order.status).toBe('entregue');
+      expect(orderRepository.closeTableOrder).toHaveBeenCalled();
+      // o fechamento cancela o Payment pendente e a cobrança que tenha ficado no Mercado Pago (REQ-5)
+      expect(pendingPixCanceller.cancel).toHaveBeenCalled();
+    });
+
+    it('specs/0337 REQ-6: sem Mercado Pago o balcão fecha na hora, sem Pix nem Payment', async () => {
+      const { body, charge, orderRepository } = await finalizeCounter({ mercadoPagoAccessToken: undefined });
+
+      expect(charge).not.toHaveBeenCalled();
+      expect(body.pix).toBeUndefined();
+      expect(body.order.status).toBe('entregue');
+      expect(orderRepository.create).toHaveBeenCalledWith(expect.objectContaining({ trackPayment: false }));
+    });
+
+    it('specs/0337 AC-3: "Cancelar venda" cancela o balcão aberto e a cobrança pendente', async () => {
+      const { body, routes, orderRepository, pendingPixCanceller } = await finalizeCounter();
+      (orderRepository as { updateStatus?: jest.Mock }).updateStatus = jest.fn().mockResolvedValue({ ...body.order, status: 'cancelado' });
+      const res = { json: jest.fn() };
+
+      await runOperatorChain(routes['POST /restaurants/me/operator-drafts/counter-orders/:id/cancel'], { ...baseReq, params: { id: body.order.id }, body: {} }, res);
+
+      expect(orderRepository.updateStatus).toHaveBeenCalledWith(body.order.id, 'cancelado', 'op-1', 'Cliente desistiu do Pix no balcão');
+      expect(pendingPixCanceller.cancel).toHaveBeenCalledWith(expect.objectContaining({ id: body.order.id }));
+      expect((res.json as jest.Mock).mock.calls[0][1].status).toBe('cancelado');
+    });
+
+    it('specs/0337 REQ-4: "Cancelar venda" recusa pedido que não é balcão aberto', async () => {
+      const { routes, orderRepository } = await finalizeCounter();
+      (orderRepository.findById as jest.Mock).mockResolvedValueOnce({ id: 'o-x', restaurantId: 'r-1', orderType: 'pickup', source: 'operador-web', status: 'aguardandoConfirmacao' });
+
+      await expect(
+        runOperatorChain(routes['POST /restaurants/me/operator-drafts/counter-orders/:id/cancel'], { ...baseReq, params: { id: 'o-x' }, body: {} }, { json: jest.fn() }),
+      ).rejects.toThrow('Venda de balcão aberta não encontrada');
     });
   });
 
