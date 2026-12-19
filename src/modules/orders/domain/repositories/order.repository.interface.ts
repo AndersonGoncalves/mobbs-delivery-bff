@@ -125,6 +125,12 @@ export interface IOrderRepository {
    */
   findActiveByRestaurant(restaurantId: string): Promise<IOrder[]>;
 
+  /** specs/0339 REQ-1 — vendas de balcão fechadas (`tableClosedAt >= closedSince`) sem `kitchenReadyAt`. */
+  findRecentClosedCounterOrders(restaurantId: string, closedSince: string): Promise<IOrder[]>;
+
+  /** specs/0339 REQ-2 — grava `kitchenReadyAt` (idempotente). */
+  markKitchenReady(id: string, restaurantId: string, readyAt: string): Promise<void>;
+
   /**
    * specs/0137-papeis-garcom-motoboy REQ-3 — mesmo filtro de `findActiveByRestaurant`, restrito
    * às entregas atribuídas a um motoboy (`deliveryMotoboy.id`) — usado por

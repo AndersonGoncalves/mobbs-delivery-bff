@@ -90,6 +90,14 @@ export function describeOrderItemsForMercadoPago(order: Pick<IOrder, 'items'>): 
   return text.length <= MAX_LENGTH ? text : `${text.slice(0, MAX_LENGTH - 1)}…`;
 }
 
+/** specs/0339 REQ-1 — janela das vendas de balcão fechadas que ainda aparecem no KDS. */
+const KITCHEN_COUNTER_WINDOW_HOURS = 3;
+
+/** specs/0339 — venda de balcão: pedido de mesa sem mesa (PDV, ou "Balcão" de Atendimento de mesas). */
+function isCounterOrder(order: Pick<IOrder, 'orderType' | 'tableId'>): boolean {
+  return order.orderType === 'table' && !order.tableId;
+}
+
 /**
  * REQ-2 (`specs/0005-checkout`) — qualquer `Customer` autenticado pode criar um pedido pra
  * qualquer restaurante (não é rota de retaguarda, mesmo raciocínio de `CatalogController`): sem
@@ -637,11 +645,28 @@ export class OrdersController extends BaseRouter {
         this.productRepository.listByRestaurant(req.restaurantId!),
       ]);
       const stationByProductId = new Map(products.map((product) => [product.id, product.kitchenStation]));
-      const kitchenOrders = orders
-        .filter((order) => order.status === 'confirmado' || order.status === 'emPreparo')
-        .map((order) => this.toKitchenView(order, stationByProductId))
-        .sort((a, b) => new Date(a.confirmedAt ?? 0).getTime() - new Date(b.confirmedAt ?? 0).getTime());
-      res.json(200, kitchenOrders);
+      let kitchenOrders = orders.filter((order) => order.status === 'confirmado' || order.status === 'emPreparo');
+      // specs/0339 REQ-4 — só o KDS novo pede o balcão; o antigo (APK instalado) continua recebendo a lista de antes.
+      const includeCounter = req.query?.includeCounter === '1' || req.query?.includeCounter === 'true';
+      if (includeCounter) kitchenOrders = await this.withKitchenCounterOrders(req.restaurantId!, kitchenOrders);
+      res.json(
+        200,
+        kitchenOrders
+          .map((order) => ({ ...this.toKitchenView(order, stationByProductId), ...(includeCounter ? { counter: isCounterOrder(order) } : {}) }))
+          .sort((a, b) => new Date(a.confirmedAt ?? 0).getTime() - new Date(b.confirmedAt ?? 0).getTime()),
+      );
+    });
+
+    // specs/0339 REQ-2 — "Pronto" numa venda de balcão: a venda já está fechada (pagamento, caixa, nota), então o
+    // status não muda; só marca que a cozinha terminou e o cartão sai do KDS.
+    application.post('/restaurants/me/kitchen/orders/:id/ready', ...kitchenAuthenticated, async (req: Request, res: Response) => {
+      const order = await this.orderRepository.findById(req.params.id);
+      if (!order || order.restaurantId !== req.restaurantId) throw new NotFoundError('Pedido não encontrado');
+      if (!isCounterOrder(order)) throw new BadRequestError('Só venda de balcão é marcada como pronta por aqui');
+      if (order.status === 'cancelado') throw new BadRequestError('Venda cancelada');
+      const readyAt = order.kitchenReadyAt ?? new Date().toISOString();
+      await this.orderRepository.markKitchenReady(order.id, req.restaurantId!, readyAt);
+      res.json(200, { id: order.id, kitchenReadyAt: readyAt });
     });
 
     // specs/0238-painel-de-senhas (mobbs-delivery-app) REQ-2/REQ-9/REQ-12 — Painel de senhas
@@ -1938,6 +1963,22 @@ export class OrdersController extends BaseRouter {
    * atual (`stationByProductId`, `plan.md` ADR) — produto sem `kitchenStation`/removido do
    * catálogo cai em `undefined` (REQ-1 da decisão de design: "praça Geral"/sem filtro).
    */
+  /**
+   * specs/0339 REQ-1/REQ-2/REQ-3 — soma as vendas de balcão fechadas nas últimas `KITCHEN_COUNTER_WINDOW_HOURS` e tira
+   * da lista o balcão já marcado "Pronto" e o balcão aberto aguardando o Pix do PDV (`Payment` pendente, specs/0337).
+   */
+  private async withKitchenCounterOrders(restaurantId: string, activeOrders: IOrder[]): Promise<IOrder[]> {
+    const closedSince = new Date(Date.now() - KITCHEN_COUNTER_WINDOW_HOURS * 3_600_000).toISOString();
+    const closedCounters = await this.orderRepository.findRecentClosedCounterOrders(restaurantId, closedSince);
+    const openCounterIds = activeOrders.filter(isCounterOrder).map((order) => order.id);
+    const pendingPayments = openCounterIds.length ? await this.paymentRepository.findManyByOrderIds(openCounterIds) : [];
+    const awaitingPayment = new Set(pendingPayments.filter((payment) => payment.status === 'pendente').map((payment) => payment.orderId));
+    return [
+      ...activeOrders.filter((order) => !isCounterOrder(order) || (!order.kitchenReadyAt && !awaitingPayment.has(order.id))),
+      ...closedCounters.filter((order) => !order.kitchenReadyAt),
+    ];
+  }
+
   private toKitchenView(order: IOrder, stationByProductId: Map<string, string | undefined>) {
     return {
       id: order.id,
