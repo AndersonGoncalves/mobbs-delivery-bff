@@ -242,6 +242,10 @@ const restaurantSchema = new Schema(
     ifoodClientId: { type: String },
     ifoodClientSecret: { type: String },
     ifoodConnectedAt: { type: String },
+    // specs/0349 REQ-1 — situação da conexão, gravada pelo polling.
+    ifoodSyncStatus: { type: String, enum: ['ok', 'sem-permissao', 'erro'] },
+    ifoodSyncStatusAt: { type: String },
+    ifoodSyncError: { type: String },
     // specs/0122-integracao-99food — vínculo self-service (`app_id`/`app_secret` de nível de
     // app, fora do schema, em `environment.ninetyNineFood`).
     ninetyNineFoodAppShopId: { type: String },

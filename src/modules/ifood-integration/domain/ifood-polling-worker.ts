@@ -1,7 +1,9 @@
 import { IOrderRepository } from '../../orders/domain/repositories/order.repository.interface';
 import { ICustomerRepository } from '../../customers/domain/repositories/customer.repository.interface';
 import { IRestaurantRepository } from '../../restaurants/domain/repositories/restaurant.repository.interface';
+import { IFoodSyncStatus, IRestaurant } from '../../restaurants/domain/entities/restaurant.entity';
 import { IFoodAuthService } from '../infra/ifood-auth.service';
+import { IFoodHttpError } from '../infra/ifood-http-error';
 import { IFoodClient, IFoodEvent } from '../infra/ifood-client';
 import { IOrderIFoodDispute, OrderStatus } from '../../orders/domain/entities/order.entity';
 import { mapIFoodOrderToNewOrderInput } from './ifood-order-mapper';
@@ -71,6 +73,19 @@ export function parseIFoodDispute(metadata: Record<string, unknown> | undefined)
   };
 }
 
+/**
+ * specs/0349 REQ-1/REQ-5 — 403 (no token ou na busca de eventos) = o app BsDelivery não foi autorizado
+ * pela loja no Portal do Parceiro. Outras falhas viram `erro` com uma mensagem curta: só o status HTTP,
+ * nunca o corpo da resposta (pode trazer o client id) nem tokens.
+ */
+export function classifyIFoodSyncError(error: unknown): { status: IFoodSyncStatus; message?: string } {
+  if (error instanceof IFoodHttpError) {
+    if (error.status === 403) return { status: 'sem-permissao' };
+    return { status: 'erro', message: `O iFood respondeu ${error.status}.` };
+  }
+  return { status: 'erro', message: 'Sem resposta do iFood.' };
+}
+
 export class IFoodPollingWorker {
   constructor(
     private readonly restaurantRepository: IRestaurantRepository,
@@ -93,9 +108,22 @@ export class IFoodPollingWorker {
     for (const { restaurant, credentials } of connected) {
       try {
         await this.pollRestaurant(restaurant.id, restaurant.ifoodMerchantId!, credentials.clientId, credentials.clientSecret);
+        await this.recordSyncStatus(restaurant, 'ok');
       } catch (error) {
         console.error(`[ifood-integration] erro inesperado no polling do restaurante ${restaurant.id}:`, error);
+        const { status, message } = classifyIFoodSyncError(error);
+        await this.recordSyncStatus(restaurant, status, message);
       }
+    }
+  }
+
+  /** specs/0349 REQ-1 — grava a situação só quando muda; falha ao gravar nunca interrompe o polling. */
+  private async recordSyncStatus(restaurant: IRestaurant, status: IFoodSyncStatus, message?: string): Promise<void> {
+    if (restaurant.ifoodSyncStatus === status && (restaurant.ifoodSyncError ?? undefined) === message) return;
+    try {
+      await this.restaurantRepository.updateIFoodSyncStatus(restaurant.id, status, message);
+    } catch (error) {
+      console.error(`[ifood-integration] não foi possível gravar a situação da conexão do restaurante ${restaurant.id}:`, error);
     }
   }
 

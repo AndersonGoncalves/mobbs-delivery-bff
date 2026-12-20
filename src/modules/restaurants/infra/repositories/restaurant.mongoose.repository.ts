@@ -15,6 +15,7 @@ import {
   IRestaurantBanner,
   IRestaurantOpeningConfirmation,
   PixKeyType,
+  IFoodSyncStatus,
 } from '../../domain/entities/restaurant.entity';
 import {
   IRestaurantRepository,
@@ -153,6 +154,9 @@ interface RestaurantLeanDocument {
   ifoodClientId?: string;
   ifoodClientSecret?: string;
   ifoodConnectedAt?: string;
+  ifoodSyncStatus?: IFoodSyncStatus;
+  ifoodSyncStatusAt?: string;
+  ifoodSyncError?: string;
   ninetyNineFoodAppShopId?: string;
   ninetyNineFoodAuthToken?: string;
   ninetyNineFoodTokenExpiresAt?: string;
@@ -301,6 +305,9 @@ function toEntity(doc: RestaurantLeanDocument): IRestaurant {
     ifoodClientId: doc.ifoodClientId,
     ifoodClientSecret: doc.ifoodClientSecret,
     ifoodConnectedAt: doc.ifoodConnectedAt,
+    ifoodSyncStatus: doc.ifoodSyncStatus,
+    ifoodSyncStatusAt: doc.ifoodSyncStatusAt,
+    ifoodSyncError: doc.ifoodSyncError,
     ninetyNineFoodAppShopId: doc.ninetyNineFoodAppShopId,
     ninetyNineFoodAuthToken: doc.ninetyNineFoodAuthToken,
     ninetyNineFoodTokenExpiresAt: doc.ninetyNineFoodTokenExpiresAt,
@@ -690,20 +697,31 @@ export class RestaurantMongooseRepository implements IRestaurantRepository {
     const doc = await RestaurantModel.findByIdAndUpdate(
       id,
       ownCredentials
-        ? { $set: { ...data, ifoodConnectedAt: new Date().toISOString() } }
+        // specs/0349 REQ-2 — vínculo novo volta a "verificando" (apaga a situação anterior).
+        ? { $set: { ...data, ifoodConnectedAt: new Date().toISOString() }, $unset: { ifoodSyncStatus: 1, ifoodSyncStatusAt: 1, ifoodSyncError: 1 } }
         : {
             $set: { ifoodMerchantId: data.ifoodMerchantId, ifoodConnectedAt: new Date().toISOString() },
-            $unset: { ifoodClientId: 1, ifoodClientSecret: 1 },
+            $unset: { ifoodClientId: 1, ifoodClientSecret: 1, ifoodSyncStatus: 1, ifoodSyncStatusAt: 1, ifoodSyncError: 1 },
           },
       { new: true },
     ).lean<RestaurantLeanDocument>();
     return toEntity(doc as RestaurantLeanDocument);
   }
 
+  // specs/0349 REQ-1 — só a situação; não devolve o restaurante (chamado pelo polling).
+  async updateIFoodSyncStatus(id: string, status: IFoodSyncStatus, error?: string): Promise<void> {
+    await RestaurantModel.updateOne(
+      { _id: id },
+      error
+        ? { $set: { ifoodSyncStatus: status, ifoodSyncStatusAt: new Date().toISOString(), ifoodSyncError: error } }
+        : { $set: { ifoodSyncStatus: status, ifoodSyncStatusAt: new Date().toISOString() }, $unset: { ifoodSyncError: 1 } },
+    );
+  }
+
   async disconnectIFood(id: string): Promise<IRestaurant> {
     const doc = await RestaurantModel.findByIdAndUpdate(
       id,
-      { $unset: { ifoodMerchantId: 1, ifoodClientId: 1, ifoodClientSecret: 1, ifoodConnectedAt: 1 } },
+      { $unset: { ifoodMerchantId: 1, ifoodClientId: 1, ifoodClientSecret: 1, ifoodConnectedAt: 1, ifoodSyncStatus: 1, ifoodSyncStatusAt: 1, ifoodSyncError: 1 } },
       { new: true },
     ).lean<RestaurantLeanDocument>();
     return toEntity(doc as RestaurantLeanDocument);

@@ -1,3 +1,4 @@
+import { IFoodHttpError } from './ifood-http-error';
 import { fetchWithTimeout } from '../../../shared/utils/fetch-with-timeout';
 
 /**
@@ -42,7 +43,7 @@ export class IFoodAuthService {
 
     if (!response.ok) {
       const responseBody = await response.text().catch(() => '');
-      throw new Error(`iFood OAuth (POST /authentication/v1.0/oauth/token) respondeu ${response.status}: ${responseBody}`);
+      throw new IFoodHttpError(`iFood OAuth (POST /authentication/v1.0/oauth/token) respondeu ${response.status}: ${responseBody}`, response.status);
     }
 
     const result = (await response.json()) as { accessToken: string; expiresIn: number };

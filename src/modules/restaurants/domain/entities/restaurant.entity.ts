@@ -81,6 +81,9 @@ export interface IRestaurantOpeningConfirmation {
   businessHoursConfirmedAt: Date | null;
 }
 
+/** specs/0349 — situação da conexão com o iFood. */
+export type IFoodSyncStatus = 'ok' | 'sem-permissao' | 'erro';
+
 export interface IRestaurant {
   id: string;
   name: string;
@@ -457,6 +460,13 @@ export interface IRestaurant {
   ifoodClientId?: string;
   ifoodClientSecret?: string;
   ifoodConnectedAt?: string;
+  /** specs/0349 REQ-1 — situação da última busca de pedidos no iFood, gravada pelo polling só quando muda:
+   * `ok`, `sem-permissao` (iFood respondeu 403: o app BsDelivery não foi autorizado no Portal do Parceiro)
+   * ou `erro` (outra falha; `ifoodSyncError` traz uma mensagem curta, sem segredos). Ausente = ainda
+   * verificando (vínculo novo). */
+  ifoodSyncStatus?: IFoodSyncStatus;
+  ifoodSyncStatusAt?: string;
+  ifoodSyncError?: string;
   /**
    * specs/0122-integracao-99food — vínculo self-service com a API do 99Food (diferente do iFood
    * acima: `app_id`/`app_secret` são credenciais de NÍVEL DE APP, da plataforma mobbs,
