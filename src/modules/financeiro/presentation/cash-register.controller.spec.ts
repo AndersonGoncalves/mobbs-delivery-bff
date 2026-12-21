@@ -104,6 +104,7 @@ describe('CashRegisterController', () => {
     orderRepository?: Partial<IOrderRepository>;
     cashRegisterService?: Partial<ICashRegisterService>;
     restaurantOperatorRepository?: Partial<IRestaurantOperatorRepository>;
+    encomendaRepository?: { findByOrderIds: jest.Mock };
   } = {}) {
     const cashRegisterRepository: Partial<ICashRegisterRepository> = {
       findOpenSessionByRestaurant: jest.fn().mockResolvedValue(null),
@@ -127,6 +128,7 @@ describe('CashRegisterController', () => {
       findClosedTableOrders: jest.fn().mockResolvedValue([]),
       getTableSalesBetween: jest.fn().mockResolvedValue(75),
       getDeliverySalesBetween: jest.fn().mockResolvedValue(40),
+      findSourcesByIds: jest.fn().mockResolvedValue([]),
       ...overrides.orderRepository,
     };
     // specs/0118-controle-caixa-automatico-redes-sociais — `ensureAutomaticSchedule` mockado como
@@ -159,6 +161,7 @@ describe('CashRegisterController', () => {
       cashRegisterService as ICashRegisterService,
       restaurantOperatorMiddleware,
       restaurantOperatorRepository as IRestaurantOperatorRepository,
+      overrides.encomendaRepository,
     ).initializeRoutes(application);
     return { cashRegisterRepository, orderRepository, cashRegisterService, restaurantOperatorRepository, routes };
   }
@@ -389,6 +392,48 @@ describe('CashRegisterController', () => {
     }, { json });
     expect(cashRegisterRepository.addMovement).toHaveBeenCalledWith('cr-1', expect.objectContaining({ amount: 10, description: 'Hoje' }));
     expect(json).toHaveBeenCalledWith(201, expect.anything());
+  });
+
+  it('specs/0351 AC-1/AC-2: movimentos de venda trazem a plataforma do pedido e o número da encomenda', async () => {
+    const findSourcesByIds = jest.fn().mockResolvedValue([{ id: 'o-1', source: 'ifood' }, { id: 'o-2', source: undefined }]);
+    const findByOrderIds = jest.fn().mockResolvedValue([{ id: 'e-1', number: 12, orderId: 'o-2' }]);
+    const { routes } = setup({
+      cashRegisterRepository: {
+        findOpenSessionByRestaurant: jest.fn().mockResolvedValue(buildSession()),
+        listMovements: jest.fn().mockResolvedValue(buildSalesMovements()),
+      },
+      orderRepository: { findSourcesByIds },
+      encomendaRepository: { findByOrderIds },
+    });
+    const json = jest.fn();
+
+    await runOperatorChain(routes['GET /restaurants/me/cash-register/open'], { restaurantId: 'r-1' }, { json });
+
+    expect(findSourcesByIds).toHaveBeenCalledWith('r-1', ['o-1', 'o-2', 'o-3']);
+    expect(findByOrderIds).toHaveBeenCalledWith('r-1', ['o-1', 'o-2', 'o-3']);
+    const { movements } = json.mock.calls[0][1];
+    expect(movements[0]).toEqual(expect.objectContaining({ id: 'mv-1', orderSource: 'ifood' }));
+    expect(movements[0]).not.toHaveProperty('encomendaNumber');
+    expect(movements[1]).toEqual(expect.objectContaining({ id: 'mv-2', encomendaNumber: 12 }));
+    expect(movements[1]).not.toHaveProperty('orderSource');
+    expect(movements[3]).toEqual(buildSalesMovements()[3]);
+  });
+
+  it('specs/0351 REQ-3: falha ao buscar a origem não derruba a tela do caixa', async () => {
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const { routes } = setup({
+      cashRegisterRepository: {
+        findOpenSessionByRestaurant: jest.fn().mockResolvedValue(buildSession()),
+        listMovements: jest.fn().mockResolvedValue(buildSalesMovements()),
+      },
+      orderRepository: { findSourcesByIds: jest.fn().mockRejectedValue(new Error('mongo fora')) },
+    });
+    const json = jest.fn();
+
+    await runOperatorChain(routes['GET /restaurants/me/cash-register/open'], { restaurantId: 'r-1' }, { json });
+
+    expect(json.mock.calls[0][1].movements).toEqual(buildSalesMovements());
+    errorSpy.mockRestore();
   });
 
   it('GET /restaurants/me/cash-register/open devolve a sessão aberta com movimentos, saldo calculado e saldo por forma de pagamento (REQ-9)', async () => {

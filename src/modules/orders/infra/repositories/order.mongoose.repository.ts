@@ -236,6 +236,13 @@ export class OrderMongooseRepository implements IOrderRepository {
     return doc ? toEntity(doc) : null;
   }
 
+  async findSourcesByIds(restaurantId: string, ids: string[]): Promise<Array<Pick<IOrder, 'id' | 'source'>>> {
+    if (ids.length === 0) return [];
+    const docs = await OrderModel.find({ _id: { $in: ids }, restaurantId }).select({ source: 1 })
+      .lean<Array<{ _id: string; source?: IOrder['source'] }>>();
+    return docs.map((doc) => ({ id: doc._id, source: doc.source }));
+  }
+
   async findByIdempotencyKey(restaurantId: string, customerId: string, idempotencyKey: string): Promise<IOrder | null> {
     const doc = await OrderModel.findOne({ restaurantId, customerId, idempotencyKey }).lean<OrderLeanDocument>();
     return doc ? toEntity(doc) : null;

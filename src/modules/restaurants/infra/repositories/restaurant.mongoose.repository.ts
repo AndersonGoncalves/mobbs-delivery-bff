@@ -16,6 +16,8 @@ import {
   IRestaurantOpeningConfirmation,
   PixKeyType,
   IFoodSyncStatus,
+  IIntegrationHealth,
+  IntegrationHealthKey,
 } from '../../domain/entities/restaurant.entity';
 import {
   IRestaurantRepository,
@@ -157,6 +159,7 @@ interface RestaurantLeanDocument {
   ifoodSyncStatus?: IFoodSyncStatus;
   ifoodSyncStatusAt?: string;
   ifoodSyncError?: string;
+  integrationHealth?: Partial<Record<IntegrationHealthKey, IIntegrationHealth>>;
   ninetyNineFoodAppShopId?: string;
   ninetyNineFoodAuthToken?: string;
   ninetyNineFoodTokenExpiresAt?: string;
@@ -308,6 +311,7 @@ function toEntity(doc: RestaurantLeanDocument): IRestaurant {
     ifoodSyncStatus: doc.ifoodSyncStatus,
     ifoodSyncStatusAt: doc.ifoodSyncStatusAt,
     ifoodSyncError: doc.ifoodSyncError,
+    integrationHealth: doc.integrationHealth,
     ninetyNineFoodAppShopId: doc.ninetyNineFoodAppShopId,
     ninetyNineFoodAuthToken: doc.ninetyNineFoodAuthToken,
     ninetyNineFoodTokenExpiresAt: doc.ninetyNineFoodTokenExpiresAt,
@@ -654,7 +658,7 @@ export class RestaurantMongooseRepository implements IRestaurantRepository {
     id: string,
     data: { mercadoPagoAccessToken: string; mercadoPagoRefreshToken: string; mercadoPagoUserId: string; mercadoPagoTokenExpiresAt: string },
   ): Promise<IRestaurant> {
-    const doc = await RestaurantModel.findByIdAndUpdate(id, { $set: data }, { new: true }).lean<RestaurantLeanDocument>();
+    const doc = await RestaurantModel.findByIdAndUpdate(id, { $set: data, $unset: { 'integrationHealth.mercadoPago': 1 } }, { new: true }).lean<RestaurantLeanDocument>();
     return toEntity(doc as RestaurantLeanDocument);
   }
 
@@ -662,7 +666,7 @@ export class RestaurantMongooseRepository implements IRestaurantRepository {
   async disconnectMercadoPago(id: string): Promise<IRestaurant> {
     const doc = await RestaurantModel.findByIdAndUpdate(
       id,
-      { $unset: { mercadoPagoAccessToken: 1, mercadoPagoRefreshToken: 1, mercadoPagoUserId: 1, mercadoPagoTokenExpiresAt: 1 } },
+      { $unset: { 'integrationHealth.mercadoPago': 1, mercadoPagoAccessToken: 1, mercadoPagoRefreshToken: 1, mercadoPagoUserId: 1, mercadoPagoTokenExpiresAt: 1 } },
       { new: true },
     ).lean<RestaurantLeanDocument>();
     return toEntity(doc as RestaurantLeanDocument);
@@ -718,6 +722,11 @@ export class RestaurantMongooseRepository implements IRestaurantRepository {
     );
   }
 
+  // specs/0350 REQ-2 — situação da autorização de uma integração (verificador periódico).
+  async updateIntegrationHealth(id: string, key: IntegrationHealthKey, health: IIntegrationHealth): Promise<void> {
+    await RestaurantModel.updateOne({ _id: id }, { $set: { [`integrationHealth.${key}`]: health } });
+  }
+
   async disconnectIFood(id: string): Promise<IRestaurant> {
     const doc = await RestaurantModel.findByIdAndUpdate(
       id,
@@ -752,7 +761,7 @@ export class RestaurantMongooseRepository implements IRestaurantRepository {
           ninetyNineFoodTokenExpiresAt: data.tokenExpiresAt,
           ninetyNineFoodConnectedAt: existing?.ninetyNineFoodConnectedAt ?? new Date().toISOString(),
         },
-        $unset: { ninetyNineFoodAuthorizationPendingAt: 1 },
+        $unset: { 'integrationHealth.ninetyNineFood': 1, ninetyNineFoodAuthorizationPendingAt: 1 },
       },
       { new: true },
     ).lean<RestaurantLeanDocument>();
@@ -764,6 +773,7 @@ export class RestaurantMongooseRepository implements IRestaurantRepository {
       id,
       {
         $unset: {
+          'integrationHealth.ninetyNineFood': 1,
           ninetyNineFoodAppShopId: 1,
           ninetyNineFoodAuthToken: 1,
           ninetyNineFoodTokenExpiresAt: 1,
@@ -832,7 +842,7 @@ export class RestaurantMongooseRepository implements IRestaurantRepository {
           keetaTokenExpiresAt: data.tokenExpiresAt,
           keetaConnectedAt: existing?.keetaConnectedAt ?? new Date().toISOString(),
         },
-        $unset: { keetaAuthorizationState: 1 },
+        $unset: { 'integrationHealth.keeta': 1, keetaAuthorizationState: 1 },
       },
       { new: true },
     ).lean<RestaurantLeanDocument>();
@@ -844,6 +854,7 @@ export class RestaurantMongooseRepository implements IRestaurantRepository {
       id,
       {
         $unset: {
+          'integrationHealth.keeta': 1,
           keetaShopId: 1,
           keetaBrandId: 1,
           keetaAccessToken: 1,
@@ -873,6 +884,7 @@ export class RestaurantMongooseRepository implements IRestaurantRepository {
       { keetaBrandId: brandId },
       {
         $unset: {
+          'integrationHealth.keeta': 1,
           keetaShopId: 1,
           keetaBrandId: 1,
           keetaAccessToken: 1,
@@ -897,7 +909,8 @@ export class RestaurantMongooseRepository implements IRestaurantRepository {
           rappiConnectedAt: sameStore && existing?.rappiConnectedAt ? existing.rappiConnectedAt : new Date().toISOString(),
           ...(data.storeName ? { rappiStoreName: data.storeName } : {}),
         },
-        ...(data.storeName ? {} : { $unset: { rappiStoreName: 1 } }),
+        // specs/0350 REQ-3 — vínculo novo volta a "verificando".
+        $unset: { 'integrationHealth.rappi': 1, ...(data.storeName ? {} : { rappiStoreName: 1 }) },
       },
       { new: true },
     ).lean<RestaurantLeanDocument>();
@@ -907,7 +920,7 @@ export class RestaurantMongooseRepository implements IRestaurantRepository {
   async disconnectRappi(id: string): Promise<IRestaurant> {
     const doc = await RestaurantModel.findByIdAndUpdate(
       id,
-      { $unset: { rappiStoreId: 1, rappiStoreName: 1, rappiConnectedAt: 1 } },
+      { $unset: { 'integrationHealth.rappi': 1, rappiStoreId: 1, rappiStoreName: 1, rappiConnectedAt: 1 } },
       { new: true },
     ).lean<RestaurantLeanDocument>();
     return toEntity(doc as RestaurantLeanDocument);

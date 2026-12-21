@@ -234,6 +234,12 @@ export class MercadoPagoClient {
   /** `GET /v1/payments/:id` — chamado na recepção do webhook com o `accessToken` DO RESTAURANTE
    * dono do pagamento (specs/0226 REQ-A4: o restaurante é achado pelo `user_id` do aviso; antes
    * usava o token da aplicação, que pode não enxergar pagamento de outra conta). */
+  /** specs/0350 REQ-1 — `GET /users/me` com o token da loja: só confere se a autorização ainda vale
+   * (verificador periódico). Sem token válido, o Mercado Pago responde 401/403. */
+  async getMe(accessToken: string): Promise<{ id: number }> {
+    return this.request<{ id: number }>('GET', '/users/me', accessToken);
+  }
+
   async getPayment(accessToken: string, paymentId: string): Promise<MercadoPagoPaymentResult> {
     const result = await this.request<{ id: number | string; status: string; external_reference: string; payment_method_id?: string }>('GET', `/v1/payments/${paymentId}`, accessToken);
     return { id: String(result.id), status: result.status, externalReference: result.external_reference, paymentMethodId: result.payment_method_id };

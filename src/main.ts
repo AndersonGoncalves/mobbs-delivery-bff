@@ -92,6 +92,7 @@ import { RappiClient } from './modules/rappi-integration/infra/rappi-client';
 import { RappiAuthService } from './modules/rappi-integration/infra/rappi-auth.service';
 import { RappiOrderIngestService } from './modules/rappi-integration/domain/rappi-order-ingest.service';
 import { RappiPollingWorker } from './modules/rappi-integration/domain/rappi-polling-worker';
+import { IntegrationHealthWorker } from './modules/integration-health/domain/integration-health-worker';
 import { RappiStoreBindingService } from './modules/rappi-integration/domain/rappi-store-binding.service';
 import { RappiOnboardingController } from './modules/rappi-integration/presentation/rappi-onboarding.controller';
 import { RappiWebhookController } from './modules/rappi-integration/presentation/rappi-webhook.controller';
@@ -115,6 +116,7 @@ import { OrdersController } from './modules/orders/presentation/orders.controlle
 import { PaymentWebhookController } from './modules/orders/presentation/payment-webhook.controller';
 import { AsaasOnboardingController } from './modules/payments-asaas/presentation/asaas-onboarding.controller';
 import { AsaasWebhookController } from './modules/payments-asaas/presentation/asaas-webhook.controller';
+import { MercadoPagoClient } from './modules/payments-mercadopago/infra/mercado-pago-client';
 import { MercadoPagoOAuthController } from './modules/payments-mercadopago/presentation/mercado-pago-oauth.controller';
 import { MercadoPagoWebhookController } from './modules/payments-mercadopago/presentation/mercado-pago-webhook.controller';
 import { InstagramAutomationController } from './modules/instagram-automation/presentation/instagram-automation.controller';
@@ -543,6 +545,20 @@ const rappiPollingWorker = new RappiPollingWorker(
   // `ordersController` é declarado mais abaixo; só roda depois do boot.
   { applyMarketplaceStatus: (orderId, target, reason) => ordersController.applyMarketplaceStatus(orderId, target, reason) },
 );
+// specs/0350 — verificador da autorização de Mercado Pago, 99Food, Keeta e Rappi (só as configuradas na plataforma).
+const integrationHealthWorker = new IntegrationHealthWorker(restaurantRepository, {
+  mercadoPago: environment.mercadoPago.clientId && environment.mercadoPago.clientSecret
+    ? new MercadoPagoClient(environment.mercadoPago.clientId, environment.mercadoPago.clientSecret, environment.mercadoPago.baseUrl)
+    : undefined,
+  ninetyNineFood: environment.ninetyNineFood.appId && environment.ninetyNineFood.appSecret ? ninetyNineFoodAuthService : undefined,
+  keeta: environment.keeta.appId && environment.keeta.appSecret ? keetaAuthService : undefined,
+  rappi: rappiAuthService.isConfigured()
+    ? {
+      isEnabled: () => platformConfigRepository.isRappiIntegrationEnabled(),
+      listStores: () => rappiAuthService.withToken((token) => rappiClient.listStores(token)),
+    }
+    : undefined,
+});
 const platformBillingCycleService = new PlatformBillingCycleService({
   restaurantRepository,
   obligationRepository,
@@ -893,7 +909,7 @@ server
     new WhatsAppConnectionController(whatsAppConnectionService, restaurantOperatorMiddleware),
     new AccountsPayableController(accountPayableRepository, cashRegisterRepository, restaurantOperatorMiddleware, new SupplierMongooseRepository()),
     new AccountsReceivableController(new AccountReceivableMongooseRepository(), cashRegisterRepository, restaurantOperatorMiddleware, customerRepository),
-    new CashRegisterController(cashRegisterRepository, orderRepository, cashRegisterService, restaurantOperatorMiddleware, restaurantOperatorRepository),
+    new CashRegisterController(cashRegisterRepository, orderRepository, cashRegisterService, restaurantOperatorMiddleware, restaurantOperatorRepository, encomendaRepository),
     new TableServiceController(
       new RestaurantTableMongooseRepository(),
       new TableWaiterMongooseRepository(),
@@ -1079,6 +1095,13 @@ server
   // sem o switch ligado ou sem loja vinculada.
   .then(() => {
     startPeriodicWorker('rappi-integration', environment.rappi.pollingIntervalMs, () => rappiPollingWorker.run());
+  })
+  // specs/0350 REQ-1 — autorização das integrações a cada 15 minutos; a primeira 1 minuto depois de subir.
+  .then(() => {
+    setTimeout(() => {
+      integrationHealthWorker.run().catch((error) => console.error('[integration-health] erro inesperado:', error));
+    }, 60_000);
+    startPeriodicWorker('integration-health', 15 * 60_000, () => integrationHealthWorker.run());
   })
   // specs/0216-fechamento-automatico-caixa REQ-3 — fechamento é tipicamente de madrugada
   // (default 04:00), horário em que ninguém costuma acessar o caixa pra disparar a checagem

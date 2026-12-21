@@ -68,6 +68,8 @@ export interface IOrderRepository {
   findManyByCustomer(customerId: string): Promise<IOrder[]>;
 
   findById(id: string): Promise<IOrder | null>;
+  /** specs/0351 REQ-1 — só `id` e `source` dos pedidos do restaurante, em lote (Movimentos do Dia). */
+  findSourcesByIds(restaurantId: string, ids: string[]): Promise<Array<Pick<IOrder, 'id' | 'source'>>>;
   findByIdempotencyKey(restaurantId: string, customerId: string, idempotencyKey: string): Promise<IOrder | null>;
 
   /** REQ-8 — resolve pelo token opaco, nunca pelo `id` sequencial/interno. */

@@ -1,4 +1,4 @@
-import { DeliveryFeeMode, IBusinessHours, IFoodSyncStatus, IRestaurant, IRestaurantBilling, IRestaurantOpeningConfirmation } from '../entities/restaurant.entity';
+import { DeliveryFeeMode, IBusinessHours, IFoodSyncStatus, IIntegrationHealth, IntegrationHealthKey, IRestaurant, IRestaurantBilling, IRestaurantOpeningConfirmation } from '../entities/restaurant.entity';
 
 /** specs/0249 S12 — passos de abertura de uma loja do autocadastro. */
 export type OpeningConfirmationStep = 'address' | 'businessHours';
@@ -304,6 +304,9 @@ export interface IRestaurantRepository {
 
   /** specs/0349 REQ-1 — grava a situação da conexão com o iFood (polling); `error` só para `erro`. */
   updateIFoodSyncStatus(id: string, status: IFoodSyncStatus, error?: string): Promise<void>;
+
+  /** specs/0350 REQ-2 — grava a situação da autorização de uma integração (verificador periódico). */
+  updateIntegrationHealth(id: string, key: IntegrationHealthKey, health: IIntegrationHealth): Promise<void>;
 
   /** specs/0122-integracao-99food — marca "link de autorização gerado, aguardando o dono
    * confirmar no site da 99Food" (`NinetyNineFoodOnboardingController`). Limpo por

@@ -7,9 +7,11 @@ import { parseBody } from '../../../shared/http/validate';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
 import { requireOperatorRole, requireOwnerRole } from '../../../shared/http/require-operator-role.middleware';
 import { IOrderRepository } from '../../orders/domain/repositories/order.repository.interface';
+import type { IEncomendaRepository } from '../../encomendas/domain/repositories/encomenda.repository.interface';
+import type { IOrder } from '../../orders/domain/entities/order.entity';
 import { IRestaurantOperatorRepository } from '../../restaurant-operators/domain/repositories/restaurant-operator.repository.interface';
 import { ICashRegisterRepository } from '../domain/repositories/cash-register.repository.interface';
-import { ICashRegisterSession } from '../domain/entities/cash-register.entity';
+import { ICashMovementEntry, ICashRegisterSession } from '../domain/entities/cash-register.entity';
 import { ICashRegisterService } from '../domain/services/i-cash-register.service';
 import { cashRegisterDate } from '../domain/cash-register-date';
 import { salesFromMovements } from '../domain/sales-from-movements';
@@ -42,6 +44,8 @@ export class CashRegisterController extends BaseRouter {
     // specs/0220-operador-no-fechamento-caixa REQ-2 — resolve `openedBy`/`closedBy`/`reopenedBy`
     // (id do operador) pra nome/e-mail antes de responder.
     private readonly restaurantOperatorRepository: IRestaurantOperatorRepository,
+    // specs/0351 REQ-2 — número da encomenda que virou o pedido do movimento (opcional: sem ele, só não mostra).
+    private readonly encomendaRepository?: Pick<IEncomendaRepository, 'findByOrderIds'>,
   ) {
     super();
   }
@@ -232,7 +236,7 @@ export class CashRegisterController extends BaseRouter {
         session: this.withOperatorNames(session, operatorNames),
         pendingSessions: withNames(pendingSessions),
         todayClosedSessions: withNames(todayClosedSessions),
-        movements, calculatedBalance, tableSales, deliverySales, balanceByPaymentMethod,
+        movements: await this.withOrderOrigins(req.restaurantId!, movements), calculatedBalance, tableSales, deliverySales, balanceByPaymentMethod,
       });
     });
 
@@ -441,9 +445,40 @@ export class CashRegisterController extends BaseRouter {
         session: this.withOperatorNames(session, operatorNames),
         pendingSessions: pendingSessions.map((item) => this.withOperatorNames(item, operatorNames)),
         todayClosedSessions: todayClosedSessions.map((item) => this.withOperatorNames(item, operatorNames)),
-        movements, calculatedBalance, balanceByPaymentMethod, tableSales, deliverySales,
+        movements: await this.withOrderOrigins(req.restaurantId!, movements), calculatedBalance, balanceByPaymentMethod, tableSales, deliverySales,
       });
     });
+  }
+
+  /**
+   * specs/0351 REQ-1/REQ-2 — "Movimentos do Dia": junta a plataforma do pedido (`orderSource`, pra
+   * etiqueta iFood/99Food/Keeta/Rappi) e o número da encomenda que virou o pedido (`encomendaNumber`).
+   * Só leitura e em lote; uma falha aqui não derruba a tela do caixa (devolve os movimentos como estão).
+   */
+  private async withOrderOrigins(restaurantId: string, movements: ICashMovementEntry[]) {
+    const orderIds = [...new Set(movements.flatMap((movement) => (movement.orderId ? [movement.orderId] : [])))];
+    if (orderIds.length === 0) return movements;
+    try {
+      const [orders, encomendas] = await Promise.all([
+        this.orderRepository.findSourcesByIds(restaurantId, orderIds),
+        this.encomendaRepository ? this.encomendaRepository.findByOrderIds(restaurantId, orderIds) : Promise.resolve([]),
+      ]);
+      const sourceByOrder = new Map<string, IOrder['source']>(orders.map((order) => [order.id, order.source]));
+      const encomendaByOrder = new Map(encomendas.map((encomenda) => [encomenda.orderId!, encomenda.number]));
+      return movements.map((movement) => {
+        if (!movement.orderId) return movement;
+        const orderSource = sourceByOrder.get(movement.orderId);
+        const encomendaNumber = encomendaByOrder.get(movement.orderId);
+        return {
+          ...movement,
+          ...(orderSource ? { orderSource } : {}),
+          ...(encomendaNumber !== undefined ? { encomendaNumber } : {}),
+        };
+      });
+    } catch (error) {
+      console.error('[cash-register] origem dos movimentos', error);
+      return movements;
+    }
   }
 
   private async findOwnedSession(id: string, restaurantId: string) {

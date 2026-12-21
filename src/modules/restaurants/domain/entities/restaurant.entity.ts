@@ -84,6 +84,17 @@ export interface IRestaurantOpeningConfirmation {
 /** specs/0349 — situação da conexão com o iFood. */
 export type IFoodSyncStatus = 'ok' | 'sem-permissao' | 'erro';
 
+/** specs/0350 — integrações verificadas periodicamente pelo `IntegrationHealthWorker`. */
+export type IntegrationHealthKey = 'rappi' | 'ninetyNineFood' | 'keeta' | 'mercadoPago';
+
+/** specs/0350 REQ-2 — resultado da última verificação de uma integração (sem segredos). */
+export interface IIntegrationHealth {
+  status: IFoodSyncStatus;
+  at: string;
+  /** Só com `status: 'erro'`: mensagem curta (status HTTP), nunca o corpo da resposta. */
+  error?: string;
+}
+
 export interface IRestaurant {
   id: string;
   name: string;
@@ -467,6 +478,9 @@ export interface IRestaurant {
   ifoodSyncStatus?: IFoodSyncStatus;
   ifoodSyncStatusAt?: string;
   ifoodSyncError?: string;
+  /** specs/0350 REQ-2 — situação da autorização das outras integrações, gravada pelo verificador periódico
+   * (só quando muda). Ausente = ainda verificando (ou integração não vinculada). */
+  integrationHealth?: Partial<Record<IntegrationHealthKey, IIntegrationHealth>>;
   /**
    * specs/0122-integracao-99food — vínculo self-service com a API do 99Food (diferente do iFood
    * acima: `app_id`/`app_secret` são credenciais de NÍVEL DE APP, da plataforma mobbs,

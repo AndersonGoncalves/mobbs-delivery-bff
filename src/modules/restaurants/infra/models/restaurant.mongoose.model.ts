@@ -246,6 +246,8 @@ const restaurantSchema = new Schema(
     ifoodSyncStatus: { type: String, enum: ['ok', 'sem-permissao', 'erro'] },
     ifoodSyncStatusAt: { type: String },
     ifoodSyncError: { type: String },
+    // specs/0350 REQ-2 — situação da autorização das outras integrações (subdocumento livre por integração).
+    integrationHealth: { type: Schema.Types.Mixed },
     // specs/0122-integracao-99food — vínculo self-service (`app_id`/`app_secret` de nível de
     // app, fora do schema, em `environment.ninetyNineFood`).
     ninetyNineFoodAppShopId: { type: String },
