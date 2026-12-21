@@ -10,6 +10,7 @@ import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middl
 import { requireOperatorRole } from '../../../shared/http/require-operator-role.middleware';
 import { totemRateLimitMiddleware } from '../../../shared/http/rate-limits';
 import { markSuccessLog } from '../../../shared/http/request-log';
+import { IRestaurant } from '../../restaurants/domain/entities/restaurant.entity';
 import { filterStockGroups, hasStock, toPublicProduct } from '../../catalog/presentation/catalog.controller';
 import { buildReceiptLines } from '../../auto-print/domain/build-receipt-lines';
 import { IMenuCategoryRepository } from '../../catalog/domain/repositories/menu-category.repository.interface';
@@ -18,7 +19,8 @@ import { ICustomerRepository } from '../../customers/domain/repositories/custome
 import { buildOrderPixCode } from '../../orders/domain/build-order-pix-code';
 import { computeOrderPricing } from '../../orders/domain/compute-order-pricing';
 import { resolveInitialOrderStatus } from '../../orders/domain/resolve-initial-order-status';
-import { resolveOrderItemLinkedProducts } from '../../orders/domain/resolve-order-item-linked-products';
+import { assertRequiredSelections } from '../../orders/domain/assert-required-selections';
+import { resolveOrderItemFromCatalog } from '../../orders/domain/resolve-order-item-linked-products';
 import { assertCashChangeCoversTotal } from '../../orders/domain/assert-cash-change';
 import { assertOrderItemsAvailable } from '../../orders/domain/unavailable-order-items';
 import { findOrderItemPriceMismatches } from '../../orders/domain/validate-order-item-price';
@@ -147,7 +149,7 @@ export class TotemController extends BaseRouter {
     // REQ-14/REQ-15/REQ-16/REQ-16a — mesmo motor de regras de `POST /orders`
     // (`OrdersController`): `computeOrderPricing`/`resolveInitialOrderStatus` extraídos pra
     // nunca divergir entre as duas rotas, `isRestaurantOpenNow`/`StockReservationService`/
-    // `resolveOrderItemLinkedProducts` reaproveitados direto (mesmas funções/serviço, não uma
+    // `resolveOrderItemFromCatalog` reaproveitados direto (mesmas funções/serviço, não uma
     // reimplementação). Sem cupom/cashback (fora de escopo do totem v1 — não há cliente
     // autenticado pra ter saldo/histórico de uso).
     application.post('/restaurants/me/totem/orders', ...totemAuthenticated, async (req: Request, res: Response) => {
@@ -186,7 +188,7 @@ export class TotemController extends BaseRouter {
         return;
       }
 
-      const resolvedItems = await this.resolveItemsLinkedProducts(payload.items, restaurant.id);
+      const resolvedItems = await this.resolveItemsLinkedProducts(payload.items, restaurant);
       const { subtotal, total } = computeOrderPricing({ items: resolvedItems, deliveryFee: 0, discount: 0, cashbackUsed: 0 });
       assertCashChangeCoversTotal(payload.paymentMethod, payload.cashChangeFor, total);
       const initialStatus = resolveInitialOrderStatus(payload.paymentMethod, restaurant);
@@ -281,16 +283,16 @@ export class TotemController extends BaseRouter {
 
   /** Mesmo papel de `OrdersController.resolveItemsLinkedProducts` (REQ-16 de
    * specs/0047-ajustes-diversos-onboarding-estoque-pagamento) — reaproveita a mesma função pura
-   * `resolveOrderItemLinkedProducts`, só muda a orquestração de I/O em volta dela.
+   * `resolveOrderItemFromCatalog`, só muda a orquestração de I/O em volta dela.
    *
    * Achado crítico da auditoria pré-produção (31/10/2026) — mesma validação de preço (e mesmo
    * filtro de `restaurantId`, ver comentário gêmeo em `OrdersController`) adicionada aqui também:
    * o totem é outro ponto de criação de pedido que nunca revalidava `unitPrice`. */
-  private async resolveItemsLinkedProducts(items: IOrderItem[], restaurantId: string): Promise<IOrderItem[]> {
+  private async resolveItemsLinkedProducts(items: IOrderItem[], restaurant: IRestaurant): Promise<IOrderItem[]> {
     const productIds = [...new Set(items.map((item) => item.productId))];
     const products = await Promise.all(productIds.map((id) => this.productRepository.findById(id)));
     const productsById = new Map(
-      products.filter((product) => product !== null && product.restaurantId === restaurantId).map((product) => [product.id, product]),
+      products.filter((product) => product !== null && product.restaurantId === restaurant.id).map((product) => [product.id, product]),
     );
 
     assertOrderItemsAvailable(items, productsById, 'salao');
@@ -301,12 +303,10 @@ export class TotemController extends BaseRouter {
       throw new BadRequestError(`Preço divergente do catálogo atual: ${description}`);
     }
 
-    return items.map((item) => {
-      if (!item.selections || item.selections.length === 0) return item;
-      const product = productsById.get(item.productId);
-      if (!product) return item;
-      return { ...item, selections: resolveOrderItemLinkedProducts(item.selections, product.additionalGroups) };
-    });
+    assertRequiredSelections(items, productsById, { stockControlEnabled: restaurant.stockControlEnabled ?? false, checkNested: false });
+
+    // A conferência de preço acima já recusou item sem produto no mapa.
+    return items.map((item) => resolveOrderItemFromCatalog(item, productsById.get(item.productId)!));
   }
 
   private requireStockReservationService(): StockReservationService {

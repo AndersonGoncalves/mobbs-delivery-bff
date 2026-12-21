@@ -348,6 +348,22 @@ describe('TotemController (specs/0155-app-totem-autoatendimento)', () => {
       expect(orderRepository.create).not.toHaveBeenCalled();
     });
 
+    it('specs/0354 AC-1/AC-3: grava o nome do catálogo e recusa adicional obrigatório omitido', async () => {
+      const product = { id: 'p-1', restaurantId: 'r-1', name: 'Água 500ml', price: 25, additionalGroups: [] as unknown[] };
+      const ok = buildController({ productRepository: { findById: jest.fn().mockResolvedValue(product) } });
+      await runTotemChain(ok.routes['POST /restaurants/me/totem/orders'], { restaurantId: 'r-1', body: buildValidBody() }, { json: jest.fn() });
+      expect(ok.orderRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ items: [expect.objectContaining({ productName: 'Água 500ml' })] }),
+      );
+
+      const size = { id: 'g', productId: 'p-1', name: 'Tamanho', type: 'adicionar', required: true, minSelections: 1, maxSelections: 1, options: [{ id: 'o', groupId: 'g', name: 'Grande', priceDelta: 20 }] };
+      const missing = buildController({ productRepository: { findById: jest.fn().mockResolvedValue({ ...product, additionalGroups: [size] }) } });
+      await expect(
+        runTotemChain(missing.routes['POST /restaurants/me/totem/orders'], { restaurantId: 'r-1', body: buildValidBody() }, { json: jest.fn() }),
+      ).rejects.toMatchObject({ statusCode: 400, message: expect.stringContaining('Tamanho') });
+      expect(missing.orderRepository.create).not.toHaveBeenCalled();
+    });
+
     it('achado de auditoria (2026-10-31): rejeita (400) quando productId é de outro restaurante, mesmo com unitPrice "correto"', async () => {
       const { routes, orderRepository } = buildController({
         productRepository: { findById: jest.fn().mockResolvedValue({ id: 'p-1', restaurantId: 'outro-restaurante', price: 25, additionalGroups: [] }) },

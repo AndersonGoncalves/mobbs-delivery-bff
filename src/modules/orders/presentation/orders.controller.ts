@@ -52,7 +52,8 @@ import { buildOrderPixCode } from '../domain/build-order-pix-code';
 import { computeOrderPricing } from '../domain/compute-order-pricing';
 import { resolveInitialOrderStatus } from '../domain/resolve-initial-order-status';
 import { isPaidBeforeDelivery } from '../domain/is-paid-before-delivery';
-import { resolveOrderItemLinkedProducts } from '../domain/resolve-order-item-linked-products';
+import { assertRequiredSelections } from '../domain/assert-required-selections';
+import { resolveOrderItemFromCatalog } from '../domain/resolve-order-item-linked-products';
 import { assertCashChangeCoversTotal } from '../domain/assert-cash-change';
 import { assertDeliveryCityServed } from '../domain/assert-delivery-city';
 import { assertOrderItemsAvailable } from '../domain/unavailable-order-items';
@@ -295,7 +296,7 @@ export class OrdersController extends BaseRouter {
       // Resolve os vínculos atuais. O corpo enviado pelo cliente nunca fornece ids de estoque; só nomes
       // de grupo/opção são casados com o catálogo. Antes do cupom: um item recusado (preço, produto
       // indisponível) não pode gastar um uso do cupom.
-      const resolvedItems = await this.resolveItemsLinkedProducts(payload.items, payload.restaurantId);
+      const resolvedItems = await this.resolveItemsLinkedProducts(payload.items, restaurant);
 
       // specs/0022-cupons-desconto REQ-2/REQ-4 — primeiro consumidor real de `Order.discount`
       // (antes hardcoded em `0`). **Nunca confia no desconto calculado pelo app**: revalida tudo
@@ -1157,11 +1158,12 @@ export class OrdersController extends BaseRouter {
   // segundo buraco — `productRepository.findById` busca por id GLOBAL, sem filtro de
   // restaurante — que deixaria um `productId` de outro restaurante ser tratado como "real" tanto
   // pra resolução de estoque quanto pra esta validação de preço.
-  private async resolveItemsLinkedProducts(items: IOrderItem[], restaurantId: string): Promise<IOrderItem[]> {
+  // specs/0354 — também confere os adicionais obrigatórios e devolve nome/adicionais do catálogo.
+  private async resolveItemsLinkedProducts(items: IOrderItem[], restaurant: IRestaurant): Promise<IOrderItem[]> {
     const productIds = [...new Set(items.map((item) => item.productId))];
     const products = await Promise.all(productIds.map((id) => this.productRepository.findById(id)));
     const productsById = new Map(
-      products.filter((product) => product !== null && product.restaurantId === restaurantId).map((product) => [product.id, product]),
+      products.filter((product) => product !== null && product.restaurantId === restaurant.id).map((product) => [product.id, product]),
     );
 
     assertOrderItemsAvailable(items, productsById, 'delivery');
@@ -1172,12 +1174,10 @@ export class OrdersController extends BaseRouter {
       throw new BadRequestError(`Preço divergente do catálogo atual: ${description}`);
     }
 
-    return items.map((item) => {
-      if (!item.selections || item.selections.length === 0) return item;
-      const product = productsById.get(item.productId);
-      if (!product) return item;
-      return { ...item, selections: resolveOrderItemLinkedProducts(item.selections, product.additionalGroups) };
-    });
+    assertRequiredSelections(items, productsById, { stockControlEnabled: restaurant.stockControlEnabled ?? false, checkNested: true });
+
+    // A conferência de preço acima já recusou item sem produto no mapa.
+    return items.map((item) => resolveOrderItemFromCatalog(item, productsById.get(item.productId)!));
   }
 
   private requireStockReservationService(): StockReservationService {

@@ -72,7 +72,7 @@ export function findOrderItemPriceMismatches(items: IOrderItem[], productsById: 
       mismatches.push({
         itemId: item.id,
         productId: item.productId,
-        productName: item.productName,
+        productName: product?.name ?? item.productName,
         sentUnitPrice: item.unitPrice,
         expectedUnitPrice,
       });
