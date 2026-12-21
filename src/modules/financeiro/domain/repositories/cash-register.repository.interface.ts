@@ -55,6 +55,8 @@ export interface ICashRegisterRepository {
    * no controller. Lança se a sessão não estiver `fechado` (corrida com outro fechamento/reabertura
    * concorrente). */
   reopen(sessionId: string, reopenedBy?: string, now?: Date): Promise<ICashRegisterSession>;
+  /** specs/0342 REQ-3 — grava o fundo de troco conferido de um caixa aberto (ConflictError se já fechado). */
+  confirmOpeningBalance(sessionId: string, openingBalance: number, confirmedBy?: string, now?: Date): Promise<ICashRegisterSession>;
   /** Pedido explícito do usuário (18/11/2026) — tela de suporte da plataforma: acha o caixa
    * fechado mais recente do restaurante pra reabrir sem o admin precisar saber o `sessionId`
    * (mesmo raciocínio de `findPendingSessions`, mas `status: 'fechado'`, mais recente primeiro). */

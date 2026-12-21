@@ -14,6 +14,7 @@ import { IRestaurantOperatorRepository } from '../../../restaurant-operators/dom
 import { ICashRegisterService } from '../../../financeiro/domain/services/i-cash-register.service';
 import { FiscalEmissionService } from '../../../fiscal-integration/domain/services/fiscal-emission.service';
 import { OperatorRole } from '../../../restaurant-operators/domain/entities/restaurant-operator.entity';
+import type { PendingMercadoPagoPixCanceller } from '../../../orders/domain/services/pending-mercado-pago-pix-canceller';
 
 type SelectionInput = { groupName: string; optionName: string; nestedSelections?: SelectionInput[] };
 type Adjustment = NonNullable<IOrder['tableAdjustment']>;
@@ -110,6 +111,8 @@ export class TableOrderService {
     // pra delivery/retirada (status "entregue"), passando a existir também aqui (mesa e balcão,
     // já que balcão também é `orderType: 'table'`, só sem `tableId`, ver `closeOrder` abaixo).
     private readonly fiscalEmissionService?: FiscalEmissionService,
+    // specs/0337 REQ-4/REQ-5 — balcão com Pix do Mercado Pago pendente: cancelar ou fechar à mão cancela a cobrança.
+    private readonly pendingPixCanceller?: Pick<PendingMercadoPagoPixCanceller, 'cancel'>,
   ) {}
 
   // specs/0249 U30 — `actor` é o operador logado (vindo de `restaurantOperatorMiddleware`, nunca do
@@ -477,6 +480,9 @@ export class TableOrderService {
         });
       });
     }
+    // specs/0337 REQ-5 — fechado à mão com o Pix do Mercado Pago ainda pendente: o QR deixa de valer. Fechado pelo
+    // próprio aviso de Pix pago (REQ-3), o pagamento já está aprovado e nada acontece.
+    if (this.pendingPixCanceller) await this.pendingPixCanceller.cancel(closed);
     return closed;
   }
 
@@ -544,6 +550,8 @@ export class TableOrderService {
     for (const payment of order.tablePayments ?? []) {
       await this.tryRefundTablePayment(order, payment.method, payment.amount, payment.id);
     }
+    // specs/0337 REQ-4/REQ-5 — balcão aguardando o Pix do Mercado Pago: cancela a cobrança (QR deixa de valer).
+    if (this.pendingPixCanceller) await this.pendingPixCanceller.cancel(order);
     return updated;
   }
 

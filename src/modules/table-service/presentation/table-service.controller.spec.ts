@@ -59,6 +59,7 @@ describe('TableServiceController', () => {
     restaurantOperatorRepository?: Partial<IRestaurantOperatorRepository>;
     fiscalEmissionService?: Partial<FiscalEmissionService>;
     cashRegisterService?: Partial<ICashRegisterService>;
+    pendingPixCanceller?: { cancel: jest.Mock };
   } = {}) {
     const tableRepository: Partial<IRestaurantTableRepository> = {
       listByRestaurant: jest.fn().mockResolvedValue([]),
@@ -153,6 +154,7 @@ describe('TableServiceController', () => {
       restaurantOperatorRepository as IRestaurantOperatorRepository,
       cashRegisterService as ICashRegisterService | undefined,
       fiscalEmissionService as FiscalEmissionService | undefined,
+      overrides.pendingPixCanceller,
     ).initializeRoutes(application);
     return { tableRepository, waiterRepository, layoutRepository, orderRepository, customerRepository, productRepository, stockMovementRepository, restaurantOperatorRepository, fiscalEmissionService, cashRegisterService, routes };
   }
@@ -680,6 +682,48 @@ describe('TableServiceController', () => {
       expect(orderRepository2.updateTableOrder).toHaveBeenCalledWith('o-table', 'r-1', expect.objectContaining({ total: 5 }));
       expect(cashRegisterService2!.addPartialRefundEntry).toHaveBeenCalledWith(expect.objectContaining({ amount: 5, orderId: 'o-table' }));
       expect(json2).toHaveBeenCalledWith(200, expect.objectContaining({ total: 5 }));
+    });
+  });
+
+  // specs/0337 AC-3 — balcão aguardando o Pix do Mercado Pago, fechado ou cancelado aqui: a cobrança é cancelada.
+  describe('specs/0337 — balcão com Pix do Mercado Pago pendente', () => {
+    const counterOrder = {
+      id: 'o-balcao', restaurantId: 'r-1', orderType: 'table', status: 'aguardandoConfirmacao', orderNumber: 80,
+      items: [{ id: 'i-1', productId: 'p-1', productName: 'Pizza', quantity: 1, unitPrice: 30 }],
+      subtotal: 30, deliveryFee: 0, discount: 0, total: 30, paymentMethod: 'pix', tablePayments: [],
+    };
+
+    it('AC-3: fechar à mão (ex.: cliente pagou em dinheiro) cancela a cobrança pendente', async () => {
+      const pendingPixCanceller = { cancel: jest.fn().mockResolvedValue(undefined) };
+      const closed = { ...counterOrder, status: 'entregue', tableCloseClientRequestId: 'req-dinheiro' };
+      const { routes } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(counterOrder), closeTableOrder: jest.fn().mockResolvedValue(closed) },
+        pendingPixCanceller,
+      });
+
+      await runOperatorChain(
+        routes['POST /restaurants/me/table-orders/:id/close'],
+        { restaurantId: 'r-1', user: { uid: 'op-1' }, params: { id: 'o-balcao' }, body: { payments: [{ method: 'cash', amount: 30 }], clientRequestId: 'req-dinheiro' } },
+        { json: jest.fn(), send: jest.fn() },
+      );
+
+      expect(pendingPixCanceller.cancel).toHaveBeenCalledWith(expect.objectContaining({ id: 'o-balcao', status: 'entregue' }));
+    });
+
+    it('AC-3: cancelar o balcão cancela a cobrança pendente', async () => {
+      const pendingPixCanceller = { cancel: jest.fn().mockResolvedValue(undefined) };
+      const { routes } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(counterOrder), updateStatus: jest.fn().mockResolvedValue({ ...counterOrder, status: 'cancelado' }) },
+        pendingPixCanceller,
+      });
+
+      await runOperatorChain(
+        routes['PATCH /restaurants/me/table-orders/:id/cancel'],
+        { restaurantId: 'r-1', user: { uid: 'op-dono' }, params: { id: 'o-balcao' }, body: { reason: 'Cliente desistiu' } },
+        { json: jest.fn(), send: jest.fn() },
+      );
+
+      expect(pendingPixCanceller.cancel).toHaveBeenCalledWith(expect.objectContaining({ id: 'o-balcao' }));
     });
   });
 

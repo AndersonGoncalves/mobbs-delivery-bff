@@ -33,6 +33,8 @@ interface SessionLeanDocument {
   closedAutomatically?: boolean;
   reopenedBy?: string;
   reopenedAt?: Date;
+  openingConfirmedBy?: string;
+  openingConfirmedAt?: Date;
 }
 
 interface MovementLeanDocument {
@@ -65,6 +67,8 @@ function toSessionEntity(doc: SessionLeanDocument): ICashRegisterSession {
     closedAutomatically: doc.closedAutomatically,
     reopenedBy: doc.reopenedBy,
     reopenedAt: doc.reopenedAt?.toISOString(),
+    openingConfirmedBy: doc.openingConfirmedBy,
+    openingConfirmedAt: doc.openingConfirmedAt?.toISOString(),
   };
 }
 
@@ -350,6 +354,18 @@ export class CashRegisterMongooseRepository implements ICashRegisterRepository {
       { new: true },
     ).lean<SessionLeanDocument>();
     if (!doc) throw new ConflictError('O caixa não está fechado — atualize e confira novamente');
+    return toSessionEntity(doc);
+  }
+
+  /** specs/0342 REQ-3 — corrige/confirma o fundo de troco de um caixa ainda aberto (o saldo é sempre recalculado a
+   * partir de `openingBalance`, então mudar no meio do dia não mexe nos lançamentos). */
+  async confirmOpeningBalance(sessionId: string, openingBalance: number, confirmedBy?: string, now: Date = new Date()): Promise<ICashRegisterSession> {
+    const doc = await CashRegisterSessionModel.findOneAndUpdate(
+      { _id: sessionId, status: 'aberto' },
+      { $set: { openingBalance, openingConfirmedBy: confirmedBy, openingConfirmedAt: now } },
+      { new: true },
+    ).lean<SessionLeanDocument>();
+    if (!doc) throw new ConflictError('O caixa já foi fechado — atualize a página');
     return toSessionEntity(doc);
   }
 

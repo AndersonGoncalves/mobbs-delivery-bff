@@ -46,6 +46,9 @@ export interface NewOrderInput {
   /** specs/0080-troco-pagamento-dinheiro-checkout REQ-2 — ver `IOrder.cashChangeFor`. */
   cashChangeFor?: number;
   initialStatus?: OrderStatus;
+  /** specs/0337 REQ-1 — cria o `Payment` também num pedido `table` (balcão com Pix do Mercado Pago aguardando o
+   * pagamento); sem isso, mesa/balcão não têm `Payment` (os pagamentos ficam em `tablePayments`). */
+  trackPayment?: boolean;
   tableId?: string;
   tableName?: string;
   tableWaiter?: { id: string; name: string };
@@ -65,6 +68,8 @@ export interface IOrderRepository {
   findManyByCustomer(customerId: string): Promise<IOrder[]>;
 
   findById(id: string): Promise<IOrder | null>;
+  /** specs/0351 REQ-1 — só `id` e `source` dos pedidos do restaurante, em lote (Movimentos do Dia). */
+  findSourcesByIds(restaurantId: string, ids: string[]): Promise<Array<Pick<IOrder, 'id' | 'source'>>>;
   findByIdempotencyKey(restaurantId: string, customerId: string, idempotencyKey: string): Promise<IOrder | null>;
 
   /** REQ-8 — resolve pelo token opaco, nunca pelo `id` sequencial/interno. */
@@ -121,6 +126,12 @@ export interface IOrderRepository {
    * diferente de `findManyByCustomer`, que é histórico e por isso mais recente primeiro).
    */
   findActiveByRestaurant(restaurantId: string): Promise<IOrder[]>;
+
+  /** specs/0339 REQ-1 — vendas de balcão fechadas (`tableClosedAt >= closedSince`) sem `kitchenReadyAt`. */
+  findRecentClosedCounterOrders(restaurantId: string, closedSince: string): Promise<IOrder[]>;
+
+  /** specs/0339 REQ-2 — grava `kitchenReadyAt` (idempotente). */
+  markKitchenReady(id: string, restaurantId: string, readyAt: string): Promise<void>;
 
   /**
    * specs/0137-papeis-garcom-motoboy REQ-3 — mesmo filtro de `findActiveByRestaurant`, restrito

@@ -37,6 +37,7 @@ interface OrderLeanDocument {
   tablePeopleCount?: number;
   tablePayments?: IOrder['tablePayments'];
   tableClosedAt?: string;
+  kitchenReadyAt?: string;
   tableCloseClientRequestId?: string;
   tableMergedIntoOrderId?: string;
   notes?: string;
@@ -92,6 +93,7 @@ function toEntity(doc: OrderLeanDocument): IOrder {
     tablePeopleCount: doc.tablePeopleCount,
     tablePayments: doc.tablePayments ?? [],
     tableClosedAt: doc.tableClosedAt,
+    kitchenReadyAt: doc.kitchenReadyAt,
     tableCloseClientRequestId: doc.tableCloseClientRequestId,
     tableMergedIntoOrderId: doc.tableMergedIntoOrderId,
     notes: doc.notes,
@@ -190,7 +192,7 @@ export class OrderMongooseRepository implements IOrderRepository {
     // docs/architecture/data-model.md §Payment — registro separado, usado por
     // specs/0008-acompanhamento-vendas mais adiante; não retornado nesta resposta (o cliente não
     // precisa dele de volta, só o BFF/retaguarda).
-    if (input.orderType !== 'table') {
+    if (input.orderType !== 'table' || input.trackPayment) {
       await PaymentModel.create({
         orderId: doc.id,
         method: input.paymentMethod,
@@ -232,6 +234,13 @@ export class OrderMongooseRepository implements IOrderRepository {
   async findById(id: string): Promise<IOrder | null> {
     const doc = await OrderModel.findById(id).lean<OrderLeanDocument>();
     return doc ? toEntity(doc) : null;
+  }
+
+  async findSourcesByIds(restaurantId: string, ids: string[]): Promise<Array<Pick<IOrder, 'id' | 'source'>>> {
+    if (ids.length === 0) return [];
+    const docs = await OrderModel.find({ _id: { $in: ids }, restaurantId }).select({ source: 1 })
+      .lean<Array<{ _id: string; source?: IOrder['source'] }>>();
+    return docs.map((doc) => ({ id: doc._id, source: doc.source }));
   }
 
   async findByIdempotencyKey(restaurantId: string, customerId: string, idempotencyKey: string): Promise<IOrder | null> {
@@ -483,6 +492,26 @@ export class OrderMongooseRepository implements IOrderRepository {
       .sort({ createdAt: 1 })
       .lean<OrderLeanDocument[]>();
     return docs.map(toEntity);
+  }
+
+  // specs/0339 REQ-1 — vendas de balcão (mesa sem `tableId`) fechadas desde `closedSince` e ainda sem "Pronto".
+  async findRecentClosedCounterOrders(restaurantId: string, closedSince: string): Promise<IOrder[]> {
+    const docs = await OrderModel.find({
+      restaurantId,
+      orderType: 'table',
+      tableId: { $in: [null] },
+      status: 'entregue',
+      tableClosedAt: { $gte: closedSince },
+      kitchenReadyAt: { $in: [null] },
+    })
+      .sort({ createdAt: 1 })
+      .lean<OrderLeanDocument[]>();
+    return docs.map(toEntity);
+  }
+
+  // specs/0339 REQ-2 — idempotente: só grava a primeira vez.
+  async markKitchenReady(id: string, restaurantId: string, readyAt: string): Promise<void> {
+    await OrderModel.updateOne({ _id: id, restaurantId, kitchenReadyAt: { $in: [null] } }, { $set: { kitchenReadyAt: readyAt } });
   }
 
   async findDistinctMotoboyIdsByStatus(restaurantId: string, status: OrderStatus): Promise<string[]> {

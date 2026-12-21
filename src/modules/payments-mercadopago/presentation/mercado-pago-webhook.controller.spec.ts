@@ -81,6 +81,7 @@ describe('MercadoPagoWebhookController (specs/0170-integracao-mercado-pago)', ()
     paymentRepository?: Partial<IPaymentRepository>;
     restaurantRepository?: Partial<IRestaurantRepository>;
     whatsAppNotificationService?: Partial<IWhatsAppNotificationService>;
+    closeCounterOrderPaidByPix?: jest.Mock;
   } = {}) {
     const orderRepository: Partial<IOrderRepository> = {
       findById: jest.fn().mockResolvedValue(buildOrder()),
@@ -110,6 +111,9 @@ describe('MercadoPagoWebhookController (specs/0170-integracao-mercado-pago)', ()
       paymentRepository as IPaymentRepository,
       restaurantRepository as IRestaurantRepository,
       whatsAppNotificationService as IWhatsAppNotificationService,
+      undefined,
+      undefined,
+      overrides.closeCounterOrderPaidByPix,
     ).initializeRoutes(application);
     return { orderRepository, paymentRepository, restaurantRepository, routes };
   }
@@ -413,6 +417,37 @@ describe('MercadoPagoWebhookController (specs/0170-integracao-mercado-pago)', ()
 
       expect(paymentRepository.markAsApprovedIfPending).toHaveBeenCalledWith('o-1');
       expect(orderRepository.updateStatus).toHaveBeenCalledWith('o-1', 'confirmado', 'r-1');
+    });
+
+    // specs/0337 AC-2 — balcão do PDV aguardando o Pix: o aviso de pago fecha a venda.
+    it.each([
+      ['balcão aberto (sem mesa) fecha a venda', { orderType: 'table' }, true],
+      ['mesa (com tableId) não é fechada pelo aviso', { orderType: 'table', tableId: 't-1' }, false],
+      ['retirada não passa pelo fechamento de balcão', { orderType: 'pickup' }, false],
+    ])('specs/0337 AC-2: Pix aprovado — %s', async (_label, orderOverrides, shouldClose) => {
+      MockedMercadoPagoClient.prototype.getOrder = jest.fn().mockResolvedValue({ id: 'ORD01ABC', status: 'processed', externalReference: 'o-1' });
+      const order = buildOrder({ paymentMethod: 'pix', source: 'operador-web', ...orderOverrides });
+      const closeCounterOrderPaidByPix = jest.fn().mockResolvedValue({ ...order, status: 'entregue' });
+      const { routes } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(order), updateStatus: jest.fn().mockImplementation((id, status) => Promise.resolve({ ...order, id, status })) },
+        paymentRepository: {
+          findByOrderId: jest.fn().mockResolvedValue(pixPayment()),
+          markAsApprovedIfPending: jest.fn().mockResolvedValue(pixPayment({ status: 'aprovado' })),
+          markAsApproved: jest.fn().mockResolvedValue(pixPayment({ status: 'aprovado' })),
+        },
+        restaurantRepository: { findById: jest.fn().mockResolvedValue({ id: 'r-1', name: 'Prime Pizza', autoConfirmPaymentMethods: ['pix'] }) },
+        closeCounterOrderPaidByPix,
+      });
+      const json = jest.fn();
+
+      await routes['POST /webhooks/mercadopago'].at(-1)!(buildReq('ORD01ABC', { type: 'order' }), { json, send: jest.fn() });
+
+      if (shouldClose) {
+        expect(closeCounterOrderPaidByPix).toHaveBeenCalledWith(expect.objectContaining({ id: 'o-1' }));
+        expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ status: 'entregue' }));
+      } else {
+        expect(closeCounterOrderPaidByPix).not.toHaveBeenCalled();
+      }
     });
 
     it('S09 (specs/0249): Pix aprovado marca a linha de log "pagamento aprovado"', async () => {

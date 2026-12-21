@@ -41,7 +41,7 @@ const ARTICLES = [
     ],
     avisos: [
       '"Abrir loja" cinza, com "Disponível depois de confirmar o endereço e o horário.": falta confirmar o endereço (Perfil) ou o horário.',
-      '"WhatsApp desconectado. Os clientes não recebem os avisos do pedido.": conecte de novo em Restaurante > Notificações.',
+      '"WhatsApp desconectado": clique no aviso, que abre Restaurante > Notificações, e leia o QR code com o celular da loja.',
       '"Não foi possível carregar os pedidos de hoje.": atualize a página.',
     ],
     relacao: [

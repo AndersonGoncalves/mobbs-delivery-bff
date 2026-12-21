@@ -37,6 +37,10 @@ export interface ICashRegisterSession {
    * `closedAutomatically` (a próxima conferência de fechamento define esses de novo). */
   reopenedBy?: string;
   reopenedAt?: string;
+  /** specs/0342 REQ-2/REQ-3 — quem conferiu (ou corrigiu) o fundo de troco de um caixa aberto sozinho, e quando.
+   * Ausente num caixa aberto automaticamente = a tela pede a confirmação. */
+  openingConfirmedBy?: string;
+  openingConfirmedAt?: string;
 }
 
 /**

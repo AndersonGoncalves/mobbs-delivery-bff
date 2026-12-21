@@ -380,6 +380,36 @@ describe('CashRegisterService (specs/0014-financeiro REQ-5, specs/0118-controle-
     });
   });
 
+  describe('specs/0342 fundo de troco da abertura automática', () => {
+    const MONDAY_9AM_BRT = new Date('2026-10-12T12:00:00.000Z');
+
+    it('AC-1: abertura automática usa o fundo de troco padrão da loja', async () => {
+      const { service, cashRegisterRepository } = setup({
+        cashRegisterRepository: { findSessionByDate: jest.fn().mockResolvedValue(null) },
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ cashRegisterDefaultOpeningBalance: 150 })) },
+      });
+
+      await service.ensureAutomaticSchedule('r-1', MONDAY_9AM_BRT);
+
+      expect(cashRegisterRepository.open).toHaveBeenCalledWith('r-1', 150, 'automatico', true, MONDAY_9AM_BRT);
+    });
+
+    it('AC-1: caixa aberto pela primeira venda do dia também começa com o fundo de troco padrão', async () => {
+      const { service, cashRegisterRepository } = setup({
+        cashRegisterRepository: {
+          findOpenSessionByRestaurant: jest.fn().mockResolvedValue(null),
+          findClosedSessionsForDate: jest.fn().mockResolvedValue([]),
+          open: jest.fn().mockResolvedValue(buildSession({ id: 'cr-nova' })),
+        },
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ cashRegisterMode: 'manual', cashRegisterDefaultOpeningBalance: 80 })) },
+      });
+
+      await service.addAutomaticEntry({ restaurantId: 'r-1', orderId: 'o-1', orderNumber: 1, amount: 10, paymentMethod: 'pix' });
+
+      expect(cashRegisterRepository.open).toHaveBeenCalledWith('r-1', 80, 'automatico', true);
+    });
+  });
+
   describe('ensureAutomaticSchedule (specs/0118 REQ-3/REQ-4/REQ-6)', () => {
     const MONDAY_9AM_BRT = new Date('2026-10-12T12:00:00.000Z'); // segunda, 09:00 em Brasília (UTC-3)
     const MONDAY_11PM_BRT = new Date('2026-10-13T02:00:00.000Z'); // segunda, 23:00 em Brasília

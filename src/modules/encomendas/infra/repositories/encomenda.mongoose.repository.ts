@@ -62,6 +62,12 @@ export class EncomendaMongooseRepository implements IEncomendaRepository {
     return docs.map(toEntity);
   }
 
+  async findByOrderIds(restaurantId: string, orderIds: string[]): Promise<IEncomenda[]> {
+    if (orderIds.length === 0) return [];
+    const docs = await EncomendaModel.find({ restaurantId, orderId: { $in: orderIds } }).lean<EncomendaLeanDocument[]>();
+    return docs.map(toEntity);
+  }
+
   async findById(id: string): Promise<IEncomenda | null> {
     const doc = await EncomendaModel.findById(id).lean<EncomendaLeanDocument>();
     return doc ? toEntity(doc) : null;

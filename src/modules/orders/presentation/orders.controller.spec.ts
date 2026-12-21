@@ -4211,6 +4211,98 @@ describe('OrdersController', () => {
     });
   });
 
+  describe('specs/0339 balcão no KDS', () => {
+    const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    const confirmed = (iso: string) => [{ status: 'confirmado' as const, changedAt: iso }];
+
+    it('AC-1: com includeCounter=1 soma o balcão fechado sem "Pronto" e marca counter; sem o parâmetro, nada muda', async () => {
+      const delivery = buildOrder({ id: 'o-delivery', status: 'confirmado', statusHistory: confirmed(minutesAgo(10)) });
+      const closedCounter = buildOrder({ id: 'o-balcao', orderType: 'table', status: 'entregue', tableClosedAt: minutesAgo(5), statusHistory: confirmed(minutesAgo(5)) });
+      const findRecentClosedCounterOrders = jest.fn().mockResolvedValue([closedCounter]);
+      const { routes } = setup({ orderRepository: { findActiveByRestaurant: jest.fn().mockResolvedValue([delivery]), findRecentClosedCounterOrders } });
+
+      const json = jest.fn();
+      await runOperatorChain(routes['GET /restaurants/me/kitchen/orders'], { restaurantId: 'r-1', query: { includeCounter: '1' } }, { json });
+      expect(json.mock.calls[0][1]).toEqual([
+        expect.objectContaining({ id: 'o-delivery', counter: false }),
+        expect.objectContaining({ id: 'o-balcao', counter: true }),
+      ]);
+      const [restaurantId, closedSince] = findRecentClosedCounterOrders.mock.calls[0];
+      expect(restaurantId).toBe('r-1');
+      // Janela de 3 horas (REQ-1).
+      expect(Math.abs(Date.now() - 3 * 3_600_000 - new Date(closedSince).getTime())).toBeLessThan(5_000);
+
+      const oldJson = jest.fn();
+      findRecentClosedCounterOrders.mockClear();
+      await runOperatorChain(routes['GET /restaurants/me/kitchen/orders'], { restaurantId: 'r-1' }, { json: oldJson });
+      expect(oldJson.mock.calls[0][1]).toEqual([expect.objectContaining({ id: 'o-delivery' })]);
+      expect(oldJson.mock.calls[0][1][0]).not.toHaveProperty('counter');
+      expect(findRecentClosedCounterOrders).not.toHaveBeenCalled();
+    });
+
+    it('AC-1/AC-3: balcão já pronto e balcão aberto aguardando o Pix não aparecem; mesa aberta continua', async () => {
+      const ready = buildOrder({ id: 'o-pronto', orderType: 'table', status: 'confirmado', kitchenReadyAt: minutesAgo(1), statusHistory: confirmed(minutesAgo(9)) });
+      const awaitingPix = buildOrder({ id: 'o-pix', orderType: 'table', status: 'confirmado', statusHistory: confirmed(minutesAgo(8)) });
+      const openCounter = buildOrder({ id: 'o-aberto', orderType: 'table', status: 'confirmado', statusHistory: confirmed(minutesAgo(7)) });
+      const table = buildOrder({ id: 'o-mesa', orderType: 'table', tableId: 't-1', status: 'confirmado', statusHistory: confirmed(minutesAgo(6)) });
+      const { routes } = setup({
+        orderRepository: {
+          findActiveByRestaurant: jest.fn().mockResolvedValue([ready, awaitingPix, openCounter, table]),
+          findRecentClosedCounterOrders: jest.fn().mockResolvedValue([]),
+        },
+        paymentRepository: { findManyByOrderIds: jest.fn().mockResolvedValue([buildPayment({ orderId: 'o-pix', status: 'pendente' })]) },
+      });
+      const json = jest.fn();
+
+      await runOperatorChain(routes['GET /restaurants/me/kitchen/orders'], { restaurantId: 'r-1', query: { includeCounter: '1' } }, { json });
+
+      expect((json.mock.calls[0][1] as Array<{ id: string; counter: boolean }>).map((order) => [order.id, order.counter])).toEqual([
+        ['o-aberto', true],
+        ['o-mesa', false],
+      ]);
+    });
+
+    it('AC-2: "Pronto" grava kitchenReadyAt no balcão (aberto ou fechado) sem mudar o status', async () => {
+      const markKitchenReady = jest.fn().mockResolvedValue(undefined);
+      const updateStatus = jest.fn();
+      const { routes } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ id: 'o-balcao', orderType: 'table', status: 'entregue' })), markKitchenReady, updateStatus },
+      });
+      const json = jest.fn();
+
+      await runOperatorChain(routes['POST /restaurants/me/kitchen/orders/:id/ready'], { restaurantId: 'r-1', params: { id: 'o-balcao' } }, { json });
+
+      expect(markKitchenReady).toHaveBeenCalledWith('o-balcao', 'r-1', expect.any(String));
+      expect(updateStatus).not.toHaveBeenCalled();
+      expect(json).toHaveBeenCalledWith(200, { id: 'o-balcao', kitchenReadyAt: expect.any(String) });
+    });
+
+    it.each([
+      ['delivery', { orderType: 'delivery' as const, status: 'confirmado' as const }, 400],
+      ['mesa', { orderType: 'table' as const, tableId: 't-1', status: 'confirmado' as const }, 400],
+      ['balcão cancelado', { orderType: 'table' as const, status: 'cancelado' as const }, 400],
+      ['outro restaurante', { orderType: 'table' as const, status: 'entregue' as const, restaurantId: 'r-2' }, 404],
+    ])('AC-2: "Pronto" recusa %s', async (_label, fields, statusCode) => {
+      const markKitchenReady = jest.fn();
+      const { routes } = setup({ orderRepository: { findById: jest.fn().mockResolvedValue(buildOrder({ id: 'o-1', ...fields })), markKitchenReady } });
+
+      await expect(
+        runOperatorChain(routes['POST /restaurants/me/kitchen/orders/:id/ready'], { restaurantId: 'r-1', params: { id: 'o-1' } }, { json: jest.fn() }),
+      ).rejects.toMatchObject({ statusCode });
+      expect(markKitchenReady).not.toHaveBeenCalled();
+    });
+
+    it('AC-2: "Pronto" aceita o papel cozinha e recusa garçom', async () => {
+      const { routes } = setup();
+      await expect(
+        routes['POST /restaurants/me/kitchen/orders/:id/ready'][2]({ operatorRole: 'garcom', restaurantId: 'r-1' }, { json: jest.fn() }),
+      ).rejects.toMatchObject({ statusCode: 403 });
+      await expect(
+        routes['POST /restaurants/me/kitchen/orders/:id/ready'][2]({ operatorRole: 'cozinha', restaurantId: 'r-1' }, { json: jest.fn() }),
+      ).resolves.toBeUndefined();
+    });
+  });
+
   describe('specs/0187-kds-cozinha', () => {
     it('AC-1: cozinha é aceito por GET /restaurants/me/kitchen/orders e .../kitchen/stations, mas rejeitado (403) em rotas fora do KDS', async () => {
       const { routes } = setup();

@@ -156,6 +156,9 @@ export interface IOrder {
   tablePeopleCount?: number;
   tablePayments?: ITableOrderPayment[];
   tableClosedAt?: string;
+  /** specs/0339 REQ-2 — quando a cozinha tocou "Pronto" no KDS numa venda de balcão (o status não muda: a venda
+   * já está fechada). Ausente = ainda não preparada. */
+  kitchenReadyAt?: string;
   /**
    * Achado crítico da auditoria pré-produção (31/10/2026) — "Fechar comanda ainda não
    * implementado no app ... vale desenhar a idempotência certa desde o início, não repetir o

@@ -14,6 +14,15 @@ interface KeetaApiResponse<T> {
   data: T;
 }
 
+/** specs/0350 — erro de resposta da Keeta: `httpStatus` (HTTP fora de 2xx) ou `code` (erro de negócio,
+ * ex. token inválido ou loja sem autorização). A mensagem continua a mesma de antes. */
+export class KeetaApiError extends Error {
+  constructor(message: string, readonly httpStatus?: number, readonly code?: number) {
+    super(message);
+    this.name = 'KeetaApiError';
+  }
+}
+
 export class KeetaClient {
   constructor(
     private readonly baseUrl: string,
@@ -31,12 +40,12 @@ export class KeetaClient {
 
     if (!response.ok) {
       const responseBody = await response.text().catch(() => '');
-      throw new Error(`Keeta (POST ${path}) respondeu HTTP ${response.status}: ${responseBody}`);
+      throw new KeetaApiError(`Keeta (POST ${path}) respondeu HTTP ${response.status}: ${responseBody}`, response.status);
     }
 
     const result = (await response.json()) as KeetaApiResponse<T>;
     if (result.code !== 0) {
-      throw new Error(`Keeta (POST ${path}) respondeu code ${result.code}: ${result.message}`);
+      throw new KeetaApiError(`Keeta (POST ${path}) respondeu code ${result.code}: ${result.message}`, undefined, result.code);
     }
     return result.data;
   }

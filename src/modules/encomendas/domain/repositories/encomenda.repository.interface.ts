@@ -14,6 +14,8 @@ export interface IEncomendaRepository {
   /** REQ-4 — ordenada pela retirada mais próxima; sem `status`, todas. */
   listByRestaurant(restaurantId: string, status?: EncomendaStatus): Promise<IEncomenda[]>;
   findById(id: string): Promise<IEncomenda | null>;
+  /** specs/0351 REQ-2 — encomendas que viraram estes pedidos (Movimentos do Dia). */
+  findByOrderIds(restaurantId: string, orderIds: string[]): Promise<IEncomenda[]>;
   create(restaurantId: string, input: EncomendaInput, operatorId?: string): Promise<IEncomenda>;
   /** REQ-6 — só altera se ainda estiver pendente; `null` quando não estava. */
   updatePending(id: string, input: EncomendaInput): Promise<IEncomenda | null>;

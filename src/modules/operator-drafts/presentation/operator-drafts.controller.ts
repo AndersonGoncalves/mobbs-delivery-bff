@@ -1,3 +1,4 @@
+import type { PendingMercadoPagoPixCanceller } from '../../orders/domain/services/pending-mercado-pago-pix-canceller';
 import { isLinkedToRestaurant } from '../../customers/domain/customer-restaurant-link';
 import { randomUUID } from 'crypto';
 import type { Request, Response, Server } from 'restify';
@@ -110,6 +111,8 @@ export class OperatorDraftsController extends BaseRouter {
     // specs/0271 REQ-1 — Pix do Mercado Pago em delivery/retirada (o mesmo serviço do app).
     private readonly orderPixChargeService?: OrderPixChargeService,
     private readonly platformConfigRepository?: IPlatformConfigRepository,
+    // specs/0337 REQ-4/REQ-5 — cancelar/fechar balcão com Pix do Mercado Pago pendente cancela a cobrança.
+    private readonly pendingPixCanceller?: Pick<PendingMercadoPagoPixCanceller, 'cancel' | 'hasPendingPix'>,
   ) {
     super();
     if (productRepository && rawMaterialRepository && stockMovementRepository) {
@@ -119,7 +122,7 @@ export class OperatorDraftsController extends BaseRouter {
       this.tableOrderService = new TableOrderService(
         orderRepository, tableRepository, waiterRepository, layoutRepository, productRepository!, customerRepository,
         restaurantRepository, this.stockReservationService, restaurantOperatorRepository, cashRegisterService,
-        fiscalEmissionService,
+        fiscalEmissionService, pendingPixCanceller,
       );
     }
   }
@@ -172,6 +175,17 @@ export class OperatorDraftsController extends BaseRouter {
       const slot = parseSlotParam(req.params);
       const payload = parseBody(finalizeOperatorDraftSchema, req.body);
       await this.handleFinalize(req, res, slot, payload);
+    });
+
+    // specs/0337 REQ-4 — "Cancelar venda" na tela do Pix do balcão (cliente desistiu): mesmos papéis do PDV (o
+    // cancelamento de Atendimento de mesas é só dono/gerente). Só balcão aberto criado pelo PDV; cancela também a cobrança.
+    application.post('/restaurants/me/operator-drafts/counter-orders/:id/cancel', ...authenticated, async (req: Request, res: Response) => {
+      const order = await this.orderRepository.findById(req.params.id);
+      const isOpenCounter = !!order && order.restaurantId === req.restaurantId && order.orderType === 'table' && !order.tableId
+        && (order.source === 'operador-web' || order.source === 'operador-extensao')
+        && order.status !== 'entregue' && order.status !== 'cancelado';
+      if (!isOpenCounter || !this.tableOrderService) throw new NotFoundError('Venda de balcão aberta não encontrada');
+      res.json(200, await this.tableOrderService.cancelOrder(req.restaurantId!, order!.id, 'Cliente desistiu do Pix no balcão', req.operatorId!));
     });
 
     // REQ-14/REQ-15 — busca por telefone (normalizado, sem duplicar por formatação), escopada ao
@@ -255,18 +269,27 @@ export class OperatorDraftsController extends BaseRouter {
   private async tryChargePix(
     order: IOrder,
     restaurant: IRestaurant,
-    modality: OperatorDraftModality,
   ): Promise<{ code: string; expiresAt: string } | { error: true } | undefined> {
-    if (order.paymentMethod !== 'pix' || (modality !== 'delivery' && modality !== 'pickup')) return undefined;
-    if (!this.orderPixChargeService || !restaurant.mercadoPagoAccessToken) return undefined;
+    if (order.paymentMethod !== 'pix' || !this.orderPixChargeService) return undefined;
+    if (!(await this.canChargePix(restaurant))) return undefined;
     try {
-      if (this.platformConfigRepository && !(await this.platformConfigRepository.isMercadoPagoIntegrationEnabled())) return undefined;
       const code = await this.orderPixChargeService.charge(order, restaurant);
       if (!code) return { error: true };
       return { code, expiresAt: new Date(Date.now() + ORDER_PIX_EXPIRATION_MINUTES * 60_000).toISOString() };
     } catch (error) {
       console.error(`[mercadopago] erro gerando o Pix do pedido ${order.id} no PDV:`, error);
       return { error: true };
+    }
+  }
+
+  /** specs/0271 REQ-1 / specs/0337 REQ-1 — loja com Mercado Pago conectado e a integração ligada na plataforma. */
+  private async canChargePix(restaurant: IRestaurant): Promise<boolean> {
+    if (!this.orderPixChargeService || !restaurant.mercadoPagoAccessToken) return false;
+    try {
+      return !this.platformConfigRepository || (await this.platformConfigRepository.isMercadoPagoIntegrationEnabled());
+    } catch (error) {
+      console.error('[mercadopago] erro consultando se a integração do Mercado Pago está ligada (PDV):', error);
+      return false;
     }
   }
 
@@ -407,6 +430,8 @@ export class OperatorDraftsController extends BaseRouter {
       }
 
       const initialStatus = resolveInitialOrderStatus(current.paymentMethod!, restaurant);
+      // specs/0337 REQ-1 — balcão com Pix e Mercado Pago: a venda espera o pagamento (precisa do `Payment` para o Pix).
+      const counterAwaitsPix = current.modality === 'counter' && current.paymentMethod === 'pix' && (await this.canChargePix(restaurant));
       const order = await this.orderRepository.create({
         id: orderId,
         idempotencyKey: payload.clientRequestId,
@@ -426,6 +451,7 @@ export class OperatorDraftsController extends BaseRouter {
         cashChangeFor: current.cashChangeFor,
         couponCode,
         initialStatus,
+        trackPayment: counterAwaitsPix,
       });
 
       // specs/0249 S44 — ver `StockReservationService.labelOrderReservations`.
@@ -439,8 +465,21 @@ export class OperatorDraftsController extends BaseRouter {
       // não exige `tableId`). Nunca falha a resposta de finalizar: o pedido já foi criado e pago
       // de verdade — se o fechamento automático falhar por algum motivo, o operador ainda
       // consegue fechar manualmente em Atendimento de mesas, como já era antes desta mudança.
-      const finalOrder = current.modality === 'counter' ? await this.closeCounterOrder(order, operatorId, payload.clientRequestId) : order;
-      const pix = await this.tryChargePix(order, restaurant, current.modality);
+      // specs/0337 REQ-1/REQ-6 — balcão com Pix do Mercado Pago fica aberto aguardando o pagamento (o aviso do Mercado
+      // Pago fecha, REQ-3); se o Pix não saiu, cancela o `Payment` e fecha na hora, como antes.
+      let finalOrder = order;
+      let pix: Awaited<ReturnType<OperatorDraftsController['tryChargePix']>>;
+      if (counterAwaitsPix) {
+        pix = await this.tryChargePix(order, restaurant);
+        if (!pix || 'error' in pix) {
+          // `closeOrder` cancela o `Payment` pendente e a cobrança que tenha ficado no Mercado Pago (specs/0337 REQ-5).
+          finalOrder = await this.closeCounterOrder(order, operatorId, payload.clientRequestId);
+          pix = { error: true };
+        }
+      } else {
+        if (current.modality === 'counter') finalOrder = await this.closeCounterOrder(order, operatorId, payload.clientRequestId);
+        pix = current.modality === 'counter' ? undefined : await this.tryChargePix(order, restaurant);
+      }
       await this.markEncomendaConverted(current, order);
 
       // T032 — só depois de fechar: se o servidor cair antes daqui, `loadDraft` termina o serviço.
@@ -480,7 +519,9 @@ export class OperatorDraftsController extends BaseRouter {
     }
     console.warn(`[operator-drafts] finalização interrompida, pedido ${order.id} já criado — espaço liberado`);
     const clientRequestId = draft.claimedClientRequestId ?? order.id;
-    if (draft.modality === 'counter' && order.status !== 'entregue' && order.status !== 'cancelado') {
+    // specs/0337 REQ-1 — balcão aguardando o Pix do Mercado Pago fica aberto: quem fecha é o aviso de pagamento.
+    const awaitingPix = !!this.pendingPixCanceller && (await this.pendingPixCanceller.hasPendingPix(order.id));
+    if (draft.modality === 'counter' && !awaitingPix && order.status !== 'entregue' && order.status !== 'cancelado') {
       await this.closeCounterOrder(order, operatorId, clientRequestId);
     }
     await this.markEncomendaConverted(draft, order);

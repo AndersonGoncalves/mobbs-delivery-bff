@@ -81,6 +81,20 @@ export interface IRestaurantOpeningConfirmation {
   businessHoursConfirmedAt: Date | null;
 }
 
+/** specs/0349 — situação da conexão com o iFood. */
+export type IFoodSyncStatus = 'ok' | 'sem-permissao' | 'erro';
+
+/** specs/0350 — integrações verificadas periodicamente pelo `IntegrationHealthWorker`. */
+export type IntegrationHealthKey = 'rappi' | 'ninetyNineFood' | 'keeta' | 'mercadoPago';
+
+/** specs/0350 REQ-2 — resultado da última verificação de uma integração (sem segredos). */
+export interface IIntegrationHealth {
+  status: IFoodSyncStatus;
+  at: string;
+  /** Só com `status: 'erro'`: mensagem curta (status HTTP), nunca o corpo da resposta. */
+  error?: string;
+}
+
 export interface IRestaurant {
   id: string;
   name: string;
@@ -360,6 +374,9 @@ export interface IRestaurant {
   /** "HH:mm", default "04:00" (madrugada — horário em que a esmagadora maioria dos restaurantes
    * já não tem nenhum movimento). Só relevante quando `cashRegisterAutoCloseMode === 'automatic'`. */
   cashRegisterAutoCloseTime: string;
+  /** specs/0342 REQ-1 — fundo de troco usado quando o caixa abre sozinho (abertura automática ou primeira venda do
+   * dia). Ausente/0 = abre com R$ 0,00, como antes. */
+  cashRegisterDefaultOpeningBalance?: number;
   /** Pedido explícito do usuário — liga/desliga global do bloqueio de clientes por telefone
    * (`BlockedCustomer`, módulo `customer-blocking`); desligado (default) não bloqueia ninguém
    * mesmo com números cadastrados na lista — a lista e o liga/desliga são independentes. */
@@ -454,6 +471,16 @@ export interface IRestaurant {
   ifoodClientId?: string;
   ifoodClientSecret?: string;
   ifoodConnectedAt?: string;
+  /** specs/0349 REQ-1 — situação da última busca de pedidos no iFood, gravada pelo polling só quando muda:
+   * `ok`, `sem-permissao` (iFood respondeu 403: o app BsDelivery não foi autorizado no Portal do Parceiro)
+   * ou `erro` (outra falha; `ifoodSyncError` traz uma mensagem curta, sem segredos). Ausente = ainda
+   * verificando (vínculo novo). */
+  ifoodSyncStatus?: IFoodSyncStatus;
+  ifoodSyncStatusAt?: string;
+  ifoodSyncError?: string;
+  /** specs/0350 REQ-2 — situação da autorização das outras integrações, gravada pelo verificador periódico
+   * (só quando muda). Ausente = ainda verificando (ou integração não vinculada). */
+  integrationHealth?: Partial<Record<IntegrationHealthKey, IIntegrationHealth>>;
   /**
    * specs/0122-integracao-99food — vínculo self-service com a API do 99Food (diferente do iFood
    * acima: `app_id`/`app_secret` são credenciais de NÍVEL DE APP, da plataforma mobbs,

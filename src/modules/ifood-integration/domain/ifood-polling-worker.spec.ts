@@ -6,6 +6,7 @@ import { ICustomerRepository } from '../../customers/domain/repositories/custome
 import { IOrderRepository } from '../../orders/domain/repositories/order.repository.interface';
 import { IRestaurant } from '../../restaurants/domain/entities/restaurant.entity';
 import { environment } from '../../../shared/config/environment';
+import { IFoodHttpError } from '../infra/ifood-http-error';
 
 function buildRestaurant(overrides: Partial<IRestaurant> = {}): IRestaurant {
   return { id: 'r-1', name: 'Prime Pizza', slug: 'prime-pizza', isActive: true, businessHours: [], minimumOrderValue: 0, ...overrides } as IRestaurant;
@@ -25,7 +26,7 @@ function buildIFoodOrder(overrides: Partial<IFoodOrderDetails> = {}): IFoodOrder
 
 describe('IFoodPollingWorker (specs/0090-integracao-ifood REQ-2/REQ-3/REQ-4)', () => {
   function build(restaurants: IRestaurant[]) {
-    const restaurantRepository = { listAll: jest.fn().mockResolvedValue(restaurants) } as unknown as IRestaurantRepository;
+    const restaurantRepository = { listAll: jest.fn().mockResolvedValue(restaurants), updateIFoodSyncStatus: jest.fn().mockResolvedValue(undefined) } as unknown as jest.Mocked<IRestaurantRepository>;
     const customerRepository = { createStandalone: jest.fn().mockResolvedValue({ id: 'cust-1' }) } as unknown as ICustomerRepository;
     const orderRepository = { create: jest.fn().mockResolvedValue({ id: 'o-1' }), findById: jest.fn().mockResolvedValue(null), updateIFoodDispute: jest.fn().mockResolvedValue({ id: 'ifood-o-1' }) } as unknown as IOrderRepository;
     const statusSync = { applyMarketplaceStatus: jest.fn().mockResolvedValue(undefined) };
@@ -213,6 +214,62 @@ describe('IFoodPollingWorker (specs/0090-integracao-ifood REQ-2/REQ-3/REQ-4)', (
     it('parseIFoodDispute aceita o id como "id" e motivos como objetos', () => {
       expect(parseIFoodDispute({ id: 'd-3', acceptCancellationReasons: [{ code: 'A' }, { reason: 'B' }] })).toMatchObject({ disputeId: 'd-3', acceptReasons: ['A', 'B'], status: 'pending' });
       expect(parseIFoodDispute({})).toBeNull();
+    });
+  });
+
+  describe('specs/0349 — situação da conexão (AC-1)', () => {
+    const original = { ...environment.ifood };
+    beforeEach(() => Object.assign(environment.ifood, { clientId: 'platform-id', clientSecret: 'platform-secret' }));
+    afterEach(() => Object.assign(environment.ifood, original));
+
+    it('403 no token grava "sem-permissao", sem mensagem', async () => {
+      const { worker, authService, restaurantRepository } = build([buildRestaurant({ ifoodMerchantId: 'merchant-1' })]);
+      (authService.getAccessToken as jest.Mock).mockRejectedValue(new IFoodHttpError('iFood OAuth respondeu 403: {"message":"No permissions granted to client x"}', 403));
+      jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      await worker.run();
+
+      expect(restaurantRepository.updateIFoodSyncStatus).toHaveBeenCalledWith('r-1', 'sem-permissao', undefined);
+    });
+
+    it('polling com sucesso grava "ok"', async () => {
+      const { worker, restaurantRepository } = build([buildRestaurant({ ifoodMerchantId: 'merchant-1', ifoodSyncStatus: 'sem-permissao' })]);
+
+      await worker.run();
+
+      expect(restaurantRepository.updateIFoodSyncStatus).toHaveBeenCalledWith('r-1', 'ok', undefined);
+    });
+
+    it('500 na busca de eventos grava "erro" só com o status (sem o corpo da resposta)', async () => {
+      const { worker, ifoodClient, restaurantRepository } = build([buildRestaurant({ ifoodMerchantId: 'merchant-1' })]);
+      ifoodClient.getEvents.mockRejectedValue(new IFoodHttpError('iFood API respondeu 500: corpo com client id', 500));
+      jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      await worker.run();
+
+      expect(restaurantRepository.updateIFoodSyncStatus).toHaveBeenCalledWith('r-1', 'erro', 'O iFood respondeu 500.');
+    });
+
+    it('situação igual à gravada não grava de novo', async () => {
+      const { worker, restaurantRepository } = build([buildRestaurant({ ifoodMerchantId: 'merchant-1', ifoodSyncStatus: 'ok' })]);
+
+      await worker.run();
+
+      expect(restaurantRepository.updateIFoodSyncStatus).not.toHaveBeenCalled();
+    });
+
+    it('falha ao gravar a situação não impede o polling das outras lojas', async () => {
+      const { worker, ifoodClient, restaurantRepository } = build([
+        buildRestaurant({ id: 'r-1', ifoodMerchantId: 'merchant-1' }),
+        buildRestaurant({ id: 'r-2', ifoodMerchantId: 'merchant-2' }),
+      ]);
+      restaurantRepository.updateIFoodSyncStatus.mockRejectedValueOnce(new Error('mongo fora'));
+      jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      await worker.run();
+
+      expect(ifoodClient.getEvents).toHaveBeenCalledWith('token-1', 'merchant-2');
+      expect(restaurantRepository.updateIFoodSyncStatus).toHaveBeenCalledWith('r-2', 'ok', undefined);
     });
   });
 });

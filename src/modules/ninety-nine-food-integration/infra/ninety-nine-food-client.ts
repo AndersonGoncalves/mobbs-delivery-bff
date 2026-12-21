@@ -30,6 +30,14 @@ export class NinetyNineFoodApiError extends Error {
   }
 }
 
+/** specs/0350 — resposta HTTP fora de 2xx da 99Food, com o status (a mensagem continua a mesma). */
+export class NinetyNineFoodHttpError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = 'NinetyNineFoodHttpError';
+  }
+}
+
 export class NinetyNineFoodClient {
   constructor(private readonly baseUrl: string) {}
 
@@ -51,7 +59,7 @@ export class NinetyNineFoodClient {
 
     if (!response.ok) {
       const responseBody = await response.text().catch(() => '');
-      throw new Error(`99Food (${method} ${path}) respondeu HTTP ${response.status}: ${responseBody}`);
+      throw new NinetyNineFoodHttpError(`99Food (${method} ${path}) respondeu HTTP ${response.status}: ${responseBody}`, response.status);
     }
 
     const result = (await response.json()) as NinetyNineFoodApiResponse<T>;

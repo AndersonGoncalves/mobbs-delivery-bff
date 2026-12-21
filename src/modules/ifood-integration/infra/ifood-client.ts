@@ -1,3 +1,4 @@
+import { IFoodHttpError } from './ifood-http-error';
 import { fetchWithTimeout } from '../../../shared/utils/fetch-with-timeout';
 
 /**
@@ -91,7 +92,7 @@ export class IFoodClient {
 
     if (!response.ok) {
       const responseBody = await response.text().catch(() => '');
-      throw new Error(`iFood API (${method} ${path}) respondeu ${response.status}: ${responseBody}`);
+      throw new IFoodHttpError(`iFood API (${method} ${path}) respondeu ${response.status}: ${responseBody}`, response.status);
     }
 
     if (response.status === 204) return undefined as T;
