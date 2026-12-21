@@ -575,7 +575,7 @@ describe('OperatorDraftsController (specs/0174-pdv-extensao-chrome-lateral)', ()
         id: 'g', productId: 'p-1', name: 'Tamanho', type: 'adicionar', required: true, minSelections: 1, maxSelections: 1,
         options: [{ id: 'o', groupId: 'g', name: 'Grande', priceDelta: 5, rawMaterialId: 'rm-1' }],
       };
-      const product = { id: 'p-1', restaurantId: 'r-1', price: 20, additionalGroups: [group] };
+      const product = { id: 'p-1', restaurantId: 'r-1', name: 'Nome do catálogo', price: 20, additionalGroups: [group] };
       const finalize = async (item: Record<string, unknown>, productOverrides: Record<string, unknown> = {}) => {
         const built = buildController({ productRepository: { findById: jest.fn().mockResolvedValue({ ...product, ...productOverrides }) } });
         const put = { json: jest.fn() };
@@ -608,6 +608,7 @@ describe('OperatorDraftsController (specs/0174-pdv-extensao-chrome-lateral)', ()
         expect(created.total).toBe(25);
         expect(created.items[0]).toEqual(expect.objectContaining({
           notes: 'sem cebola',
+          productName: 'Nome do catálogo', // specs/0354 AC-1
           selections: [expect.objectContaining({ optionName: 'Grande', rawMaterialId: 'rm-1' })],
         }));
       });

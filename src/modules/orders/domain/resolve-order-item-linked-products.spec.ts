@@ -1,5 +1,5 @@
-import { IProductAdditionalGroup } from '../../catalog/domain/entities/product.entity';
-import { resolveOrderItemLinkedProducts } from './resolve-order-item-linked-products';
+import { IProduct, IProductAdditionalGroup } from '../../catalog/domain/entities/product.entity';
+import { resolveOrderItemFromCatalog, resolveOrderItemLinkedProducts } from './resolve-order-item-linked-products';
 
 function buildGroups(overrides: Partial<IProductAdditionalGroup>[] = []): IProductAdditionalGroup[] {
   return [
@@ -111,5 +111,21 @@ describe('resolveOrderItemLinkedProducts (specs/0047 REQ-16)', () => {
     const resolved = resolveOrderItemLinkedProducts(selections, groups);
 
     expect(resolved[0].nestedSelections?.[0].linkedProductId).toBe('prod-bacon');
+  });
+});
+
+describe('resolveOrderItemFromCatalog (specs/0354)', () => {
+  const product = { id: 'p-1', name: 'Água 500ml', additionalGroups: buildGroups() } as IProduct;
+  const item = { id: 'i-1', productId: 'p-1', productName: 'Pizza Calabresa', quantity: 2, unitPrice: 3, notes: 'gelada' };
+
+  it('AC-1: grava o nome do catálogo e mantém o resto do item', () => {
+    expect(resolveOrderItemFromCatalog(item, product)).toEqual({ ...item, productName: 'Água 500ml' });
+  });
+
+  it('AC-2: grava o valor do adicional do catálogo, não o enviado', () => {
+    const selections = [{ groupName: 'Bebidas do combo', optionName: 'Coca-Cola 1L', priceDelta: 99 }];
+    expect(resolveOrderItemFromCatalog({ ...item, selections }, product).selections).toEqual([
+      expect.objectContaining({ priceDelta: -2, linkedProductId: 'prod-coca' }),
+    ]);
   });
 });

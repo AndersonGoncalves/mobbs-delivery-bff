@@ -22,7 +22,7 @@ import { computeOrderPricing } from '../../orders/domain/compute-order-pricing';
 import { resolveInitialOrderStatus } from '../../orders/domain/resolve-initial-order-status';
 import { findOrderItemPriceMismatches } from '../../orders/domain/validate-order-item-price';
 import { findInvalidSelectionGroup, selectionRuleMessage } from '../../orders/domain/find-invalid-selection-group';
-import { resolveOrderItemLinkedProducts } from '../../orders/domain/resolve-order-item-linked-products';
+import { resolveOrderItemFromCatalog } from '../../orders/domain/resolve-order-item-linked-products';
 import { IProduct } from '../../catalog/domain/entities/product.entity';
 import { IOrder, IOrderItem, OrderType, PaymentMethod } from '../../orders/domain/entities/order.entity';
 import { IOrderRepository } from '../../orders/domain/repositories/order.repository.interface';
@@ -575,13 +575,13 @@ export class OperatorDraftsController extends BaseRouter {
     }
 
     return items.map((item) => {
-      const groups = productsById.get(item.productId)!.additionalGroups ?? [];
-      const selections = item.selections ?? [];
-      const invalid = findInvalidSelectionGroup(groups, selections);
+      const product = productsById.get(item.productId)!;
+      const invalid = findInvalidSelectionGroup(product.additionalGroups ?? [], item.selections ?? []);
       if (invalid) {
-        throw new BadRequestError(`${item.productName}: ${selectionRuleMessage(invalid)}`);
+        throw new BadRequestError(`${product.name}: ${selectionRuleMessage(invalid)}`);
       }
-      return selections.length > 0 ? { ...item, selections: resolveOrderItemLinkedProducts(selections, groups) } : item;
+      // specs/0354 REQ-1 — nome e adicionais gravados são os do catálogo.
+      return resolveOrderItemFromCatalog(item, product);
     });
   }
 

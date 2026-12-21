@@ -1,5 +1,5 @@
-import { IProductAdditionalGroup } from '../../catalog/domain/entities/product.entity';
-import { IOrderItemSelection } from './entities/order.entity';
+import { IProduct, IProductAdditionalGroup } from '../../catalog/domain/entities/product.entity';
+import { IOrderItem, IOrderItemSelection } from './entities/order.entity';
 
 /**
  * specs/0047-ajustes-diversos-onboarding-estoque-pagamento REQ-16 — resolve `linkedProductId`
@@ -9,6 +9,8 @@ import { IOrderItemSelection } from './entities/order.entity';
  * mesma convenção de `resolveGroup`/`resolveOptionLinkedProduct`
  * (`catalog/infra/repositories/product.mongoose.repository.ts`). Recursiva em
  * `nestedSelections`/`nestedAdditionalGroups` pra cobrir produto composto.
+ *
+ * specs/0354 REQ-2 — `priceDelta` também vem do catálogo: o enviado pelo client é ignorado.
  */
 export function resolveOrderItemLinkedProducts(
   selections: IOrderItemSelection[],
@@ -25,9 +27,20 @@ export function resolveOrderItemLinkedProducts(
         : selection.nestedSelections;
     return {
       ...selection,
+      ...(option ? { priceDelta: option.priceDelta ?? 0 } : {}),
       linkedProductId: consumesStock ? option?.linkedProductId : undefined,
       rawMaterialId: consumesStock ? option?.rawMaterialId : undefined,
       ...(nestedSelections ? { nestedSelections } : {}),
     };
   });
+}
+
+/**
+ * specs/0354 REQ-1/REQ-2 — item como será gravado: nome do produto e dados dos adicionais saem do catálogo,
+ * nunca do client (dava para pedir uma água e gravar "Pizza Calabresa" no pedido, na comanda e na nota).
+ */
+export function resolveOrderItemFromCatalog(item: IOrderItem, product: IProduct): IOrderItem {
+  const resolved = { ...item, productName: product.name };
+  if (!item.selections || item.selections.length === 0) return resolved;
+  return { ...resolved, selections: resolveOrderItemLinkedProducts(item.selections, product.additionalGroups ?? []) };
 }

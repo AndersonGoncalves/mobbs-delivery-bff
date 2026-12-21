@@ -426,12 +426,12 @@ describe('OrdersController', () => {
     // agora rejeita o pedido quando `unitPrice` não bate com o preço real do produto buscado aqui;
     // testes que mandam um `unitPrice`/produto diferente sobrescrevem este mock.
     const productRepository: Partial<IProductRepository> = {
-      findById: jest.fn().mockResolvedValue({ id: 'p-1', restaurantId: 'r-1', price: 25, additionalGroups: [] }),
+      findById: jest.fn().mockResolvedValue({ id: 'p-1', restaurantId: 'r-1', name: 'Pizza', price: 25, additionalGroups: [] }),
       // Achado crítico de auditoria (2026-10-31) — "N+1 sequencial por item/adicional":
       // `StockReservationService.reserveOrderItems` agora busca produtos em lote
       // (`findManyByIds`), não mais um `findById` por item/adicional; mesmo produto default do
       // `findById` acima, pra não quebrar os testes que não se importam com estoque.
-      findManyByIds: jest.fn().mockResolvedValue([{ id: 'p-1', restaurantId: 'r-1', price: 25, additionalGroups: [] }]),
+      findManyByIds: jest.fn().mockResolvedValue([{ id: 'p-1', restaurantId: 'r-1', name: 'Pizza', price: 25, additionalGroups: [] }]),
       decrementStock: jest.fn().mockResolvedValue(false),
       decrementStockIfAvailable: jest.fn().mockResolvedValue(false),
       restoreStock: jest.fn().mockResolvedValue(true),
@@ -702,6 +702,45 @@ describe('OrdersController', () => {
           { json: jest.fn() },
         ),
       ).rejects.toMatchObject({ statusCode: 400 });
+      expect(orderRepository.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('specs/0354: nome e adicionais do pedido vêm do catálogo', () => {
+    const product = {
+      id: 'p-1', restaurantId: 'r-1', name: 'Água 500ml', price: 25,
+      additionalGroups: [
+        {
+          id: 'g-1', productId: 'p-1', name: 'Tamanho', type: 'adicionar', required: true, minSelections: 1, maxSelections: 1,
+          options: [{ id: 'o-1', groupId: 'g-1', name: 'Grande', priceDelta: 20 }],
+        },
+      ],
+    };
+    const post = (item: Record<string, unknown>) => {
+      const built = setup({ productRepository: { findById: jest.fn().mockResolvedValue(product) } });
+      const run = runAuthenticatedChain(
+        built.routes['POST /orders'],
+        { body: buildValidBody({ items: [buildItem(item)] }), user: { uid: 'customer-1' } },
+        { json: jest.fn() },
+      );
+      return { run, orderRepository: built.orderRepository };
+    };
+
+    it('AC-1/AC-2: ignora o nome e o valor do adicional enviados', async () => {
+      const { run, orderRepository } = post({
+        productName: 'pizza mais cara da loja', unitPrice: 45, selections: [{ groupName: 'Tamanho', optionName: 'Grande', priceDelta: 0 }],
+      });
+      await run;
+      expect(orderRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          items: [expect.objectContaining({ productName: 'Água 500ml', selections: [expect.objectContaining({ optionName: 'Grande', priceDelta: 20 })] })],
+        }),
+      );
+    });
+
+    it('AC-3: adicional obrigatório omitido é recusado (400), sem criar o pedido', async () => {
+      const { run, orderRepository } = post({ unitPrice: 25 });
+      await expect(run).rejects.toMatchObject({ statusCode: 400, message: expect.stringContaining('Água 500ml: Escolha 1 opção em "Tamanho"') });
       expect(orderRepository.create).not.toHaveBeenCalled();
     });
   });
