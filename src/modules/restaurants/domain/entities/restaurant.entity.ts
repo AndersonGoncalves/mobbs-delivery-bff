@@ -63,6 +63,16 @@ export interface IRestaurantAddress {
  * description, bannerUrl, rating, deliveryFeeCents, estimatedDeliveryMinutes, whatsappConnected)
  * ficam de fora até a spec que os usa (0003/0006/0013) chegar.
  */
+/** specs/0362 REQ-1 — bloqueio manual feito pela plataforma. Fica FORA de `billing` de propósito:
+ * nenhuma rotina de cobrança (`recomputeAccessStatus`/`recomputeAndPersist`) lê ou grava este campo,
+ * então o bloqueio não some no próximo recálculo (a cada 5 min, no boot, em webhook). */
+export interface IRestaurantManualBlock {
+  blockedAt: Date;
+  /** E-mail do admin da plataforma que bloqueou. */
+  blockedBy: string;
+  reason?: string;
+}
+
 /** specs/0042 — estado de cobrança do restaurante (subdocumento). */
 export interface IRestaurantBilling {
   /** Mês de referência `YYYY-MM` em que os campos abaixo foram calculados. */
@@ -224,6 +234,8 @@ export interface IRestaurant {
   showMostPurchasedTag: boolean;
   /** specs/0042 — cobrança por faixa de faturamento (opcional: restaurante antigo não tem até ser calculado). */
   billing?: IRestaurantBilling;
+  /** specs/0362 REQ-1 — bloqueio manual da plataforma (`null`/ausente = sem bloqueio manual). */
+  manualBlock?: IRestaurantManualBlock | null;
   /** specs/0028-destaques-vendidos-banners REQ-5 — banners do carrossel, na ordem de
    * exibição. */
   banners: IRestaurantBanner[];

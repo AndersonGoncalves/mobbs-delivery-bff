@@ -44,6 +44,10 @@ export const handleError = (
     case 'BillingBlockedError':
       defineToJSON(err, { message: err.message, code: 'billing_blocked' });
       break;
+    // specs/0362 REQ-6 — bloqueio manual da plataforma: a retaguarda mostra "Acesso suspenso pela plataforma".
+    case 'ManualBlockedError':
+      defineToJSON(err, { message: err.message, code: 'manual_blocked' });
+      break;
     // specs/0249 S52 — operador removido/desativado: só acrescenta o `code` (mesmo 403 e `message`).
     case 'OperatorRemovedError':
       defineToJSON(err, { message: err.message, code: 'operator_removed' });

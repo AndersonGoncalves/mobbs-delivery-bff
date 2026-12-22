@@ -1,4 +1,4 @@
-import { isBillingBlocked } from '../../billing/domain/billing';
+import { isRestaurantBlocked } from '../../billing/domain/billing';
 import { resolveNeighborhoodFeeCents } from '../domain/find-delivery-fee-zone';
 import type { Request, Response, Server } from 'restify';
 import { ConflictError } from 'restify-errors';
@@ -58,7 +58,7 @@ export class RestaurantsController extends BaseRouter {
     application.get('/restaurants/resolve/:slug', async (req: Request, res: Response) => {
       const restaurant = await this.restaurantRepository.findBySlug(req.params.slug);
       // specs/0042 REQ-7 — restaurante inadimplente: o app mostra a tela de bloqueio em vez do cardápio.
-      if (restaurant && isBillingBlocked(restaurant.billing)) {
+      if (restaurant && isRestaurantBlocked(restaurant)) {
         res.json(200, { blocked: true });
         return;
       }

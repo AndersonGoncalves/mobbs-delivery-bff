@@ -1,7 +1,7 @@
 import { computeRewardBase, hasRewardScope } from '../../customer-balance/domain/reward-scope';
-import { isBillingBlocked } from '../../billing/domain/billing';
+import { isRestaurantBlocked } from '../../billing/domain/billing';
 import { randomUUID } from 'crypto';
-import { BillingBlockedError } from '../../../shared/http/billing-blocked.error';
+import { assertRestaurantNotBlocked } from '../../../shared/http/billing-blocked.error';
 import { resolveNeighborhoodFeeCents } from '../../restaurants/domain/find-delivery-fee-zone';
 import type { Request, Response, Server } from 'restify';
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError, ServiceUnavailableError } from 'restify-errors';
@@ -210,7 +210,7 @@ export class OrdersController extends BaseRouter {
       const restaurant = await this.restaurantRepository.findById(payload.restaurantId);
       if (!restaurant) throw new NotFoundError('Restaurante não encontrado');
       // specs/0042 REQ-7 — restaurante inadimplente não recebe pedido novo, mesmo chamando a API direto.
-      if (isBillingBlocked(restaurant.billing)) throw new BillingBlockedError();
+      assertRestaurantNotBlocked(restaurant);
 
       // Pedido precisa de nome e WhatsApp válido do cliente: sem WhatsApp o restaurante não recebe a
       // confirmação. O app já bloqueia no checkout, mas nunca confia só no client.
@@ -1047,7 +1047,7 @@ export class OrdersController extends BaseRouter {
       // link direto, mesmo sentinela já usado por `GET /restaurants/resolve/:slug`: nunca expõe
       // dado do pedido pra visitante de restaurante bloqueado (REQ-30).
       const restaurant = await this.restaurantRepository.findById(found.restaurantId);
-      if (restaurant && isBillingBlocked(restaurant.billing)) {
+      if (restaurant && isRestaurantBlocked(restaurant)) {
         res.json(200, { blocked: true });
         return;
       }

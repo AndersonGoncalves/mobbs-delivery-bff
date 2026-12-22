@@ -37,6 +37,11 @@ function setup(options: { restaurants: IRestaurant[]; ordersByRestaurant?: Recor
     listAddressLocations: jest.fn().mockResolvedValue([]),
     findById: jest.fn().mockImplementation(async (id: string) => options.restaurants.find((r) => r.id === id) ?? null),
     updateBilling: jest.fn().mockImplementation(async (id: string, billing: unknown) => buildRestaurant({ id, billing: billing as IRestaurant['billing'] })),
+    // specs/0362 REQ-3 — o PATCH .../billing grava só o bloqueio manual.
+    setManualBlock: jest.fn().mockImplementation(async (id: string, manualBlock: IRestaurant['manualBlock']) => {
+      const current = options.restaurants.find((r) => r.id === id);
+      return current ? { ...current, manualBlock } : null;
+    }),
   };
   const orderRepository = {
     findBillableByRestaurantBetween: jest.fn().mockImplementation(async (id: string) => options.ordersByRestaurant?.[id] ?? []),
@@ -191,23 +196,46 @@ describe('PlatformController (specs/0106)', () => {
     expect(header).not.toHaveBeenCalled();
   });
 
-  it('AC-3: bloquear grava status blocked e mantém faixa e ciclo', async () => {
+  // specs/0362 REQ-3 — bloquear grava `manualBlock` (com quem e motivo) e NUNCA mexe em `billing`.
+  it('0362 AC-1: bloquear grava o bloqueio manual com autor e motivo, sem tocar na cobrança', async () => {
     const billing = { referenceMonth: '2026-10', currentTier: 'pro' as const, notified75Percent: true, notifiedTierUpgrade: false, status: 'ok' as const, cycle: 'annual' as const };
     const { restaurantRepository, routes } = setup({ restaurants: [buildRestaurant({ billing })] });
     const json = jest.fn();
 
-    await run(routes['PATCH /platform/restaurants/:id/billing'], { params: { id: 'r-1' }, body: { status: 'blocked' } }, { json });
+    await run(
+      routes['PATCH /platform/restaurants/:id/billing'],
+      { params: { id: 'r-1' }, body: { status: 'blocked', reason: '  cadastro falso  ' }, user: { email: 'admin@x.com' } },
+      { json },
+    );
 
-    expect(restaurantRepository.updateBilling).toHaveBeenCalledWith('r-1', expect.objectContaining({ status: 'blocked', cycle: 'annual', currentTier: 'pro', notified75Percent: true }));
+    expect(restaurantRepository.setManualBlock).toHaveBeenCalledWith('r-1', { blockedAt: expect.any(Date), blockedBy: 'admin@x.com', reason: 'cadastro falso' });
+    expect(restaurantRepository.updateBilling).not.toHaveBeenCalled();
+    expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ blocked: true, billingBlocked: false, manualBlock: expect.objectContaining({ blockedBy: 'admin@x.com', reason: 'cadastro falso' }) }));
   });
 
-  it('AC-3: desbloquear grava status ok', async () => {
+  it('0362 AC-2/AC-3: desbloquear apaga só o bloqueio manual; loja com dívida continua bloqueada (billingBlocked)', async () => {
     const billing = { referenceMonth: '2026-10', currentTier: 'pro' as const, notified75Percent: false, notifiedTierUpgrade: false, status: 'blocked' as const, cycle: 'monthly' as const };
-    const { restaurantRepository, routes } = setup({ restaurants: [buildRestaurant({ billing })] });
+    const manualBlock = { blockedAt: new Date('2026-12-21T12:00:00Z'), blockedBy: 'admin@x.com' };
+    const { restaurantRepository, routes } = setup({ restaurants: [buildRestaurant({ billing, manualBlock })] });
+    const json = jest.fn();
 
-    await run(routes['PATCH /platform/restaurants/:id/billing'], { params: { id: 'r-1' }, body: { status: 'ok' } }, { json: jest.fn() });
+    await run(routes['PATCH /platform/restaurants/:id/billing'], { params: { id: 'r-1' }, body: { status: 'ok' } }, { json });
 
-    expect(restaurantRepository.updateBilling).toHaveBeenCalledWith('r-1', expect.objectContaining({ status: 'ok' }));
+    expect(restaurantRepository.setManualBlock).toHaveBeenCalledWith('r-1', null);
+    expect(restaurantRepository.updateBilling).not.toHaveBeenCalled();
+    expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ manualBlock: null, billingBlocked: true, blocked: true }));
+  });
+
+  it('0362 AC-5: a linha separa o bloqueio manual do bloqueio por cobrança', async () => {
+    const manualBlock = { blockedAt: new Date('2026-12-21T12:00:00Z'), blockedBy: 'admin@x.com', reason: 'teste' };
+    const { routes } = setup({ restaurants: [buildRestaurant({ manualBlock })] });
+    const json = jest.fn();
+
+    await run(routes['GET /platform/restaurants'], { query: {} }, { json, header: jest.fn() });
+
+    expect(json).toHaveBeenCalledWith(200, [
+      expect.objectContaining({ blocked: true, billingBlocked: false, manualBlock: { blockedAt: '2026-12-21T12:00:00.000Z', blockedBy: 'admin@x.com', reason: 'teste' } }),
+    ]);
   });
 
   // specs/0175-cobranca-assinatura-asaas REQ-17/"Relação com regras anteriores" — `cycle` saiu
@@ -221,7 +249,7 @@ describe('PlatformController (specs/0106)', () => {
     await expect(
       run(routes['PATCH /platform/restaurants/:id/billing'], { params: { id: 'r-1' }, body: { cycle: 'annual' } }, { json: jest.fn() }),
     ).rejects.toMatchObject({ statusCode: 400 });
-    expect(restaurantRepository.updateBilling).not.toHaveBeenCalled();
+    expect(restaurantRepository.setManualBlock).not.toHaveBeenCalled();
   });
 
   it('corpo vazio ou com valor inválido é recusado sem gravar', async () => {
@@ -229,14 +257,14 @@ describe('PlatformController (specs/0106)', () => {
 
     await expect(run(routes['PATCH /platform/restaurants/:id/billing'], { params: { id: 'r-1' }, body: {} }, { json: jest.fn() })).rejects.toMatchObject({ statusCode: 400 });
     await expect(run(routes['PATCH /platform/restaurants/:id/billing'], { params: { id: 'r-1' }, body: { status: 'talvez' } }, { json: jest.fn() })).rejects.toMatchObject({ statusCode: 400 });
-    expect(restaurantRepository.updateBilling).not.toHaveBeenCalled();
+    expect(restaurantRepository.setManualBlock).not.toHaveBeenCalled();
   });
 
   it('restaurante inexistente recebe 404', async () => {
     const { restaurantRepository, routes } = setup({ restaurants: [] });
 
     await expect(run(routes['PATCH /platform/restaurants/:id/billing'], { params: { id: 'x' }, body: { status: 'ok' } }, { json: jest.fn() })).rejects.toMatchObject({ statusCode: 404 });
-    expect(restaurantRepository.updateBilling).not.toHaveBeenCalled();
+    expect(restaurantRepository.setManualBlock).not.toHaveBeenCalled();
   });
 
   // specs/0175-cobranca-assinatura-asaas.

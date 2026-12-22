@@ -3,9 +3,8 @@ import { ForbiddenError } from 'restify-errors';
 
 import { IRestaurantOperator, OperatorRole } from '../../modules/restaurant-operators/domain/entities/restaurant-operator.entity';
 import { IRestaurantOperatorRepository } from '../../modules/restaurant-operators/domain/repositories/restaurant-operator.repository.interface';
-import { isBillingBlocked } from '../../modules/billing/domain/billing';
 import { IRestaurant } from '../../modules/restaurants/domain/entities/restaurant.entity';
-import { BillingBlockedError } from './billing-blocked.error';
+import { assertRestaurantNotBlocked } from './billing-blocked.error';
 import { OperatorRemovedError } from './operator-removed.error';
 import {
   buildResellerSupportOperator,
@@ -78,7 +77,7 @@ export function buildRestaurantOperatorMiddleware(
       if (access) {
         if (restaurantRepository) {
           const restaurant = await restaurantRepository.findById(requestedRestaurantId);
-          if (restaurant && isBillingBlocked(restaurant.billing)) throw new BillingBlockedError();
+          if (restaurant) assertRestaurantNotBlocked(restaurant);
         }
         applyOperator(req, buildResellerSupportOperator(requestedRestaurantId, email, access.resellerId, access.resellerName));
         return;
@@ -97,7 +96,7 @@ export function buildRestaurantOperatorMiddleware(
     }
     if (restaurantRepository) {
       const restaurant = await restaurantRepository.findById(operator.restaurantId);
-      if (restaurant && isBillingBlocked(restaurant.billing)) throw new BillingBlockedError();
+      if (restaurant) assertRestaurantNotBlocked(restaurant);
     }
     applyOperator(req, operator);
   };

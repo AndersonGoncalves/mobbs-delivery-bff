@@ -49,6 +49,29 @@ export function recordAudit(req: Request, input: AuditInput): void {
   });
 }
 
+/** specs/0362 REQ-7 — ação do painel da plataforma sobre uma loja (ex.: bloquear/desbloquear). A requisição não tem
+ * operador da loja, então o autor entra como a plataforma (mesmo padrão do suporte, `SUPPORT_OPERATOR_ID`), com o
+ * e-mail do admin; o registro aparece em "Atividades" da própria loja. */
+export const PLATFORM_OPERATOR_ID = 'plataforma-bsdelivery';
+
+export function recordPlatformAudit(restaurantId: string, adminEmail: string | undefined, input: Omit<AuditInput, 'onlyIfChanged'>): void {
+  if (!repository) return;
+  const event = {
+    restaurantId,
+    occurredAt: new Date(),
+    actor: { operatorId: PLATFORM_OPERATOR_ID, name: 'Plataforma BsDelivery', email: adminEmail, role: 'dono' as const },
+    area: input.area,
+    action: input.action,
+    description: input.description,
+    ...(input.target ? { target: input.target } : {}),
+    ...(input.changes && input.changes.length > 0 ? { changes: input.changes } : {}),
+    ...(input.reason ? { reason: input.reason } : {}),
+  };
+  repository.create(event).catch((error: unknown) => {
+    console.error('[audit-log] falha ao gravar registro de atividade da plataforma:', error);
+  });
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Diferença entre "antes" e "depois" (REQ-1, REQ-4, REQ-5)
 // ---------------------------------------------------------------------------------------------------------------

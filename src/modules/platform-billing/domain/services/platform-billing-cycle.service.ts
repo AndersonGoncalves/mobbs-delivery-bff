@@ -1,5 +1,5 @@
 import { defaultBilling, monthKeyOf, monthRange } from '../../../billing/domain/billing';
-import type { IRestaurant, IRestaurantBilling } from '../../../restaurants/domain/entities/restaurant.entity';
+import type { IRestaurant, IRestaurantBilling, IRestaurantManualBlock } from '../../../restaurants/domain/entities/restaurant.entity';
 import { monthsBetween } from '../billing-calendar';
 import type { IPixAvailabilityException } from '../entities/pix-availability-exception.entity';
 import { recomputeAccessStatus } from '../recompute-access-status';
@@ -16,6 +16,8 @@ export interface PlatformBillingCycleRestaurantRepository {
   listAll(): Promise<IRestaurant[]>;
   findById(id: string): Promise<IRestaurant | null>;
   updateBilling(id: string, billing: IRestaurantBilling): Promise<IRestaurant>;
+  /** specs/0362 T003 — só usado pela migração do bloqueio manual (opcional pros testes antigos). */
+  setManualBlock?(id: string, manualBlock: IRestaurantManualBlock | null): Promise<IRestaurant | null>;
 }
 
 /**
@@ -99,6 +101,34 @@ export class PlatformBillingCycleService {
     const subscription = await this.deps.annualSubscriptionRepository.findActiveByRestaurantId(restaurantId);
     if (!subscription) return;
     await this.deps.annualSubscriptionService.issueRenewalIfDue(subscription, now);
+  }
+
+  /**
+   * specs/0362 REQ-8/T003 — roda UMA vez no boot, antes do primeiro `runCycle`. Antes da 0362 o botão "Bloquear"
+   * do painel gravava `billing.status = 'blocked'`; uma loja assim que NÃO tem dívida vencida é um bloqueio manual
+   * que o recálculo apagaria. Vira `manualBlock` (motivo "migrado") para continuar bloqueada.
+   * Pula loja com fatura paga nas últimas 24 h (pode ser dívida recém-paga ainda sem recálculo, não bloqueio manual).
+   */
+  async migrateLegacyManualBlocks(now: Date): Promise<string[]> {
+    const { restaurantRepository } = this.deps;
+    if (!restaurantRepository.setManualBlock) return [];
+    const migrated: string[] = [];
+    const restaurants = await restaurantRepository.listAll();
+    for (const restaurant of restaurants) {
+      if (restaurant.billing?.status !== 'blocked' || restaurant.manualBlock) continue;
+      const obligations = await this.deps.obligationRepository.findByRestaurantId(restaurant.id);
+      const recentlyPaid = obligations.some((o) => o.paidAt && now.getTime() - o.paidAt.getTime() < 24 * 60 * 60 * 1000);
+      if (recentlyPaid) continue;
+      const exceptions: IPixAvailabilityException[] = [];
+      for (const obligation of obligations) {
+        const exception = await this.deps.pixAvailabilityExceptionRepository.findByObligationId(obligation.id);
+        if (exception) exceptions.push(exception);
+      }
+      if (recomputeAccessStatus(obligations, exceptions, now).status === 'blocked') continue; // dívida real: a cobrança cuida.
+      await restaurantRepository.setManualBlock(restaurant.id, { blockedAt: now, blockedBy: 'migração (spec 0362)', reason: 'migrado' });
+      migrated.push(restaurant.id);
+    }
+    return migrated;
   }
 
   /** Público de propósito — reusado fora do sweep completo pelo webhook (REQ-21: liberação

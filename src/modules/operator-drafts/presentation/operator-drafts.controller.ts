@@ -4,8 +4,7 @@ import { randomUUID } from 'crypto';
 import type { Request, Response, Server } from 'restify';
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from 'restify-errors';
 
-import { isBillingBlocked } from '../../billing/domain/billing';
-import { BillingBlockedError } from '../../../shared/http/billing-blocked.error';
+import { assertRestaurantNotBlocked } from '../../../shared/http/billing-blocked.error';
 import { BaseRouter } from '../../../shared/router/base.router';
 import { parseBody } from '../../../shared/http/validate';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
@@ -325,7 +324,7 @@ export class OperatorDraftsController extends BaseRouter {
 
     const restaurant = await this.restaurantRepository.findById(restaurantId);
     if (!restaurant) throw new NotFoundError('Restaurante não encontrado');
-    if (isBillingBlocked(restaurant.billing)) throw new BillingBlockedError();
+    assertRestaurantNotBlocked(restaurant);
 
     validateDraftForFinalize({
       modality: current.modality,

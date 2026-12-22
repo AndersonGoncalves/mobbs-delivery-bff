@@ -2,9 +2,11 @@ import {
   buildUpgradeMessage,
   computeBillingTier,
   isBillingBlocked,
+  isRestaurantBlocked,
   monthKeyOf,
   monthRange,
   priceCents,
+  restaurantBlockReason,
   sumRevenueCents,
 } from './billing';
 
@@ -48,6 +50,27 @@ describe('isBillingBlocked (REQ-7/REQ-8)', () => {
     expect(isBillingBlocked({ ...base, status: 'blocked' })).toBe(true);
     expect(isBillingBlocked({ ...base, status: 'ok' })).toBe(false);
     expect(isBillingBlocked(undefined)).toBe(false);
+  });
+});
+
+// specs/0362 REQ-2 — bloqueada por bloqueio manual OU dívida; o manual tem prioridade no motivo.
+describe('restaurantBlockReason / isRestaurantBlocked (specs/0362)', () => {
+  const base = { referenceMonth: '2026-12', currentTier: 'free' as const, notified75Percent: false, notifiedTierUpgrade: false, cycle: 'monthly' as const };
+  const manualBlock = { blockedAt: new Date(), blockedBy: 'admin@x.com' };
+
+  it('sem bloqueio manual e sem dívida: liberada', () => {
+    expect(restaurantBlockReason({ billing: { ...base, status: 'ok' }, manualBlock: null })).toBeNull();
+    expect(isRestaurantBlocked({})).toBe(false);
+  });
+
+  it('só dívida: motivo billing', () => {
+    expect(restaurantBlockReason({ billing: { ...base, status: 'blocked' } })).toBe('billing');
+  });
+
+  it('bloqueio manual (com ou sem dívida): motivo manual', () => {
+    expect(restaurantBlockReason({ billing: { ...base, status: 'ok' }, manualBlock })).toBe('manual');
+    expect(restaurantBlockReason({ billing: { ...base, status: 'blocked' }, manualBlock })).toBe('manual');
+    expect(isRestaurantBlocked({ manualBlock })).toBe(true);
   });
 });
 

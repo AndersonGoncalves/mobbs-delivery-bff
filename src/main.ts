@@ -1048,6 +1048,20 @@ server
   // nunca atrasa nem derruba a inicialização do servidor; erro só logado, nunca propagado). A
   // migração acima já rodou antes deste `.then()` (está dentro de `bootstrap`), garantindo que
   // `PlatformBillingActivation`/a versão 1 das configurações já existem quando o ciclo rodar.
+  // specs/0362 T003 — bloqueios manuais antigos (gravados em `billing.status`) viram `manualBlock` ANTES do primeiro
+  // recálculo, senão ele os apagaria. Erro só logado: nunca impede o ciclo nem o boot.
+  .then(() =>
+    platformBillingCycleService
+      .migrateLegacyManualBlocks(new Date())
+      .then((ids) => {
+        // eslint-disable-next-line no-console
+        if (ids.length > 0) console.log(`[platform-billing] bloqueio manual migrado (spec 0362): ${ids.join(', ')}`);
+      })
+      .catch((error) => {
+        // eslint-disable-next-line no-console
+        console.error('[platform-billing] erro ao migrar bloqueios manuais (spec 0362):', error);
+      }),
+  )
   .then(() =>
     platformBillingCycleService.runCycle(new Date()).catch((error) => {
       // eslint-disable-next-line no-console

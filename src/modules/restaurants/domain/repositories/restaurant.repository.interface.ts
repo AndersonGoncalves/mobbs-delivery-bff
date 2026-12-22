@@ -1,4 +1,4 @@
-import { DeliveryFeeMode, IBusinessHours, IFoodSyncStatus, IIntegrationHealth, IntegrationHealthKey, IRestaurant, IRestaurantBilling, IRestaurantOpeningConfirmation } from '../entities/restaurant.entity';
+import { DeliveryFeeMode, IBusinessHours, IFoodSyncStatus, IIntegrationHealth, IntegrationHealthKey, IRestaurant, IRestaurantBilling, IRestaurantManualBlock, IRestaurantOpeningConfirmation } from '../entities/restaurant.entity';
 
 /** specs/0249 S12 — passos de abertura de uma loja do autocadastro. */
 export type OpeningConfirmationStep = 'address' | 'businessHours';
@@ -164,6 +164,8 @@ export interface IRestaurantRepository {
   setActive(id: string, isActive: boolean): Promise<IRestaurant>;
   /** specs/0042 — grava o estado de cobrança inteiro do restaurante (faixa, avisos, status, ciclo). */
   updateBilling(id: string, billing: IRestaurantBilling): Promise<IRestaurant>;
+  /** specs/0362 REQ-3 — grava (`manualBlock`) ou apaga (`null`) o bloqueio manual da plataforma. */
+  setManualBlock(id: string, manualBlock: IRestaurantManualBlock | null): Promise<IRestaurant | null>;
   updateSlug(id: string, slug: string): Promise<IRestaurant>;
 
   /** specs/0013-notificacoes-whatsapp REQ-11/REQ-12 — atualizado pelo `WhatsAppConnectionService`

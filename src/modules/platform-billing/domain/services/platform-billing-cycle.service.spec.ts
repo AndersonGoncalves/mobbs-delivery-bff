@@ -23,6 +23,7 @@ function setup(options: { restaurants?: ReturnType<typeof buildRestaurant>[]; ob
     listAll: jest.fn().mockResolvedValue(options.restaurants ?? [buildRestaurant()]),
     findById: jest.fn().mockImplementation(async (id: string) => (options.restaurants ?? [buildRestaurant()]).find((r) => r.id === id) ?? null),
     updateBilling: jest.fn().mockResolvedValue(buildRestaurant()),
+    setManualBlock: jest.fn().mockResolvedValue(buildRestaurant()),
   };
   const obligationRepository = {
     findByRestaurantId: jest.fn().mockResolvedValue(options.obligations ?? []),
@@ -139,5 +140,41 @@ describe('PlatformBillingCycleService.runCycle', () => {
     await service.runCycle(new Date('2026-11-05T12:00:00Z'));
 
     expect(restaurantRepository.updateBilling).toHaveBeenCalledWith('r-1', expect.objectContaining({ cycle: 'annual', status: 'ok' }));
+  });
+});
+
+// specs/0362 REQ-8/T003 — bloqueio manual antigo (gravado em `billing.status`) vira `manualBlock` antes do 1º recálculo.
+describe('PlatformBillingCycleService.migrateLegacyManualBlocks (specs/0362)', () => {
+  const now = new Date('2026-12-22T12:00:00Z');
+  const blockedBilling = { referenceMonth: '2026-12', currentTier: 'free', notified75Percent: false, notifiedTierUpgrade: false, status: 'blocked', cycle: 'monthly' };
+
+  it('AC-8: bloqueada sem fatura vencida vira bloqueio manual "migrado"', async () => {
+    const { service, restaurantRepository } = setup({ restaurants: [buildRestaurant({ billing: blockedBilling })] });
+
+    const migrated = await service.migrateLegacyManualBlocks(now);
+
+    expect(migrated).toEqual(['r-1']);
+    expect(restaurantRepository.setManualBlock).toHaveBeenCalledWith('r-1', { blockedAt: now, blockedBy: 'migração (spec 0362)', reason: 'migrado' });
+  });
+
+  it('AC-8: bloqueada com fatura vencida (dívida real) não é migrada', async () => {
+    const overdue = buildObligation({ status: 'overdue', dueDate: localMidnight(new Date('2026-11-10T12:00:00Z')) });
+    const { service, restaurantRepository } = setup({ restaurants: [buildRestaurant({ billing: blockedBilling })], obligations: [overdue] });
+
+    expect(await service.migrateLegacyManualBlocks(now)).toEqual([]);
+    expect(restaurantRepository.setManualBlock).not.toHaveBeenCalled();
+  });
+
+  it('não migra loja com fatura paga nas últimas 24 h, nem loja já com bloqueio manual ou liberada', async () => {
+    const paid = buildObligation({ status: 'paid', paidAt: new Date('2026-12-22T08:00:00Z') });
+    const restaurants = [
+      buildRestaurant({ id: 'r-1', billing: blockedBilling }),
+      buildRestaurant({ id: 'r-2', billing: blockedBilling, manualBlock: { blockedAt: now, blockedBy: 'admin@x.com' } }),
+      buildRestaurant({ id: 'r-3', billing: { ...blockedBilling, status: 'ok' } }),
+    ];
+    const { service, restaurantRepository } = setup({ restaurants, obligations: [paid] });
+
+    expect(await service.migrateLegacyManualBlocks(now)).toEqual([]);
+    expect(restaurantRepository.setManualBlock).not.toHaveBeenCalled();
   });
 });

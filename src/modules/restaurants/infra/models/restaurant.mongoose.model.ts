@@ -162,6 +162,18 @@ const restaurantSchema = new Schema(
       ),
       default: undefined,
     },
+    // specs/0362 REQ-1 — bloqueio manual da plataforma, separado de `billing` (a cobrança nunca grava aqui).
+    manualBlock: {
+      type: new Schema(
+        {
+          blockedAt: { type: Date, required: true },
+          blockedBy: { type: String, required: true },
+          reason: { type: String },
+        },
+        { _id: false },
+      ),
+      default: undefined,
+    },
     banners: { type: [bannerSchema], default: [] },
     // specs/0032-ajustes-diversos-rating-taxa-entrega REQ-2.
     allowCustomerCancelOrder: { type: Boolean, required: true, default: true },
