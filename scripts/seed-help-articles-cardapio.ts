@@ -50,7 +50,7 @@ const ARTICLES = [
   articleV2({
     ...base, id: `help-retaguarda-${MODULE_KEY}-produtos`,
     itemOrder: 2, itemLabel: 'Produtos', linkTo: '/products', title: 'Produtos: cadastro, foto, pausa e adicionais',
-    slug: 'produtos', videos: helpVideos(14, 15, 16),
+    slug: 'produtos', videos: helpVideos(14, 15, 16, 56),
     para: 'Aqui você cadastra o que vende: nome, descrição, preço e foto. Também pausa um produto que acabou, limita dias e horários e coloca adicionais, como bacon extra ou sem cebola.',
     quem: ['Dono e gerente.', 'Excluir produto: só o dono.'],
     passos: [
@@ -77,6 +77,8 @@ const ARTICLES = [
       '"a quantidade de opções cadastradas precisa ser maior ou igual ao máximo de seleções": o máximo do grupo é maior que o número de opções. Diminua o máximo ou cadastre mais opções.',
       '"Produto já foi usado em algum pedido e não pode ser excluído": desligue "Disponível" em vez de excluir.',
       'Fora dos dias e do horário escolhidos, o produto some do app sozinho e volta na hora certa.',
+      // specs/0365 T011 — cardápio do dia no pedido agendado.
+      'Com pedidos agendados ligados (Restaurante > Entrega), o cliente que agenda para outro dia vê o cardápio daquele dia. Exemplo: marmita de frango só na segunda e de peixe só na terça. Se ele trocar de dia com a sacola cheia, o app tira os itens que não são vendidos no novo dia e avisa.',
     ],
     relacao: [
       'Cardápio: as categorias do produto.',

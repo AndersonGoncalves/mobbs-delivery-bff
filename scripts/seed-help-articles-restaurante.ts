@@ -131,7 +131,7 @@ const ARTICLES = [
   articleV2({
     id: `help-retaguarda-${MODULE_KEY}-delivery`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
     itemOrder: 5, itemLabel: 'Entrega', linkTo: '/settings/delivery', title: 'Entrega, retirada e taxa de entrega',
-    slug: 'entrega', videos: helpVideos(8, 9),
+    slug: 'entrega', videos: helpVideos(8, 9, 56),
     para: 'Aqui você define se a loja faz entrega, retirada ou as duas, o tempo de espera, quanto cobra de taxa e quais cidades atende.',
     quem: ['Dono e gerente.'],
     passos: [
@@ -143,9 +143,13 @@ const ARTICLES = [
       { t: 'Com "Tabela por bairro", vá até "Taxa de entrega por bairro". Clique em "Adicionar bairro" e preencha o bairro e a taxa. Repita para cada bairro. A lixeira remove a linha.', img: 'entrega-bairros' },
       { t: 'Em "Taxa para os demais bairros (R$)", digite quanto cobrar de um bairro que não está na tabela. Deixe vazio se a loja não entrega fora dos bairros da tabela.' },
       { t: 'Em "Cidades atendidas", a cidade da loja já entra sozinha. Para atender outra cidade, digite o nome em "Cidade" e clique em "Adicionar". O "x" remove a cidade.', img: 'entrega-cidades' },
+      // specs/0360 + specs/0365 T011 — pedidos agendados.
+      { t: 'Para receber pedidos agendados, vá até "Pedidos agendados" e ligue "Aceitar pedidos agendados". Em "Como funciona", escolha "O cliente escolhe: o quanto antes ou agendado" ou "Só pedidos agendados" (todo pedido precisa de dia e horário).' },
+      { t: 'Preencha a "Antecedência mínima (min)", "Até quantos dias à frente" o cliente pode agendar e o "Intervalo entre horários" (o tamanho de cada faixa, ex.: 12:00 – 12:30). Ligue "Aceitar agendamento com a loja fechada" para o cliente agendar mesmo fora do horário, e escolha em "Quando imprimir os pedidos agendados" se eles imprimem na confirmação ou um tempo antes do horário.' },
       { t: 'Clique em "Salvar". Aparece o aviso verde "Salvo".' },
     ],
     dicas: [
+      'Com o agendamento ligado, o cliente vê no app a barra "Pedido para", logo abaixo da busca: ele escolhe o dia, e o cardápio mostra só o que é vendido nesse dia (os "Dias ativos" de cada produto e categoria). No checkout, ele escolhe só o horário.',
       'Escreva o bairro do jeito que o cliente conhece. Exemplo: Bela Vista.',
       'Pedido de outra cidade só é aceito se a cidade estiver em "Cidades atendidas".',
       'Só faz retirada? Desmarque "Entrega". A taxa não é cobrada na retirada.',

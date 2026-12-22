@@ -1,4 +1,5 @@
 import { hasPricedAdditionals } from '../domain/has-priced-additionals';
+import { parsePricingAt } from '../../../shared/utils/parse-pricing-at';
 import type { Request, Response, Server } from 'restify';
 import { BadRequestError, ConflictError, NotFoundError } from 'restify-errors';
 
@@ -135,13 +136,14 @@ export class CatalogController extends BaseRouter {
       '/restaurants/:id/menu-categories',
       firebaseAuthMiddleware,
       async (req: Request, res: Response) => {
-        const categories = await this.menuCategoryRepository.listByRestaurant(req.params.id);
+        // specs/0365 REQ-10 — `?at=`: preço de promoção do dia escolhido para o pedido agendado.
+        const categories = await this.menuCategoryRepository.listByRestaurant(req.params.id, { pricingAt: parsePricingAt(req.query?.at) });
         res.json(200, await this.filterPublicCategories(req.params.id, categories));
       },
     );
 
     application.get('/products/:id', firebaseAuthMiddleware, async (req: Request, res: Response) => {
-      const product = this.render(await this.productRepository.findById(req.params.id));
+      const product = this.render(await this.productRepository.findById(req.params.id, { pricingAt: parsePricingAt(req.query?.at) }));
       if (!(await this.isStockControlEnabled(product.restaurantId))) {
         res.json(200, toPublicProduct(product));
         return;

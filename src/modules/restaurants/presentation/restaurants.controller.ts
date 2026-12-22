@@ -12,7 +12,9 @@ import { changedOwnerOnlyFields } from '../domain/owner-only-restaurant-fields';
 import { pendingOpeningMessage, pendingOpeningSteps } from '../domain/opening-confirmation';
 import { diffFields, recordAudit } from '../../audit-log/domain/audit-recorder';
 import { RESTAURANT_AUDIT_FIELDS, diffBusinessHours, diffScheduledOrders } from './restaurant-audit-fields';
-import { buildSchedulingSlots, isSchedulingEnabled } from '../domain/scheduled-orders';
+import { buildSchedulingSlots, filterSchedulingDaysForProducts, isSchedulingEnabled, ProductOnSaleRules } from '../domain/scheduled-orders';
+import { IProductRepository } from '../../catalog/domain/repositories/product.repository.interface';
+import { IMenuCategoryRepository } from '../../catalog/domain/repositories/menu-category.repository.interface';
 import { IRestaurantRepository } from '../domain/repositories/restaurant.repository.interface';
 import { toOperatorRestaurant, toPublicRestaurant } from './restaurant-serializers';
 import {
@@ -47,6 +49,9 @@ export class RestaurantsController extends BaseRouter {
   constructor(
     private readonly restaurantRepository: IRestaurantRepository,
     private readonly restaurantOperatorMiddleware: AsyncHandler,
+    // specs/0365 REQ-9 — `?productIds=` da lista de horários (opcionais só pelos testes antigos).
+    private readonly productRepository?: IProductRepository,
+    private readonly menuCategoryRepository?: IMenuCategoryRepository,
   ) {
     super();
   }
@@ -86,7 +91,8 @@ export class RestaurantsController extends BaseRouter {
         res.json(200, { days: [] });
         return;
       }
-      res.json(200, { days: buildSchedulingSlots(restaurant) });
+      const days = buildSchedulingSlots(restaurant);
+      res.json(200, { days: filterSchedulingDaysForProducts(days, await this.findProductsOnSaleRules(restaurant.id, req.query?.productIds)) });
     });
 
     const authenticated: AsyncHandler[] = [firebaseAuthMiddleware, this.restaurantOperatorMiddleware];
@@ -218,5 +224,22 @@ export class RestaurantsController extends BaseRouter {
       });
       res.json(200, toOperatorRestaurant(restaurant));
     });
+  }
+
+  /** specs/0365 REQ-9 — `productIds` ("a,b,c") com as regras de venda; ids de outro restaurante são ignorados. */
+  private async findProductsOnSaleRules(restaurantId: string, rawProductIds: unknown): Promise<ProductOnSaleRules[]> {
+    if (!this.productRepository || typeof rawProductIds !== 'string') return [];
+    const ids = [...new Set(rawProductIds.split(',').map((id) => id.trim()).filter(Boolean))].slice(0, 100);
+    if (ids.length === 0) return [];
+    const products = (await this.productRepository.findManyByIds(ids)).filter((product) => product.restaurantId === restaurantId);
+    const categoryIds = [...new Set(products.map((product) => product.menuCategoryId).filter(Boolean))];
+    const categories = this.menuCategoryRepository ? await Promise.all(categoryIds.map((id) => this.menuCategoryRepository!.findById(id))) : [];
+    const activeDaysByCategoryId = new Map(categories.filter((category) => category !== null).map((category) => [category.id, category.activeDays]));
+    return products.map((product) => ({
+      activeDays: product.activeDays,
+      scheduleStartTime: product.scheduleStartTime,
+      scheduleEndTime: product.scheduleEndTime,
+      categoryActiveDays: activeDaysByCategoryId.get(product.menuCategoryId),
+    }));
   }
 }

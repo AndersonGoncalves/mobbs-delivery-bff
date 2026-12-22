@@ -1,5 +1,5 @@
 import { IBusinessHours } from './entities/restaurant.entity';
-import { DEFAULT_SCHEDULED_ORDERS, buildSchedulingSlots, findSchedulingSlot, formatScheduledFor, localDateKey } from './scheduled-orders';
+import { DEFAULT_SCHEDULED_ORDERS, filterSchedulingDaysForProducts, buildSchedulingSlots, findSchedulingSlot, formatScheduledFor, localDateKey } from './scheduled-orders';
 
 const ALL_DAYS: IBusinessHours['dayOfWeek'][] = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
 
@@ -64,5 +64,45 @@ describe('findSchedulingSlot / formatScheduledFor', () => {
 
   it('formata no fuso da loja', () => {
     expect(formatScheduledFor('2026-12-22T15:30:00.000Z')).toBe('22/12 12:30');
+  });
+});
+
+describe('filterSchedulingDaysForProducts (specs/0365 REQ-7/REQ-9)', () => {
+  // terça 22/12 e quarta 23/12; horários em Brasília 11:00 e 18:00 (UTC-3).
+  const days = [
+    {
+      date: '2026-12-22',
+      label: 'ter., 22/12',
+      slots: [
+        { start: '2026-12-22T14:00:00.000Z', end: '2026-12-22T14:30:00.000Z', label: '11:00', endLabel: '11:30' },
+        { start: '2026-12-22T21:00:00.000Z', end: '2026-12-22T21:30:00.000Z', label: '18:00', endLabel: '18:30' },
+      ],
+    },
+    {
+      date: '2026-12-23',
+      label: 'qua., 23/12',
+      slots: [{ start: '2026-12-23T14:00:00.000Z', end: '2026-12-23T14:30:00.000Z', label: '11:00', endLabel: '11:30' }],
+    },
+  ];
+
+  it('sem produtos: devolve todos os dias', () => {
+    expect(filterSchedulingDaysForProducts(days, [])).toEqual(days);
+  });
+
+  it('peixe só de terça: quarta sai da lista', () => {
+    expect(filterSchedulingDaysForProducts(days, [{ activeDays: ['tuesday'] }]).map((day) => day.date)).toEqual(['2026-12-22']);
+  });
+
+  it('AC-4: só os horários em que todos os itens estão à venda (faixa de horário do almoço)', () => {
+    const result = filterSchedulingDaysForProducts(days, [{ activeDays: ['tuesday'] }, { scheduleStartTime: '10:00', scheduleEndTime: '15:00' }]);
+    expect(result).toEqual([{ ...days[0], slots: [days[0].slots[0]] }]);
+  });
+
+  it('dias da categoria também filtram', () => {
+    expect(filterSchedulingDaysForProducts(days, [{ categoryActiveDays: ['wednesday'] }]).map((day) => day.date)).toEqual(['2026-12-23']);
+  });
+
+  it('sem horário em comum: lista vazia', () => {
+    expect(filterSchedulingDaysForProducts(days, [{ activeDays: ['monday'] }])).toEqual([]);
   });
 });

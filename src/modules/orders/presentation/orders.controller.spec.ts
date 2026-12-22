@@ -1,4 +1,6 @@
 import { IScheduledOrdersSettings } from '../../restaurants/domain/entities/restaurant.entity';
+import { IMenuCategoryRepository } from '../../catalog/domain/repositories/menu-category.repository.interface';
+import { getRestaurantLocalTime } from '../../restaurants/domain/is-restaurant-open-now';
 import type { Request, Response, Server } from 'restify';
 
 import { IProductRepository } from '../../catalog/domain/repositories/product.repository.interface';
@@ -327,6 +329,7 @@ describe('OrdersController', () => {
       platformConfigRepository?: IPlatformConfigRepository;
       fiscalConfigRepository?: Partial<IFiscalConfigRepository>;
       recomputeRestaurantBilling?: { call: jest.Mock };
+      menuCategoryRepository?: Partial<IMenuCategoryRepository>;
     } = {},
   ) {
     const orderRepository: Partial<IOrderRepository> = {
@@ -514,6 +517,7 @@ describe('OrdersController', () => {
       fiscalEmissionService as any,
       platformConfigRepository,
       fiscalConfigRepository as IFiscalConfigRepository | undefined,
+      overrides.menuCategoryRepository as IMenuCategoryRepository | undefined,
     );
     controller.initializeRoutes(application);
     return {
@@ -5386,6 +5390,82 @@ describe('OrdersController', () => {
         reason: 'cliente desistiu',
         target: { type: 'order', id: 'o-1', label: 'Pedido #45' },
       }));
+    });
+  });
+
+  describe('specs/0365 cardápio do dia no pedido agendado', () => {
+    const scheduling = { enabled: true, mode: 'optional' as const, minAdvanceMinutes: 0, maxDaysAhead: 30, slotIntervalMinutes: 30, allowWhenClosed: true, printTiming: 'beforeTime' as const, printMinutesBefore: 60 };
+    const futureSlot = () => {
+      const slot = new Date(Date.now() + 2 * 24 * 3_600_000);
+      slot.setUTCMinutes(slot.getUTCMinutes() < 30 ? 30 : 60, 0, 0);
+      return slot.toISOString();
+    };
+    const pizza = (overrides: Record<string, unknown> = {}) => ({ id: 'p-1', restaurantId: 'r-1', name: 'Pizza', price: 25, additionalGroups: [], menuCategoryId: 'c-1', ...overrides });
+    const otherDay = (instant: Date) => {
+      const day = getRestaurantLocalTime(instant).dayOfWeek;
+      return day === 'monday' ? 'tuesday' : 'monday';
+    };
+
+    it('AC-5: agendado com produto do dia agendado → cria o pedido', async () => {
+      const scheduledFor = futureSlot();
+      const { orderRepository, routes } = setup({
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ scheduledOrders: scheduling })) },
+        productRepository: { findById: jest.fn().mockResolvedValue(pizza({ activeDays: [getRestaurantLocalTime(new Date(scheduledFor)).dayOfWeek] })) },
+      });
+      await runAuthenticatedChain(routes['POST /orders'], { body: buildValidBody({ scheduledFor }), user: { uid: 'customer-1' } }, { json: jest.fn() });
+      expect(orderRepository.create).toHaveBeenCalled();
+    });
+
+    it('AC-5: agendado com produto de outro dia → 409 com o nome, sem criar', async () => {
+      const scheduledFor = futureSlot();
+      const { orderRepository, routes } = setup({
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ scheduledOrders: scheduling })) },
+        productRepository: { findById: jest.fn().mockResolvedValue(pizza({ activeDays: [otherDay(new Date(scheduledFor))] })) },
+      });
+      await expect(
+        runAuthenticatedChain(routes['POST /orders'], { body: buildValidBody({ scheduledFor }), user: { uid: 'customer-1' } }, { json: jest.fn() }),
+      ).rejects.toMatchObject({ statusCode: 409, message: 'Pizza não é vendido nesse dia/horário. Remova do pedido para continuar.' });
+      expect(orderRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('AC-5: pedido para agora também confere o dia (antes só o app escondia)', async () => {
+      const { orderRepository, routes } = setup({
+        productRepository: { findById: jest.fn().mockResolvedValue(pizza({ activeDays: [otherDay(new Date())] })) },
+      });
+      await expect(runAuthenticatedChain(routes['POST /orders'], { body: buildValidBody(), user: { uid: 'customer-1' } }, { json: jest.fn() })).rejects.toMatchObject({
+        statusCode: 409,
+      });
+      expect(orderRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('REQ-8: categoria fora do dia agendado → 409', async () => {
+      const scheduledFor = futureSlot();
+      const { orderRepository, routes } = setup({
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ scheduledOrders: scheduling })) },
+        productRepository: { findById: jest.fn().mockResolvedValue(pizza()) },
+        menuCategoryRepository: { findById: jest.fn().mockResolvedValue({ id: 'c-1', activeDays: [otherDay(new Date(scheduledFor))] }) },
+      });
+      await expect(
+        runAuthenticatedChain(routes['POST /orders'], { body: buildValidBody({ scheduledFor }), user: { uid: 'customer-1' } }, { json: jest.fn() }),
+      ).rejects.toMatchObject({ statusCode: 409 });
+      expect(orderRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('AC-6/REQ-10: o preço (promoção) é lido no horário agendado; sem agendamento, agora', async () => {
+      const scheduledFor = futureSlot();
+      const findById = jest.fn().mockResolvedValue(pizza());
+      const { routes } = setup({
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ scheduledOrders: scheduling })) },
+        productRepository: { findById },
+      });
+      await runAuthenticatedChain(routes['POST /orders'], { body: buildValidBody({ scheduledFor }), user: { uid: 'customer-1' } }, { json: jest.fn() });
+      expect(findById).toHaveBeenCalledWith('p-1', { pricingAt: new Date(scheduledFor) });
+
+      findById.mockClear();
+      const before = Date.now();
+      await runAuthenticatedChain(routes['POST /orders'], { body: buildValidBody({ idempotencyKey: 'outro' }), user: { uid: 'customer-1' } }, { json: jest.fn() });
+      const pricingAt = (findById.mock.calls[0][1] as { pricingAt: Date }).pricingAt;
+      expect(pricingAt.getTime()).toBeGreaterThanOrEqual(before);
     });
   });
 

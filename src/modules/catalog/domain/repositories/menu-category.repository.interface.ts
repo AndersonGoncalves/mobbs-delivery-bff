@@ -13,7 +13,8 @@ export interface MenuCategoryUpdateInput {
 
 export interface IMenuCategoryRepository {
   /** REQ-1: categorias do restaurante, com produtos (versão leve), ordenadas por `sortOrder`. */
-  listByRestaurant(restaurantId: string): Promise<IMenuCategoryWithProducts[]>;
+  /** specs/0365 REQ-10 — `pricingAt`: preço de promoção nesse instante (cardápio do dia escolhido); ausente = agora. */
+  listByRestaurant(restaurantId: string, options?: { pricingAt?: Date }): Promise<IMenuCategoryWithProducts[]>;
 
   /** REQ-1 (retaguarda) — nova categoria entra no fim (`sortOrder` = quantidade atual). */
   create(restaurantId: string, name: string): Promise<IMenuCategory>;

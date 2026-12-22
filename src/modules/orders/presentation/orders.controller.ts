@@ -59,7 +59,8 @@ import { assertRequiredSelections } from '../domain/assert-required-selections';
 import { resolveOrderItemFromCatalog } from '../domain/resolve-order-item-linked-products';
 import { assertCashChangeCoversTotal } from '../domain/assert-cash-change';
 import { assertDeliveryCityServed } from '../domain/assert-delivery-city';
-import { assertOrderItemsAvailable } from '../domain/unavailable-order-items';
+import { assertOrderItemsAvailable, assertOrderItemsOnSaleAt } from '../domain/unavailable-order-items';
+import { IMenuCategoryRepository } from '../../catalog/domain/repositories/menu-category.repository.interface';
 import { findOrderItemPriceMismatches } from '../domain/validate-order-item-price';
 import { IOrderRepository } from '../domain/repositories/order.repository.interface';
 import { IRestaurantTableRepository } from '../../table-service/domain/repositories/table.repository.interface';
@@ -193,6 +194,8 @@ export class OrdersController extends BaseRouter {
     // nota emitida (antes impossível — a nota só emitia em "entregue", terminal/não cancelável).
     // Usado só pra cancelar a nota automaticamente nesse caso (`cancelFiscalDocumentIfEmitted`).
     private readonly fiscalConfigRepository?: IFiscalConfigRepository,
+    // specs/0365 REQ-8 — dias da semana da categoria na conferência do pedido (opcional só pelos testes antigos).
+    private readonly menuCategoryRepository?: IMenuCategoryRepository,
   ) {
     super();
     if (rawMaterialRepository) {
@@ -299,7 +302,8 @@ export class OrdersController extends BaseRouter {
       // Resolve os vínculos atuais. O corpo enviado pelo cliente nunca fornece ids de estoque; só nomes
       // de grupo/opção são casados com o catálogo. Antes do cupom: um item recusado (preço, produto
       // indisponível) não pode gastar um uso do cupom.
-      const resolvedItems = await this.resolveItemsLinkedProducts(payload.items, restaurant);
+      // specs/0365 REQ-8/REQ-10 — dia/horário de venda e promoção pelo horário agendado (sem agendamento, agora).
+      const resolvedItems = await this.resolveItemsLinkedProducts(payload.items, restaurant, scheduledFor ?? new Date());
 
       // specs/0022-cupons-desconto REQ-2/REQ-4 — primeiro consumidor real de `Order.discount`
       // (antes hardcoded em `0`). **Nunca confia no desconto calculado pelo app**: revalida tudo
@@ -1197,14 +1201,18 @@ export class OrdersController extends BaseRouter {
   // restaurante — que deixaria um `productId` de outro restaurante ser tratado como "real" tanto
   // pra resolução de estoque quanto pra esta validação de preço.
   // specs/0354 — também confere os adicionais obrigatórios e devolve nome/adicionais do catálogo.
-  private async resolveItemsLinkedProducts(items: IOrderItem[], restaurant: IRestaurant): Promise<IOrderItem[]> {
+  private async resolveItemsLinkedProducts(items: IOrderItem[], restaurant: IRestaurant, orderInstant: Date): Promise<IOrderItem[]> {
     const productIds = [...new Set(items.map((item) => item.productId))];
-    const products = await Promise.all(productIds.map((id) => this.productRepository.findById(id)));
+    const products = await Promise.all(productIds.map((id) => this.productRepository.findById(id, { pricingAt: orderInstant })));
     const productsById = new Map(
       products.filter((product) => product !== null && product.restaurantId === restaurant.id).map((product) => [product.id, product]),
     );
 
     assertOrderItemsAvailable(items, productsById, 'delivery');
+    const categoryIds = [...new Set([...productsById.values()].map((product) => product.menuCategoryId).filter(Boolean))];
+    const categories = this.menuCategoryRepository ? await Promise.all(categoryIds.map((id) => this.menuCategoryRepository!.findById(id))) : [];
+    const categoryActiveDaysById = new Map(categories.filter((category) => category !== null).map((category) => [category.id, category.activeDays]));
+    assertOrderItemsOnSaleAt(items, productsById, categoryActiveDaysById, orderInstant);
 
     const mismatches = findOrderItemPriceMismatches(items, productsById);
     if (mismatches.length > 0) {

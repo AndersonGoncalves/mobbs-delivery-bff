@@ -1,5 +1,7 @@
 import { IBusinessHours, IRestaurant, IScheduledOrdersSettings } from './entities/restaurant.entity';
 import { isRestaurantOpenNow, minutesSinceMidnight } from './is-restaurant-open-now';
+import { isProductOnSaleAt, ProductSaleRules } from '../../catalog/domain/product-on-sale-at';
+import { DayOfWeek } from '../../../shared/utils/day-of-week';
 
 /**
  * specs/0360 — pedidos agendados: valores padrão, lista de horários oferecidos (REQ-4/REQ-5) e conferência do horário
@@ -176,4 +178,24 @@ export function findSchedulingSlot(
 export function formatScheduledFor(scheduledFor: string | Date): string {
   const parts = localParts(new Date(scheduledFor));
   return `${String(parts.day).padStart(2, '0')}/${String(parts.month).padStart(2, '0')} ${hhmm(parts.hour * 60 + parts.minute)}`;
+}
+
+/** specs/0365 REQ-9 — produto da sacola com as regras de venda (do produto e da categoria). */
+export interface ProductOnSaleRules extends ProductSaleRules {
+  categoryActiveDays?: DayOfWeek[];
+}
+
+/**
+ * specs/0365 REQ-7/REQ-9 — só os horários em que **todos** os produtos estão à venda (dia da semana e faixa de
+ * horário, no início da janela — o mesmo instante gravado em `scheduledFor` e conferido no `POST /orders`). Dia sem
+ * nenhum horário sobrando sai da lista.
+ */
+export function filterSchedulingDaysForProducts(days: SchedulingDay[], products: ProductOnSaleRules[]): SchedulingDay[] {
+  if (products.length === 0) return days;
+  return days
+    .map((day) => ({
+      ...day,
+      slots: day.slots.filter((slot) => products.every((product) => isProductOnSaleAt(product, product.categoryActiveDays, new Date(slot.start)))),
+    }))
+    .filter((day) => day.slots.length > 0);
 }

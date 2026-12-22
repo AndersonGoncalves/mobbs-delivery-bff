@@ -617,3 +617,26 @@ describe('QA B21: NCM, CEST e GTIN apagados', () => {
     expect(update).toMatchObject({ $set: { ncmCode: '21069090' } });
   });
 });
+
+// specs/0365 REQ-10/AC-6 — promoção "só às terças" vale para o pedido agendado para terça, mesmo lido na segunda.
+describe('ProductMongooseRepository.findById com pricingAt (specs/0365)', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  function repositoryWithTuesdayPromotion() {
+    jest.spyOn(ProductModel, 'findById').mockReturnValue({
+      lean: jest.fn().mockResolvedValue({ _id: 'peixe', restaurantId: 'r-1', name: 'Peixe', price: 30, additionalGroups: [] }),
+    } as never);
+    const promotion = buildPromotion({ productIds: ['peixe'], discountPercentage: 20, startDate: '2026-01-01T00:00:00.000Z', endDate: undefined, activeDays: ['tuesday'] });
+    return new ProductMongooseRepository({ findActiveByRestaurantId: jest.fn().mockResolvedValue([promotion]) } as unknown as IPromotionRepository);
+  }
+
+  it('AC-6: lido para terça 12:00 → preço com desconto', async () => {
+    const product = await repositoryWithTuesdayPromotion().findById('peixe', { pricingAt: new Date('2026-12-22T15:00:00.000Z') });
+    expect(product?.promotionalPrice).toBe(24);
+  });
+
+  it('AC-6: lido para quarta → preço cheio', async () => {
+    const product = await repositoryWithTuesdayPromotion().findById('peixe', { pricingAt: new Date('2026-12-23T15:00:00.000Z') });
+    expect(product?.promotionalPrice).toBeUndefined();
+  });
+});
