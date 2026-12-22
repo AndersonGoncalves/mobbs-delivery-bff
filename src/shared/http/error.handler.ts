@@ -67,6 +67,10 @@ export const handleError = (
     case 'ResellerRejectedError':
       defineToJSON(err, { message: err.message, code: 'reseller_rejected' });
       break;
+    // specs/0361 REQ-6/REQ-7/REQ-8 — recusa do cadastro: o `code` diz à web em que campo mostrar a mensagem.
+    case 'SignupRejectedError':
+      defineToJSON(err, { message: err.message, code: (err as RestifyHandledError & { signupCode?: string }).signupCode });
+      break;
     // specs/0254 REQ-7 — suporte sem restaurante escolhido: a retaguarda abre a escolha.
     case 'SupportRestaurantRequiredError':
       defineToJSON(err, { message: err.message, code: 'support_restaurant_required' });

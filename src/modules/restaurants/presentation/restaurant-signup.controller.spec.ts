@@ -10,8 +10,9 @@ import { IRawMaterialRepository } from '../../raw-materials/domain/repositories/
 import { IResellerRepository } from '../../resellers/domain/repositories/reseller.repository.interface';
 import { IResellerClientRepository } from '../../resellers/domain/repositories/reseller-client.repository.interface';
 import { RestaurantSignupController } from './restaurant-signup.controller';
+import { SignupAbuseGuard } from '../domain/services/signup-abuse-guard';
 
-type FakeRequest = Partial<Pick<Request, 'body'>> & { user?: { uid?: string; email?: string }; query?: Record<string, string> };
+type FakeRequest = Partial<Pick<Request, 'body'>> & { user?: { uid?: string; email?: string }; query?: Record<string, string>; headers?: Record<string, string> };
 type FakeResponse = Pick<Response, 'json'>;
 type RouteHandler = (req: FakeRequest, res: FakeResponse) => Promise<void>;
 
@@ -81,6 +82,7 @@ describe('RestaurantSignupController', () => {
   function setup(
     restaurantOverrides: Partial<IRestaurantRepository> = {},
     operatorOverrides: Partial<IRestaurantOperatorRepository> = {},
+    buildGuard?: (restaurantRepository: IRestaurantRepository) => SignupAbuseGuard,
   ) {
     const referralRepository = { create: jest.fn().mockResolvedValue({ id: 'ref-1' }) } as unknown as IReferralRepository;
     const referralCodeRepository = { findCustomerIdByCode: jest.fn().mockResolvedValue(null), findByCustomerId: jest.fn(), save: jest.fn() };
@@ -108,6 +110,7 @@ describe('RestaurantSignupController', () => {
       resellerRepository,
       resellerClientRepository,
       signupWelcomeNotifier,
+      buildGuard?.(restaurantRepository),
     ).initializeRoutes(application);
     return {
       restaurantRepository,
@@ -516,5 +519,123 @@ describe('RestaurantSignupController', () => {
         { json: jest.fn() },
       ),
     ).rejects.toMatchObject({ statusCode: 403 });
+  });
+
+  // specs/0361 — item B (cadastro de loja sem abuso).
+  describe('specs/0361 item B', () => {
+    const BODY = { name: 'Pizzaria do João', whatsapp: '11999999999', businessType: 'pizzaria' };
+    const HEADERS = { 'cf-connecting-ip': '200.1.2.3', 'x-forwarded-for': '9.9.9.9', 'user-agent': 'Mozilla/5.0 Teste' };
+
+    function setupWithGuard(options: { ipCount?: number; samePhone?: unknown[]; whatsApp?: 'sim' | 'nao' | 'indisponivel' | Error } = {}) {
+      const checkNumberOnWhatsApp = jest.fn(async () => {
+        if (options.whatsApp instanceof Error) throw options.whatsApp;
+        return options.whatsApp ?? 'sim';
+      });
+      const context = setup(
+        {
+          countSignupsByIpSince: jest.fn().mockResolvedValue(options.ipCount ?? 0),
+          findByPhones: jest.fn().mockResolvedValue(options.samePhone ?? []),
+        },
+        {},
+        (restaurantRepository) => new SignupAbuseGuard(restaurantRepository, { checkNumberOnWhatsApp }),
+      );
+      return { ...context, checkNumberOnWhatsApp };
+    }
+
+    async function signup(routes: Record<string, RouteHandler[]>, extra: Partial<FakeRequest> = {}) {
+      const json = jest.fn();
+      await runAuthenticatedChain(routes['POST /restaurants/signup'], { body: BODY, headers: HEADERS, user: { uid: 'u-1', email: 'joao@exemplo.com' }, ...extra }, { json });
+      return json;
+    }
+
+    it('AC-5: número sem WhatsApp → 400 com a mensagem do campo e nenhuma loja criada', async () => {
+      const { routes, restaurantRepository, operatorRepository } = setupWithGuard({ whatsApp: 'nao' });
+
+      await expect(signup(routes)).rejects.toMatchObject({
+        statusCode: 400, message: 'Este número não tem WhatsApp. Confira o número.', signupCode: 'WHATSAPP_NOT_FOUND',
+      });
+      expect(restaurantRepository.create).not.toHaveBeenCalled();
+      expect(operatorRepository.create).not.toHaveBeenCalled();
+    });
+
+    it.each([['indisponivel' as const], [new Error('socket caiu')]])('AC-5: WhatsApp da plataforma desconectado ou com erro (%s) → cadastro segue', async (whatsApp) => {
+      const { routes, restaurantRepository } = setupWithGuard({ whatsApp });
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+      const json = await signup(routes);
+
+      expect(json).toHaveBeenCalledWith(201, expect.anything());
+      expect(restaurantRepository.create).toHaveBeenCalled();
+      warn.mockRestore();
+    });
+
+    it('AC-6: 4ª loja do mesmo IP em 24 h → 429, contando pelo IP real (não pelo X-Forwarded-For)', async () => {
+      const { routes, restaurantRepository } = setupWithGuard({ ipCount: 3 });
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+      await expect(signup(routes)).rejects.toMatchObject({
+        statusCode: 429, message: 'Muitos cadastros deste local hoje. Tente amanhã ou fale com o suporte.',
+      });
+      expect(restaurantRepository.countSignupsByIpSince).toHaveBeenCalledWith('200.1.2.3', expect.any(Date));
+      expect(restaurantRepository.create).not.toHaveBeenCalled();
+      warn.mockRestore();
+    });
+
+    it('AC-6: pelo link de revendedor aprovado → segue mesmo com 3 lojas do IP, e a loja não conta no limite', async () => {
+      const { routes, restaurantRepository, resellerRepository } = setupWithGuard({ ipCount: 3 });
+      (resellerRepository.findByCode as jest.Mock).mockResolvedValue({ id: 'rv-1', isActive: true, approvalStatus: 'aprovado' });
+
+      const json = await signup(routes, { query: { revenda: 'abc' } });
+
+      expect(json).toHaveBeenCalledWith(201, expect.anything());
+      expect(restaurantRepository.countSignupsByIpSince).not.toHaveBeenCalled();
+      expect(restaurantRepository.create).toHaveBeenCalledWith(expect.objectContaining({ signupViaReseller: true }));
+    });
+
+    it('AC-6: link de revendedor ainda pendente → conta no limite como qualquer cadastro', async () => {
+      const { routes, resellerRepository } = setupWithGuard({ ipCount: 3 });
+      (resellerRepository.findByCode as jest.Mock).mockResolvedValue({ id: 'rv-1', isActive: true, approvalStatus: 'pendente' });
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+      await expect(signup(routes, { query: { revenda: 'abc' } })).rejects.toMatchObject({ statusCode: 429 });
+      warn.mockRestore();
+    });
+
+    it('AC-6: 2º cadastro com o mesmo WhatsApp → 409 sem criar loja', async () => {
+      const { routes, restaurantRepository } = setupWithGuard({ samePhone: [{ id: 'r-antiga', phone: '5511999999999', manualBlock: null }] });
+
+      await expect(signup(routes)).rejects.toMatchObject({
+        statusCode: 409, message: 'Este WhatsApp já tem uma loja cadastrada. Para abrir outra, fale com o suporte.',
+      });
+      expect(restaurantRepository.findByPhones).toHaveBeenCalledWith(expect.arrayContaining(['5511999999999', '11999999999', '551199999999']));
+      expect(restaurantRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('AC-6: WhatsApp de loja desativada (bloqueio da plataforma) há mais de 90 dias → segue', async () => {
+      const blockedAt = new Date(Date.now() - 91 * 24 * 60 * 60 * 1000);
+      const { routes } = setupWithGuard({ samePhone: [{ id: 'r-antiga', phone: '5511999999999', manualBlock: { blockedAt, blockedBy: 'admin@x.com' } }] });
+
+      const json = await signup(routes);
+
+      expect(json).toHaveBeenCalledWith(201, expect.anything());
+    });
+
+    it('AC-7: e-mail de domínio descartável → 400 "Use um e-mail permanente." sem criar loja', async () => {
+      const { routes, restaurantRepository } = setupWithGuard();
+
+      await expect(signup(routes, { user: { uid: 'u-1', email: 'x@guerrillamailblock.com' } })).rejects.toMatchObject({
+        statusCode: 400, message: 'Use um e-mail permanente.', signupCode: 'DISPOSABLE_EMAIL',
+      });
+      expect(restaurantRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('REQ-9: grava o IP real e o navegador na loja', async () => {
+      const { routes, restaurantRepository } = setupWithGuard();
+
+      await signup(routes);
+
+      expect(restaurantRepository.create).toHaveBeenCalledWith(expect.objectContaining({ signupIp: '200.1.2.3', signupUserAgent: 'Mozilla/5.0 Teste' }));
+      expect(restaurantRepository.create).toHaveBeenCalledWith(expect.not.objectContaining({ signupViaReseller: true }));
+    });
   });
 });

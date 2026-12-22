@@ -105,6 +105,12 @@ export class RestaurantOperatorMongooseRepository implements IRestaurantOperator
     return docs.map(toEntity);
   }
 
+  async listOwnersByRestaurantIds(restaurantIds: string[]): Promise<IRestaurantOperator[]> {
+    if (restaurantIds.length === 0) return [];
+    const docs = await RestaurantOperatorModel.find({ restaurantId: { $in: restaurantIds }, role: 'dono' }).lean<RestaurantOperatorLeanDocument[]>();
+    return docs.map(toEntity);
+  }
+
   async updateRole(id: string, role: OperatorRole): Promise<void> {
     await RestaurantOperatorModel.findByIdAndUpdate(id, {
       $set: { role, ...(role === 'gerente' ? {} : { hasFullAccess: false }) },

@@ -1,6 +1,6 @@
 import pino from 'pino';
 
-import { IPlatformWhatsAppConnectionService } from '../domain/services/i-platform-whatsapp-connection.service';
+import { IPlatformWhatsAppConnectionService, WhatsAppNumberCheck } from '../domain/services/i-platform-whatsapp-connection.service';
 import { toWhatsAppJidCandidates } from '../domain/whatsapp-jid';
 import { getBaileysVersion, loadBaileys } from './load-baileys';
 import { clearWhatsAppSession, useMongoAuthState } from './mongo-auth-state';
@@ -23,6 +23,9 @@ interface SessionEntry {
 }
 
 const logger = pino({ level: 'silent' });
+
+/** specs/0361 REQ-6 — teto da consulta "o número tem WhatsApp?" no cadastro de loja. */
+export const WHATSAPP_NUMBER_CHECK_TIMEOUT_MS = 5_000;
 
 /**
  * specs/0124-campanha-whatsapp-prospects — implementação separada de `WhatsAppConnectionService`
@@ -72,6 +75,29 @@ export class PlatformWhatsAppConnectionService implements IPlatformWhatsAppConne
     const jid = await this.resolveRecipientJid(this.entry.socket, phone);
     await this.entry.socket.sendMessage(jid, { image: { url: imageUrl }, caption });
     console.log(`[whatsapp-platform] imagem enviada para ${jid}`);
+  }
+
+  async checkNumberOnWhatsApp(phone: string, timeoutMs = WHATSAPP_NUMBER_CHECK_TIMEOUT_MS): Promise<WhatsAppNumberCheck> {
+    if (!this.entry?.connected) return 'indisponivel';
+    const candidates = toWhatsAppJidCandidates(phone);
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const timeout = new Promise<'timeout'>((resolve) => {
+        timer = setTimeout(() => resolve('timeout'), timeoutMs);
+      });
+      const results = await Promise.race([this.entry.socket.onWhatsApp(...candidates), timeout]);
+      if (results === 'timeout') {
+        console.warn(`[whatsapp-platform] consulta de número passou de ${timeoutMs} ms`);
+        return 'indisponivel';
+      }
+      if (!Array.isArray(results)) return 'indisponivel';
+      return results.some((result) => result.exists) ? 'sim' : 'nao';
+    } catch (error) {
+      console.warn('[whatsapp-platform] consulta de número falhou:', error);
+      return 'indisponivel';
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   /** specs/0068 — mesma resolução de JID candidato usada pela sessão por restaurante (número sem

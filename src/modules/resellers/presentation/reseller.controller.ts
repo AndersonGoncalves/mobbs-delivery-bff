@@ -6,6 +6,8 @@ import { RESELLER_SUPPORT_ADDENDUM_VERSION, ResellerSupportError, type ResellerS
 import { BaseRouter } from '../../../shared/router/base.router';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
 import { parseBody } from '../../../shared/http/validate';
+import { signupRejected } from '../../../shared/http/signup-rejected.error';
+import { isDisposableEmail } from '../../../shared/utils/disposable-email';
 import { IRestaurantRepository } from '../../restaurants/domain/repositories/restaurant.repository.interface';
 import { IResellerRepository } from '../domain/repositories/reseller.repository.interface';
 import { IResellerProspectRepository } from '../domain/repositories/reseller-prospect.repository.interface';
@@ -65,6 +67,10 @@ export class ResellerController extends BaseRouter {
     application.post('/reseller/signup', firebaseAuthMiddleware, async (req: Request, res: Response) => {
       const input = parseBody(resellerSignupSchema, req.body);
       const email = req.user!.email!;
+      // specs/0361 REQ-8 — caixa de e-mail descartável não vira revendedor.
+      if (isDisposableEmail(email)) {
+        throw signupRejected('DISPOSABLE_EMAIL');
+      }
       const existing = await this.resellerRepository.findByEmail(email);
       if (existing) {
         throw new ConflictError('Este e-mail já está cadastrado como revendedor — entre normalmente em vez de se cadastrar de novo.');

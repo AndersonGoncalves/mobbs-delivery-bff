@@ -24,6 +24,8 @@ services:
       # specs/0106 — e-mails (separados por vírgula) com acesso ao painel da plataforma (/plataforma).
       - PLATFORM_ADMIN_EMAILS=${PLATFORM_ADMIN_EMAILS}
       - SUPPORT_EMAILS=${SUPPORT_EMAILS}
+      # specs/0361 REQ-8 — domínios de e-mail descartável a mais (separados por vírgula), além da lista fixa do BFF.
+      - DISPOSABLE_EMAIL_DOMAINS_EXTRA=${DISPOSABLE_EMAIL_DOMAINS_EXTRA:-}
       # specs/0023-portabilidade-dados — SMTP para o e-mail de exportação de dados (LGPD). Sem estas
       # variáveis o envio falha em silêncio (só aparece no log) e o cliente recebe a confirmação mesmo assim.
       - SMTP_HOST=${SMTP_HOST}

@@ -140,6 +140,19 @@ describe('ResellerController (specs/0189-painel-revenda)', () => {
       }));
     });
 
+    it('specs/0361 AC-7: e-mail de domínio descartável → 400 "Use um e-mail permanente." e nada é criado', async () => {
+      const { resellerRepository, routes } = setup();
+      const handler = routes['POST /reseller/signup'][1];
+
+      await expect(
+        handler(
+          { user: { uid: 'u-1', email: 'teste@guerrillamailblock.com' }, body: { name: 'Teste', phone: '11999999999', contractAccepted: true } } as unknown as Request,
+          { json: jest.fn() } as unknown as Response,
+        ),
+      ).rejects.toMatchObject({ statusCode: 400, message: 'Use um e-mail permanente.', signupCode: 'DISPOSABLE_EMAIL' });
+      expect(resellerRepository.create).not.toHaveBeenCalled();
+    });
+
     it('recusa cadastrar de novo um e-mail que já é revendedor', async () => {
       const { resellerRepository, routes } = setup({
         reseller: { findByEmail: jest.fn().mockResolvedValue(buildReseller({ email: 'ana@revenda.com' })) },

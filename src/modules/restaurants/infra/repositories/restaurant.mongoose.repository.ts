@@ -15,6 +15,7 @@ import {
   IRestaurantManualBlock,
   IRestaurantBanner,
   IRestaurantOpeningConfirmation,
+  IRestaurantSignupInfo,
   PixKeyType,
   IFoodSyncStatus,
   IIntegrationHealth,
@@ -355,9 +356,38 @@ export class RestaurantMongooseRepository implements IRestaurantRepository {
     useWhiteBackground?: boolean;
     isActive?: boolean;
     openingConfirmation?: IRestaurantOpeningConfirmation;
+    signupIp?: string;
+    signupUserAgent?: string;
+    signupViaReseller?: boolean;
   }): Promise<IRestaurant> {
     const doc = await RestaurantModel.create(input);
     return toEntity(doc.toObject());
+  }
+
+  async countSignupsByIpSince(ip: string, since: Date): Promise<number> {
+    return RestaurantModel.countDocuments({ signupIp: ip, createdAt: { $gte: since }, signupViaReseller: { $ne: true } });
+  }
+
+  async findByPhones(phones: string[]): Promise<IRestaurant[]> {
+    if (phones.length === 0) return [];
+    const docs = await RestaurantModel.find({ phone: { $in: phones } }).lean<RestaurantLeanDocument[]>();
+    return docs.map(toEntity);
+  }
+
+  async listSignupsSince(since: Date): Promise<IRestaurantSignupInfo[]> {
+    const docs = await RestaurantModel.find({ createdAt: { $gte: since } })
+      .select({ name: 1, slug: 1, phone: 1, signupIp: 1, signupUserAgent: 1, createdAt: 1 })
+      .sort({ createdAt: -1 })
+      .lean<Array<{ _id: unknown; name: string; slug: string; phone?: string; signupIp?: string; signupUserAgent?: string; createdAt: Date }>>();
+    return docs.map((doc) => ({
+      id: String(doc._id),
+      name: doc.name,
+      slug: doc.slug,
+      ...(doc.phone ? { phone: doc.phone } : {}),
+      ...(doc.signupIp ? { signupIp: doc.signupIp } : {}),
+      ...(doc.signupUserAgent ? { signupUserAgent: doc.signupUserAgent } : {}),
+      createdAt: doc.createdAt,
+    }));
   }
 
   async listAll(): Promise<IRestaurant[]> {

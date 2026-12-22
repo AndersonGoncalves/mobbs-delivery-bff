@@ -28,6 +28,8 @@ import { SupportAccessController } from './modules/support-access/presentation/s
 import { RestaurantMongooseRepository } from './modules/restaurants/infra/repositories/restaurant.mongoose.repository';
 import { RestaurantsController } from './modules/restaurants/presentation/restaurants.controller';
 import { RestaurantSignupController } from './modules/restaurants/presentation/restaurant-signup.controller';
+import { SignupAbuseGuard } from './modules/restaurants/domain/services/signup-abuse-guard';
+import { PlatformSimilarSignupsController } from './modules/platform/presentation/platform-similar-signups.controller';
 import { PlatformWhatsAppSignupWelcomeNotifier } from './modules/restaurants/infra/services/platform-whatsapp-signup-welcome.notifier';
 import { OnboardingChecklistController } from './modules/restaurants/presentation/onboarding-checklist.controller';
 import { RestaurantOperatorMongooseRepository } from './modules/restaurant-operators/infra/repositories/restaurant-operator.mongoose.repository';
@@ -692,6 +694,8 @@ server
       resellerRepository,
       resellerClientRepository,
       new PlatformWhatsAppSignupWelcomeNotifier(platformWhatsAppConnectionService),
+      // specs/0361 REQ-6/REQ-7 — limite por IP, um WhatsApp por loja e "o número tem WhatsApp?".
+      new SignupAbuseGuard(restaurantRepository, platformWhatsAppConnectionService),
     ),
     new OnboardingChecklistController(
       restaurantRepository,
@@ -806,6 +810,12 @@ server
     // qualquer restaurante, as mesmas credenciais de integração que hoje só o dono edita
     // (reaproveita os mesmos repositórios de `IFoodOnboardingController`/`FiscalConfigController`/
     // `UberDeliveryConfigController`/etc., ver docstring do controller).
+    // specs/0361 REQ-9 — aviso "Cadastros parecidos" (lojas das últimas 24 h com IP, WhatsApp, domínio ou navegador iguais).
+    new PlatformSimilarSignupsController(
+      restaurantRepository,
+      restaurantOperatorRepository,
+      buildPlatformAdminMiddleware(parsePlatformAdminEmails(process.env.PLATFORM_ADMIN_EMAILS)),
+    ),
     new PlatformRestaurantIntegrationsController(
       restaurantRepository,
       fiscalConfigRepository,

@@ -73,6 +73,18 @@ export interface IRestaurantManualBlock {
   reason?: string;
 }
 
+/** specs/0361 REQ-9 — dados do autocadastro de uma loja, só para o aviso "Cadastros parecidos" da plataforma. Fica fora
+ * de `IRestaurant` de propósito: IP e navegador de quem cadastrou não vão para nenhuma resposta da loja. */
+export interface IRestaurantSignupInfo {
+  id: string;
+  name: string;
+  slug: string;
+  phone?: string;
+  signupIp?: string;
+  signupUserAgent?: string;
+  createdAt: Date;
+}
+
 /** specs/0042 — estado de cobrança do restaurante (subdocumento). */
 export interface IRestaurantBilling {
   /** Mês de referência `YYYY-MM` em que os campos abaixo foram calculados. */
