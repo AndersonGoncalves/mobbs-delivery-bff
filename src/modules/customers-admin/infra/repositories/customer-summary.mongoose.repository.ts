@@ -5,6 +5,7 @@ import { CustomerModel } from '../../../customers/infra/models/customer.mongoose
 import { PaymentMethod } from '../../../orders/domain/entities/order.entity';
 import { ICustomerSummary } from '../../domain/entities/customer-summary.entity';
 import { ICustomerSummaryRepository } from '../../domain/repositories/customer-summary.repository.interface';
+import { LINKED_CUSTOMER_FALLBACK_NAME } from '../../../customers/domain/customer-restaurant-link';
 
 interface CustomerSummaryAggregationResult {
   /** QA B16 — cadastro com o pedido mais recente do grupo (mesmo telefone). */
@@ -14,6 +15,8 @@ interface CustomerSummaryAggregationResult {
   totalSpent: number;
   lastOrderAt: Date;
   customer: { name: string; phone?: string; allowedPaymentMethods?: PaymentMethod[] };
+  /** specs/0361 REQ-13 — nome que a loja vê (ver `displayNameExpression`). */
+  displayName: string;
 }
 
 interface StandaloneCustomerDocument {
@@ -21,7 +24,59 @@ interface StandaloneCustomerDocument {
   name: string;
   phone?: string;
   allowedPaymentMethods?: PaymentMethod[];
+  createdByRestaurantId?: string;
+  linkedRestaurantNames?: Record<string, string>;
 }
+
+/**
+ * specs/0361 REQ-13 — cliente sem pedido aqui que a loja só VINCULOU (não criou): a lista mostra o
+ * nome que a própria loja digitou, nunca o do cadastro (do app ou de outra loja). Quem tem pedido
+ * aqui vem da parte de pedidos, com o nome do cadastro.
+ */
+function standaloneDisplayName(customer: StandaloneCustomerDocument, restaurantId: string): string {
+  if (customer.createdByRestaurantId === restaurantId) return customer.name;
+  return customer.linkedRestaurantNames?.[restaurantId] || LINKED_CUSTOMER_FALLBACK_NAME;
+}
+
+/**
+ * specs/0361 REQ-13 — nome que a loja vê, dentro da agregação: o do cadastro quando o cliente fez
+ * pedido aqui pelo app (`customerPlaced`), quando a loja criou o cadastro ou é o cliente de balcão
+ * dela; senão, o nome que a loja digitou (ou "Cliente vinculado"). Venda lançada pela loja (PDV,
+ * mesa) ou vinda de marketplace com o telefone de um cadastro de outra loja não libera o nome real.
+ */
+function displayNameExpression(customerPath: string, restaurantId: string, customerPlaced: unknown) {
+  return {
+    $cond: [
+      {
+        $or: [
+          { $eq: [customerPlaced, 1] },
+          { $eq: [`${customerPath}createdByRestaurantId`, restaurantId] },
+          { $eq: [`${customerPath}_id`, `table-customer-${restaurantId}`] },
+        ],
+      },
+      `${customerPath}name`,
+      { $ifNull: [{ $getField: { field: { $literal: restaurantId }, input: `${customerPath}linkedRestaurantNames` } }, LINKED_CUSTOMER_FALLBACK_NAME] },
+    ],
+  };
+}
+
+/** specs/0361 REQ-13 — 1 no grupo de pedidos se algum foi feito pelo próprio cliente (sem `source`, sem
+ * `operatorId` e fora de mesa), mesma regra de `isOrderPlacedByCustomer`. */
+export const CUSTOMER_PLACED_ORDER = {
+  $max: {
+    $cond: [
+      {
+        $and: [
+          { $eq: [{ $ifNull: ['$source', null] }, null] },
+          { $eq: [{ $ifNull: ['$operatorId', null] }, null] },
+          { $ne: ['$orderType', 'table'] },
+        ],
+      },
+      1,
+      0,
+    ],
+  },
+};
 
 interface CustomerSummaryPageItem {
   customerId: string;
@@ -102,6 +157,7 @@ export class CustomerSummaryMongooseRepository implements ICustomerSummaryReposi
           totalOrders: { $sum: { $cond: [isCounted, 1, 0] } },
           totalSpent: { $sum: { $cond: [isCounted, '$total', 0] } },
           lastOrderAt: { $max: '$createdAt' },
+          customerPlaced: CUSTOMER_PLACED_ORDER,
         },
       },
       { $lookup: { from: 'customer', localField: '_id', foreignField: '_id', as: 'customer' } },
@@ -114,18 +170,21 @@ export class CustomerSummaryMongooseRepository implements ICustomerSummaryReposi
           customerId: { $first: '$_id' },
           customerIds: { $push: '$_id' },
           customer: { $first: '$customer' },
+          customerPlaced: { $max: '$customerPlaced' },
           totalOrders: { $sum: '$totalOrders' },
           totalSpent: { $sum: '$totalSpent' },
           lastOrderAt: { $max: '$lastOrderAt' },
         },
       },
+      // specs/0361 REQ-13 — nome que a loja vê; a busca por nome usa este, não o do cadastro.
+      { $addFields: { displayName: displayNameExpression('$customer.', restaurantId, '$customerPlaced') } },
     ];
 
     // REQ-2 — nome ou telefone, parcial, case-insensitive; roda no próprio Mongo (não no
     // cliente), mesmo espírito de `$match`/regex já usado no resto do BFF pra filtro escopado.
     if (search) {
       const regex = new RegExp(escapeRegex(search), 'i');
-      pipeline.push({ $match: { $or: [{ 'customer.name': regex }, { 'customer.phone': regex }] } });
+      pipeline.push({ $match: { $or: [{ displayName: regex }, { 'customer.phone': regex }] } });
     }
 
     // REQ-4 — decrescente por padrão; reordenar por último pedido é feito na apresentação (web).
@@ -136,7 +195,7 @@ export class CustomerSummaryMongooseRepository implements ICustomerSummaryReposi
     const fromOrders = results.map((result) => ({
       customerId: result.customerId,
       mergedCustomerIds: mergedCustomerIds(result.customerIds),
-      name: result.customer.name,
+      name: result.displayName,
       phone: result.customer.phone,
       totalOrders: result.totalOrders,
       totalSpent: result.totalSpent,
@@ -159,7 +218,11 @@ export class CustomerSummaryMongooseRepository implements ICustomerSummaryReposi
     };
     if (search) {
       const regex = new RegExp(escapeRegex(search), 'i');
-      (standaloneQuery.$and as unknown[]).push({ $or: [{ name: regex }, { phone: regex }] });
+      // specs/0361 REQ-13 — o nome procurado é o que a loja vê: o do cadastro só no que ela criou;
+      // no só vinculado, o nome que ela digitou (senão a busca confirmava o nome real de terceiros).
+      (standaloneQuery.$and as unknown[]).push({
+        $or: [{ createdByRestaurantId: restaurantId, name: regex }, { [`linkedRestaurantNames.${restaurantId}`]: regex }, { phone: regex }],
+      });
     }
     const standaloneCustomers = await CustomerModel.find(standaloneQuery).lean<StandaloneCustomerDocument[]>();
     // QA B16 — cadastro manual com o telefone de um cliente que já pediu entra na linha dele, não numa linha nova.
@@ -171,7 +234,7 @@ export class CustomerSummaryMongooseRepository implements ICustomerSummaryReposi
       return false;
     }).map((customer) => ({
       customerId: customer._id,
-      name: customer.name,
+      name: standaloneDisplayName(customer, restaurantId),
       phone: customer.phone,
       totalOrders: 0,
       totalSpent: 0,
@@ -208,6 +271,7 @@ export class CustomerSummaryMongooseRepository implements ICustomerSummaryReposi
           totalOrders: { $sum: { $cond: [isCounted, 1, 0] } },
           totalSpent: { $sum: { $cond: [isCounted, '$total', 0] } },
           lastOrderAt: { $max: '$createdAt' },
+          customerPlaced: CUSTOMER_PLACED_ORDER,
         },
       },
       { $lookup: { from: 'customer', localField: '_id', foreignField: '_id', as: 'customer' } },
@@ -216,7 +280,8 @@ export class CustomerSummaryMongooseRepository implements ICustomerSummaryReposi
         $project: {
           _id: 0,
           customerId: '$_id',
-          name: '$customer.name',
+          // specs/0361 REQ-13 — venda lançada pela loja/marketplace não libera o nome do cadastro.
+          name: displayNameExpression('$customer.', restaurantId, '$customerPlaced'),
           phone: '$customer.phone',
           totalOrders: 1,
           totalSpent: 1,
@@ -237,7 +302,8 @@ export class CustomerSummaryMongooseRepository implements ICustomerSummaryReposi
               $project: {
                 _id: 0,
                 customerId: '$_id',
-                name: 1,
+                // specs/0361 REQ-13 — só vinculado: o nome que a loja digitou.
+                name: displayNameExpression('$', restaurantId, 0),
                 phone: 1,
                 totalOrders: { $literal: 0 },
                 totalSpent: { $literal: 0 },

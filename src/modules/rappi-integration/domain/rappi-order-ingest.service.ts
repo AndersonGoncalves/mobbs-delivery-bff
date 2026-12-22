@@ -38,7 +38,7 @@ export class RappiOrderIngestService {
       return 'unknown-store';
     }
 
-    const customer = await this.customerRepository.createStandalone(rappiCustomerName(payload), payload.customer?.phone_number || undefined);
+    const customer = await this.customerRepository.createStandalone(rappiCustomerName(payload), payload.customer?.phone_number || undefined, restaurant.id);
     await this.orderRepository.create(mapRappiOrderToNewOrderInput(payload, restaurant.id, customer.id));
     return 'created';
   }

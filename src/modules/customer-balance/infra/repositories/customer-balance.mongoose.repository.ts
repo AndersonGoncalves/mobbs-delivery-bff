@@ -99,9 +99,15 @@ export class CustomerBalanceMongooseRepository implements ICustomerBalanceReposi
     return toEntity(doc as CustomerBalanceLeanDocument);
   }
 
-  async addTransaction(input: NewCustomerBalanceTransactionInput): Promise<ICustomerBalanceTransaction> {
-    const doc = await CustomerBalanceTransactionModel.create(input);
-    return toTransactionEntity(doc.toObject() as CustomerBalanceTransactionLeanDocument);
+  async addTransaction(input: NewCustomerBalanceTransactionInput): Promise<ICustomerBalanceTransaction | null> {
+    try {
+      const doc = await CustomerBalanceTransactionModel.create(input);
+      return toTransactionEntity(doc.toObject() as CustomerBalanceTransactionLeanDocument);
+    } catch (error) {
+      // specs/0361 REQ-15 — índice único `(orderId, source)`: já lançado antes = "já feito".
+      if ((error as { code?: number }).code === 11000) return null;
+      throw error;
+    }
   }
 
   async getHistory(customerId: string, restaurantId: string): Promise<ICustomerBalanceTransaction[]> {

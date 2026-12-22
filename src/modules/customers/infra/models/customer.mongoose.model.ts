@@ -30,6 +30,8 @@ const customerSchema = new Schema(
     // specs/0229 REQ-6 — restaurantes que só vincularam o cliente (ver `ICustomer.linkedRestaurantIds`).
     // `default: undefined` pelo mesmo motivo de `allowedPaymentMethods` acima.
     linkedRestaurantIds: { type: [String], default: undefined },
+    // specs/0361 REQ-13 — nome digitado por cada restaurante só vinculado (ver `ICustomer.linkedRestaurantNames`).
+    linkedRestaurantNames: { type: Map, of: String, default: undefined },
   },
   { _id: false, timestamps: true },
 );

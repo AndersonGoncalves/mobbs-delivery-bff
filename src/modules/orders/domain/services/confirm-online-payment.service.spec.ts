@@ -34,7 +34,7 @@ describe('ConfirmOnlinePaymentService', () => {
     cashRegisterService?: { addAutomaticEntry: jest.Mock };
   } = {}) {
     const orderRepository: Partial<IOrderRepository> = {
-      updateStatus: jest.fn().mockImplementation((id, status) => Promise.resolve(buildOrder({ id, status }))),
+      transitionStatus: jest.fn().mockImplementation((id, _from, status) => Promise.resolve(buildOrder({ id, status }))),
       ...overrides.orderRepository,
     };
     const paymentRepository: Partial<IPaymentRepository> = {
@@ -88,7 +88,7 @@ describe('ConfirmOnlinePaymentService', () => {
 
       const { order } = await service.confirm(buildOrder({ paymentMethod: method, status: 'aguardandoConfirmacao' }));
 
-      expect(orderRepository.updateStatus).toHaveBeenCalledWith('o-1', 'confirmado', 'r-1');
+      expect(orderRepository.transitionStatus).toHaveBeenCalledWith('o-1', 'aguardandoConfirmacao', 'confirmado', 'r-1');
       expect(order.status).toBe('confirmado');
       expect(whatsAppNotificationService.sendOrderStatusUpdate).toHaveBeenCalledWith(expect.objectContaining({ status: 'confirmado' }));
       expect(restaurantRepository.findById).toHaveBeenCalledWith('r-1');
@@ -102,7 +102,7 @@ describe('ConfirmOnlinePaymentService', () => {
 
     const { order } = await service.confirm(buildOrder({ paymentMethod: 'creditCardOnline', status: 'aguardandoConfirmacao' }));
 
-    expect(orderRepository.updateStatus).not.toHaveBeenCalled();
+    expect(orderRepository.transitionStatus).not.toHaveBeenCalled();
     expect(order.status).toBe('aguardandoConfirmacao');
   });
 
@@ -113,7 +113,7 @@ describe('ConfirmOnlinePaymentService', () => {
 
     await service.confirm(buildOrder({ paymentMethod: 'creditCardOnline', status: 'confirmado' }));
 
-    expect(orderRepository.updateStatus).not.toHaveBeenCalled();
+    expect(orderRepository.transitionStatus).not.toHaveBeenCalled();
   });
 
   // Achado real (pedido explícito do usuário) — "Pix recebido" é um clique manual do operador,
@@ -127,7 +127,7 @@ describe('ConfirmOnlinePaymentService', () => {
 
       const { order } = await service.confirm(buildOrder({ status: 'aguardandoConfirmacao' }), { manual: true });
 
-      expect(orderRepository.updateStatus).toHaveBeenCalledWith('o-1', 'confirmado', 'r-1');
+      expect(orderRepository.transitionStatus).toHaveBeenCalledWith('o-1', 'aguardandoConfirmacao', 'confirmado', 'r-1');
       expect(order.status).toBe('confirmado');
     });
 
@@ -146,7 +146,7 @@ describe('ConfirmOnlinePaymentService', () => {
 
       const { order } = await service.confirm(buildOrder({ status: 'aguardandoConfirmacao' }));
 
-      expect(orderRepository.updateStatus).not.toHaveBeenCalled();
+      expect(orderRepository.transitionStatus).not.toHaveBeenCalled();
       expect(order.status).toBe('aguardandoConfirmacao');
     });
   });
@@ -158,7 +158,7 @@ describe('ConfirmOnlinePaymentService', () => {
       const recomputeRestaurantBilling = { call: jest.fn().mockResolvedValue(undefined) };
       const { service } = setup({
         recomputeRestaurantBilling,
-        orderRepository: { updateStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'confirmado', paymentMethod: method })) },
+        orderRepository: { transitionStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'confirmado', paymentMethod: method })) },
         restaurantRepository: { findById: jest.fn().mockResolvedValue({ id: 'r-1', autoConfirmPaymentMethods: [method] }) },
       });
 
@@ -219,7 +219,7 @@ describe('ConfirmOnlinePaymentService', () => {
       const { service } = setup({
         restaurantRepository: autoPix,
         cashRegisterService,
-        orderRepository: { updateStatus: jest.fn().mockImplementation((_id, status) => Promise.resolve({ ...card, status })) },
+        orderRepository: { transitionStatus: jest.fn().mockImplementation((_id, _from, status) => Promise.resolve({ ...card, status })) },
       });
       await service.confirm(card);
       expect(cashRegisterService.addAutomaticEntry).toHaveBeenCalledWith(expect.objectContaining({ paymentMethod: 'creditCardOnline' }));
@@ -229,7 +229,7 @@ describe('ConfirmOnlinePaymentService', () => {
       const { service: service2 } = setup({
         restaurantRepository: autoPix,
         cashRegisterService: cash2,
-        orderRepository: { updateStatus: jest.fn().mockImplementation((_id, status) => Promise.resolve({ ...marketplace, status })) },
+        orderRepository: { transitionStatus: jest.fn().mockImplementation((_id, _from, status) => Promise.resolve({ ...marketplace, status })) },
       });
       await service2.confirm(marketplace);
       expect(cash2.addAutomaticEntry).not.toHaveBeenCalled();

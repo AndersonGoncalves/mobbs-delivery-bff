@@ -93,7 +93,7 @@ describe('KeetaWebhookController (specs/0212-integracao-keeta REQ-3/REQ-4)', () 
 
     await post(routes, signedBody({ eventType: 1001, shopId: 'shop-1', data: buildOrderInfo() }), { send: jest.fn(), json });
 
-    expect(customerRepository.createStandalone).toHaveBeenCalledWith('Ana', '11999990000');
+    expect(customerRepository.createStandalone).toHaveBeenCalledWith('Ana', '11999990000', 'restaurant-1');
     expect(orderRepository.create).toHaveBeenCalledWith(expect.objectContaining({ source: 'keeta', keetaOrderViewId: 'order-view-1', restaurantId: 'restaurant-1' }));
     expect(json).toHaveBeenCalledWith(200, { code: 0, message: 'success' });
   });

@@ -1,6 +1,8 @@
 import type { Request } from 'restify';
 import { TooManyRequestsError } from 'restify-errors';
 
+import { getClientIp } from './client-ip';
+
 interface RateLimitBucket {
   count: number;
   windowStart: number;
@@ -32,8 +34,8 @@ export function buildRateLimitMiddleware(options: { windowMs: number; max: numbe
   cleanup.unref();
 
   return async function rateLimitMiddleware(req: Request): Promise<void> {
-    const forwarded = req.headers['x-forwarded-for'];
-    const ip = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(',')[0]?.trim() || req.socket?.remoteAddress || 'desconhecido';
+    // specs/0361 REQ-10 — nunca o 1º item do X-Forwarded-For (forjável); ver `getClientIp`.
+    const ip = getClientIp(req);
     const now = Date.now();
     const bucket = buckets.get(ip);
 

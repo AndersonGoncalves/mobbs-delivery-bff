@@ -141,6 +141,7 @@ export class NinetyNineFoodWebhookController extends BaseRouter {
     const customer = await this.customerRepository.createStandalone(
       orderInfo.receive_address?.name || 'Cliente 99Food',
       orderInfo.receive_address?.phone,
+      restaurant.id,
     );
     const input = mapNinetyNineFoodOrderToNewOrderInput(orderInfo, restaurant.id, customer.id);
     await this.orderRepository.create(input);

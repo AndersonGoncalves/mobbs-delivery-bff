@@ -39,6 +39,7 @@ describe('PlatformWhatsAppConnectionController (specs/0124-campanha-whatsapp-pro
       disconnect: jest.fn().mockResolvedValue(undefined),
       sendMessage: jest.fn().mockResolvedValue(undefined),
       sendImageMessage: jest.fn().mockResolvedValue(undefined),
+      checkNumberOnWhatsApp: jest.fn().mockResolvedValue('indisponivel'),
       restoreConnectedSession: jest.fn().mockResolvedValue(undefined),
       ...overrides,
     };

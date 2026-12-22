@@ -34,7 +34,7 @@ describe('RappiOrderIngestService (specs/0308-integracao-rappi REQ-4/REQ-5)', ()
 
     await expect(service.ingest(PAYLOAD)).resolves.toBe('created');
     expect(restaurantRepository.findByRappiStoreId).toHaveBeenCalledWith('9001');
-    expect(customerRepository.createStandalone).toHaveBeenCalledWith('Ana', '11999990000');
+    expect(customerRepository.createStandalone).toHaveBeenCalledWith('Ana', '11999990000', 'r-1');
     expect(orderRepository.create).toHaveBeenCalledWith(expect.objectContaining({ restaurantId: 'r-1', customerId: 'c-1', source: 'rappi', rappiOrderId: '123', total: 40 }));
   });
 

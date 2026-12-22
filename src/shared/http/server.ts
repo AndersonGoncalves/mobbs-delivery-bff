@@ -4,6 +4,7 @@ import { environment } from '../config/environment';
 import { MongooseConnection } from '../database/mongoose.connection';
 import type { BaseRouter } from '../router/base.router';
 import { BUILD_VERSION } from '../../buildInfo';
+import { BODY_PARSER_OPTIONS } from './body-parser-options';
 import { handleError } from './error.handler';
 import { registerActionErrorLog, registerSuccessLog, registerWebhookRequestLog } from './request-log';
 
@@ -26,7 +27,7 @@ export class Server {
 
     this.application.use(restify.plugins.acceptParser(this.application.acceptable));
     this.application.use(restify.plugins.queryParser());
-    this.application.use(restify.plugins.bodyParser());
+    this.application.use(restify.plugins.bodyParser(BODY_PARSER_OPTIONS));
 
     this.application.pre((_req, res, next) => {
       res.header('Access-Control-Allow-Origin', '*');

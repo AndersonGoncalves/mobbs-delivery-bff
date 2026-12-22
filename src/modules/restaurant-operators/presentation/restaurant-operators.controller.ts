@@ -3,6 +3,7 @@ import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from 'r
 
 import { BaseRouter } from '../../../shared/router/base.router';
 import { parseBody } from '../../../shared/http/validate';
+import { getClientIp } from '../../../shared/http/client-ip';
 import { buildSupportOperator, SUPPORT_OPERATOR_ID } from '../../../shared/http/support-access';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
 import { requireOperatorRole, requireOwnerRole } from '../../../shared/http/require-operator-role.middleware';
@@ -81,8 +82,8 @@ export class RestaurantOperatorsController extends BaseRouter {
       '/restaurants/me/operators/me/login-notification',
       ...authenticated,
       async (req: Request, res: Response) => {
-        const forwarded = req.headers['x-forwarded-for'];
-        const ip = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(',')[0]?.trim() || req.socket?.remoteAddress || 'desconhecido';
+        // specs/0361 REQ-10 — IP real (CF-Connecting-IP/X-Real-IP), nunca o X-Forwarded-For forjável.
+        const ip = getClientIp(req);
         const userAgent = (Array.isArray(req.headers['user-agent']) ? req.headers['user-agent'][0] : req.headers['user-agent']) || 'desconhecido';
         const email = req.user!.email!;
 

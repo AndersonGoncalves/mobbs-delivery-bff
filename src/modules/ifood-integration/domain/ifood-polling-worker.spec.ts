@@ -93,7 +93,7 @@ describe('IFoodPollingWorker (specs/0090-integracao-ifood REQ-2/REQ-3/REQ-4)', (
     await worker.run();
 
     expect(ifoodClient.getEvents).toHaveBeenCalledWith('token-1', 'merchant-1');
-    expect(customerRepository.createStandalone).toHaveBeenCalledWith('Ana', '11999999999');
+    expect(customerRepository.createStandalone).toHaveBeenCalledWith('Ana', '11999999999', 'r-1');
     expect(orderRepository.create).toHaveBeenCalledWith(expect.objectContaining({ id: 'ifood-o-1', restaurantId: 'r-1', customerId: 'cust-1', source: 'ifood' }));
     expect(ifoodClient.acknowledgeEvents).toHaveBeenCalledWith('token-1', ['e-1']);
   });

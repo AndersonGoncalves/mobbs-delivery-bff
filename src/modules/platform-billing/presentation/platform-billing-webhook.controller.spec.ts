@@ -25,7 +25,16 @@ function buildObligation(overrides: Partial<ISubscriptionObligation> = {}): ISub
   };
 }
 
-function setup(overrides: { obligation?: ISubscriptionObligation | null; wasAlreadyRecorded?: boolean; observers?: unknown[]; reconciliationService?: unknown } = {}) {
+// specs/0361 REQ-16 — por padrão o Asaas "concorda" com o último aviso recebido (status do evento, valor e
+// referência da fatura); `asaasPayment` simula a divergência.
+const ASAAS_STATUS_BY_EVENT: Record<string, string> = {
+  PAYMENT_CONFIRMED: 'CONFIRMED', PAYMENT_RECEIVED: 'RECEIVED', PAYMENT_REFUNDED: 'REFUNDED', PAYMENT_OVERDUE: 'OVERDUE',
+};
+
+function setup(overrides: {
+  obligation?: ISubscriptionObligation | null; wasAlreadyRecorded?: boolean; observers?: unknown[]; reconciliationService?: unknown;
+  asaasPayment?: Record<string, unknown>; asaasError?: Error;
+} = {}) {
   const stored = { current: overrides.obligation === undefined ? buildObligation() : overrides.obligation };
   const obligationRepository = {
     findById: jest.fn().mockImplementation(async () => stored.current),
@@ -37,13 +46,21 @@ function setup(overrides: { obligation?: ISubscriptionObligation | null; wasAlre
     append: jest.fn().mockResolvedValue({ event: { id: 'ev-1' }, wasAlreadyRecorded: overrides.wasAlreadyRecorded ?? false }),
   };
   const platformBillingCycleService = { recomputeAndPersist: jest.fn().mockResolvedValue(undefined) };
+  const asaasClient = {
+    getPayment: jest.fn().mockImplementation(async (id: string) => {
+      if (overrides.asaasError) throw overrides.asaasError;
+      const lastEvent = (subscriptionEventRepository.append.mock.calls.at(-1)?.[0] as { payload: { event: string } }).payload.event;
+      const obligation = stored.current!;
+      return { id, status: ASAAS_STATUS_BY_EVENT[lastEvent], value: obligation.amountCents / 100, externalReference: obligation.id, ...overrides.asaasPayment };
+    }),
+  };
   const { application, routes } = buildApp();
   new PlatformBillingWebhookController({
-    obligationRepository, subscriptionEventRepository, platformBillingCycleService, webhookToken: 'webhook-token-1',
+    obligationRepository, subscriptionEventRepository, platformBillingCycleService, webhookToken: 'webhook-token-1', asaasClient,
     observers: overrides.observers ?? [],
     reconciliationService: overrides.reconciliationService,
   } as never).initializeRoutes(application);
-  return { routes, obligationRepository, subscriptionEventRepository, platformBillingCycleService };
+  return { routes, obligationRepository, subscriptionEventRepository, platformBillingCycleService, asaasClient };
 }
 
 describe('PlatformBillingWebhookController (specs/0175-cobranca-assinatura-asaas)', () => {
@@ -66,7 +83,7 @@ describe('PlatformBillingWebhookController (specs/0175-cobranca-assinatura-asaas
 
     await expect(
       routes['POST /webhooks/platform-billing'].at(-1)!(
-        buildReq('token-errado', { event: 'PAYMENT_CONFIRMED', payment: { externalReference: 'ob-1' } }),
+        buildReq('token-errado', { event: 'PAYMENT_CONFIRMED', payment: { id: 'pay_1', externalReference: 'ob-1' } }),
         { json: jest.fn(), send: jest.fn() },
       ),
     ).rejects.toMatchObject({ statusCode: 401 });
@@ -91,7 +108,7 @@ describe('PlatformBillingWebhookController (specs/0175-cobranca-assinatura-asaas
     const json = jest.fn();
 
     await routes['POST /webhooks/platform-billing'].at(-1)!(
-      buildReq('webhook-token-1', { id: 'evt_1', event: 'PAYMENT_CONFIRMED', payment: { externalReference: 'ob-1' } }),
+      buildReq('webhook-token-1', { id: 'evt_1', event: 'PAYMENT_CONFIRMED', payment: { id: 'pay_1', externalReference: 'ob-1' } }),
       { json, send: jest.fn() },
     );
 
@@ -104,7 +121,7 @@ describe('PlatformBillingWebhookController (specs/0175-cobranca-assinatura-asaas
     const json = jest.fn();
 
     await routes['POST /webhooks/platform-billing'].at(-1)!(
-      buildReq('webhook-token-1', { event: 'PAYMENT_CREATED', payment: { externalReference: 'ob-1' } }),
+      buildReq('webhook-token-1', { event: 'PAYMENT_CREATED', payment: { id: 'pay_1', externalReference: 'ob-1' } }),
       { json, send: jest.fn() },
     );
 
@@ -122,7 +139,7 @@ describe('PlatformBillingWebhookController (specs/0175-cobranca-assinatura-asaas
     const json = jest.fn();
 
     await routes['POST /webhooks/platform-billing'].at(-1)!(
-      buildReq('webhook-token-1', { event: 'PAYMENT_OVERDUE', payment: { externalReference: 'ob-1' } }),
+      buildReq('webhook-token-1', { event: 'PAYMENT_OVERDUE', payment: { id: 'pay_1', externalReference: 'ob-1' } }),
       { json, send: jest.fn() },
     );
 
@@ -135,7 +152,7 @@ describe('PlatformBillingWebhookController (specs/0175-cobranca-assinatura-asaas
     const { routes, obligationRepository } = setup();
 
     await routes['POST /webhooks/platform-billing'].at(-1)!(
-      buildReq('webhook-token-1', { event: 'PAYMENT_OVERDUE', payment: { externalReference: 'ob-1' } }),
+      buildReq('webhook-token-1', { event: 'PAYMENT_OVERDUE', payment: { id: 'pay_1', externalReference: 'ob-1' } }),
       { json: jest.fn(), send: jest.fn() },
     );
 
@@ -146,7 +163,7 @@ describe('PlatformBillingWebhookController (specs/0175-cobranca-assinatura-asaas
     const { routes, obligationRepository } = setup();
 
     await routes['POST /webhooks/platform-billing'].at(-1)!(
-      buildReq('webhook-token-1', { event: 'PAYMENT_REFUNDED', payment: { externalReference: 'ob-1' } }),
+      buildReq('webhook-token-1', { event: 'PAYMENT_REFUNDED', payment: { id: 'pay_1', externalReference: 'ob-1' } }),
       { json: jest.fn(), send: jest.fn() },
     );
 
@@ -162,7 +179,7 @@ describe('PlatformBillingWebhookController (specs/0175-cobranca-assinatura-asaas
     const json = jest.fn();
 
     await routes['POST /webhooks/platform-billing'].at(-1)!(
-      buildReq('webhook-token-1', { id: 'evt_2', event: 'PAYMENT_REFUNDED', payment: { externalReference: 'ob-1' } }),
+      buildReq('webhook-token-1', { id: 'evt_2', event: 'PAYMENT_REFUNDED', payment: { id: 'pay_1', externalReference: 'ob-1' } }),
       { json, send: jest.fn() },
     );
 
@@ -178,7 +195,7 @@ describe('PlatformBillingWebhookController (specs/0175-cobranca-assinatura-asaas
     const { routes } = setup({ observers: [observer] });
 
     await routes['POST /webhooks/platform-billing'].at(-1)!(
-      buildReq('webhook-token-1', { event: 'PAYMENT_CONFIRMED', payment: { externalReference: 'ob-1' } }),
+      buildReq('webhook-token-1', { event: 'PAYMENT_CONFIRMED', payment: { id: 'pay_1', externalReference: 'ob-1' } }),
       { json: jest.fn(), send: jest.fn() },
     );
 
@@ -191,7 +208,7 @@ describe('PlatformBillingWebhookController (specs/0175-cobranca-assinatura-asaas
     const { routes } = setup({ observers: [observer] });
 
     await routes['POST /webhooks/platform-billing'].at(-1)!(
-      buildReq('webhook-token-1', { event: 'PAYMENT_REFUNDED', payment: { externalReference: 'ob-1' } }),
+      buildReq('webhook-token-1', { event: 'PAYMENT_REFUNDED', payment: { id: 'pay_1', externalReference: 'ob-1' } }),
       { json: jest.fn(), send: jest.fn() },
     );
 
@@ -279,5 +296,72 @@ describe('PlatformBillingWebhookController (specs/0175-cobranca-assinatura-asaas
     );
 
     expect(obligationRepository.markOverdue).not.toHaveBeenCalled();
+  });
+
+  // specs/0361 REQ-16/AC-13 — o corpo do aviso sozinho nunca marca a fatura como paga.
+  describe('specs/0361 AC-13 — confere o pagamento no Asaas', () => {
+    const H = 'POST /webhooks/platform-billing';
+    const confirmed = { event: 'PAYMENT_CONFIRMED', payment: { id: 'pay_1', externalReference: 'ob-1' } };
+
+    it('sem payment.id → fatura continua em aberto e o Asaas nem é consultado', async () => {
+      const { routes, obligationRepository, asaasClient, platformBillingCycleService } = setup();
+      const json = jest.fn();
+
+      await routes[H].at(-1)!(buildReq('webhook-token-1', { event: 'PAYMENT_CONFIRMED', payment: { externalReference: 'ob-1' } }), { json, send: jest.fn() });
+
+      expect(asaasClient.getPayment).not.toHaveBeenCalled();
+      expect(obligationRepository.markPaid).not.toHaveBeenCalled();
+      expect(platformBillingCycleService.recomputeAndPersist).not.toHaveBeenCalled();
+      expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ status: 'pending', ignored: true }));
+    });
+
+    it.each([
+      ['status ainda pendente', { status: 'PENDING' }],
+      ['externalReference de outra fatura', { externalReference: 'ob-2' }],
+      ['valor menor que a fatura', { value: 1 }],
+      ['id diferente', { id: 'pay_outro' }],
+    ])('Asaas não confirma (%s) → fatura continua em aberto', async (_label, asaasPayment) => {
+      const errorSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const { routes, obligationRepository, asaasClient } = setup({ asaasPayment });
+      const json = jest.fn();
+
+      await routes[H].at(-1)!(buildReq('webhook-token-1', confirmed), { json, send: jest.fn() });
+
+      expect(asaasClient.getPayment).toHaveBeenCalledWith('pay_1');
+      expect(obligationRepository.markPaid).not.toHaveBeenCalled();
+      expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ status: 'pending', ignored: true }));
+      expect(errorSpy).toHaveBeenCalled();
+      errorSpy.mockRestore();
+    });
+
+    it('Asaas fora do ar → não marca (fica para a reconciliação) e responde 200', async () => {
+      const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { routes, obligationRepository } = setup({ asaasError: new Error('timeout') });
+      const json = jest.fn();
+
+      await routes[H].at(-1)!(buildReq('webhook-token-1', confirmed), { json, send: jest.fn() });
+
+      expect(obligationRepository.markPaid).not.toHaveBeenCalled();
+      expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ ignored: true }));
+      errorSpy.mockRestore();
+    });
+
+    it('estorno que o Asaas não mostra como REFUNDED não estorna a fatura paga', async () => {
+      const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const { routes, obligationRepository } = setup({ obligation: buildObligation({ status: 'paid' }), asaasPayment: { status: 'RECEIVED' } });
+
+      await routes[H].at(-1)!(buildReq('webhook-token-1', { event: 'PAYMENT_REFUNDED', payment: { id: 'pay_1', externalReference: 'ob-1' } }), { json: jest.fn(), send: jest.fn() });
+
+      expect(obligationRepository.markRefunded).not.toHaveBeenCalled();
+      warnSpy.mockRestore();
+    });
+
+    it('Asaas confirma (status, valor com multa e referência) → marca como paga', async () => {
+      const { routes, obligationRepository } = setup({ asaasPayment: { status: 'RECEIVED', value: 85 } });
+
+      await routes[H].at(-1)!(buildReq('webhook-token-1', confirmed), { json: jest.fn(), send: jest.fn() });
+
+      expect(obligationRepository.markPaid).toHaveBeenCalledWith('ob-1', expect.any(Date));
+    });
   });
 });

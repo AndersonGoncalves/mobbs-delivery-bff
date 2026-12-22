@@ -44,9 +44,32 @@ export const handleError = (
     case 'BillingBlockedError':
       defineToJSON(err, { message: err.message, code: 'billing_blocked' });
       break;
+    // specs/0362 REQ-6 — bloqueio manual da plataforma: a retaguarda mostra "Acesso suspenso pela plataforma".
+    case 'ManualBlockedError':
+      defineToJSON(err, { message: err.message, code: 'manual_blocked' });
+      break;
     // specs/0249 S52 — operador removido/desativado: só acrescenta o `code` (mesmo 403 e `message`).
     case 'OperatorRemovedError':
       defineToJSON(err, { message: err.message, code: 'operator_removed' });
+      break;
+    // specs/0361 REQ-1 — senha com e-mail não confirmado num acesso que a conta não criou: tela "Confirme seu e-mail".
+    case 'EmailNotVerifiedError':
+      defineToJSON(err, { message: err.message, code: 'EMAIL_NOT_VERIFIED' });
+      break;
+    // specs/0361 REQ-2 — admin e suporte só com login Google.
+    case 'GoogleLoginRequiredError':
+      defineToJSON(err, { message: err.message, code: 'GOOGLE_LOGIN_REQUIRED' });
+      break;
+    // specs/0361 REQ-19 — revendedor ainda não aprovado (ou recusado) pelo admin.
+    case 'ResellerPendingError':
+      defineToJSON(err, { message: err.message, code: 'reseller_pending' });
+      break;
+    case 'ResellerRejectedError':
+      defineToJSON(err, { message: err.message, code: 'reseller_rejected' });
+      break;
+    // specs/0361 REQ-6/REQ-7/REQ-8 — recusa do cadastro: o `code` diz à web em que campo mostrar a mensagem.
+    case 'SignupRejectedError':
+      defineToJSON(err, { message: err.message, code: (err as RestifyHandledError & { signupCode?: string }).signupCode });
       break;
     // specs/0254 REQ-7 — suporte sem restaurante escolhido: a retaguarda abre a escolha.
     case 'SupportRestaurantRequiredError':

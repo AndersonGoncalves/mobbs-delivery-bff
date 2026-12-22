@@ -55,4 +55,7 @@ export interface IRestaurantOperator {
    * qualquer mudança feita por lá; nunca pelas rotas normais de `/restaurants/me/operators/*`. */
   lastAdminActionByEmail?: string;
   lastAdminActionAt?: Date;
+  /** specs/0361 REQ-1 — uid da conta Firebase que criou a loja no cadastro (`POST /restaurants/signup`). Essa conta
+   * entra mesmo com senha e e-mail ainda não confirmado; operador convidado (sem este campo) precisa confirmar. */
+  createdByUid?: string;
 }

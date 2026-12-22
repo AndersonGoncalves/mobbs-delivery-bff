@@ -9,7 +9,7 @@ const resellerClientSchema = new Schema(
     // profundidade (a checagem real/a mensagem de erro clara é feita no controller, antes de
     // chamar `create`).
     restaurantId: { type: String, required: true, unique: true },
-    origin: { type: String, enum: ['link', 'manual'], required: true },
+    origin: { type: String, enum: ['link', 'manual', 'convite'], required: true },
     createdAt: { type: Date, default: () => new Date() },
   },
   { _id: false },

@@ -86,7 +86,8 @@ describe('RestaurantOperatorsController', () => {
       routes['POST /restaurants/me/operators/me/login-notification'],
       {
         user: { uid: 'u-1', email: 'ana@example.com' },
-        headers: { 'x-forwarded-for': '203.0.113.9, 10.0.0.1', 'user-agent': 'Mozilla/5.0 Chrome/120' },
+        // specs/0361 REQ-10 — IP real do CF-Connecting-IP, não o X-Forwarded-For (forjável).
+        headers: { 'cf-connecting-ip': '203.0.113.9', 'x-forwarded-for': '198.51.100.66, 10.0.0.1', 'user-agent': 'Mozilla/5.0 Chrome/120' },
         socket: { remoteAddress: '10.0.0.1' } as never,
       },
       { json: jest.fn(), send },
@@ -102,6 +103,7 @@ describe('RestaurantOperatorsController', () => {
       }),
     );
     expect(emailService.send).toHaveBeenCalledWith(expect.objectContaining({ html: expect.stringContaining('Chrome/120') }));
+    expect(emailService.send).toHaveBeenCalledWith(expect.objectContaining({ html: expect.not.stringContaining('198.51.100.66') }));
     // Pedido do usuário (01/12/2026) — marca BsDelivery no e-mail, nunca "mobbs".
     const [{ html }] = (emailService.send as jest.Mock).mock.calls[0] as [{ html: string }];
     expect(html).toContain('retaguarda do BsDelivery');

@@ -28,6 +28,8 @@ import { SupportAccessController } from './modules/support-access/presentation/s
 import { RestaurantMongooseRepository } from './modules/restaurants/infra/repositories/restaurant.mongoose.repository';
 import { RestaurantsController } from './modules/restaurants/presentation/restaurants.controller';
 import { RestaurantSignupController } from './modules/restaurants/presentation/restaurant-signup.controller';
+import { SignupAbuseGuard } from './modules/restaurants/domain/services/signup-abuse-guard';
+import { PlatformSimilarSignupsController } from './modules/platform/presentation/platform-similar-signups.controller';
 import { PlatformWhatsAppSignupWelcomeNotifier } from './modules/restaurants/infra/services/platform-whatsapp-signup-welcome.notifier';
 import { OnboardingChecklistController } from './modules/restaurants/presentation/onboarding-checklist.controller';
 import { RestaurantOperatorMongooseRepository } from './modules/restaurant-operators/infra/repositories/restaurant-operator.mongoose.repository';
@@ -35,6 +37,7 @@ import { migrateOperatorRolesToDono } from './modules/restaurant-operators/infra
 import { deactivateDuplicateActiveOperators } from './modules/restaurant-operators/infra/migrations/deactivate-duplicate-active-operators';
 import { backfillManualBestSellers } from './modules/catalog/infra/migrations/backfill-manual-best-sellers';
 import { backfillStockTracking } from './modules/catalog/infra/migrations/backfill-stock-tracking';
+import { backfillStandaloneCustomerCreator } from './modules/customers/infra/migrations/backfill-standalone-customer-creator';
 import { ReferralMongooseRepository } from './modules/referrals/infra/repositories/referral.mongoose.repository';
 import { ReferralCodeMongooseRepository } from './modules/referrals/infra/repositories/referral-code.mongoose.repository';
 import { CustomerPixKeyMongooseRepository } from './modules/referrals/infra/repositories/customer-pix-key.mongoose.repository';
@@ -47,6 +50,12 @@ import { ResellerCommissionMongooseRepository } from './modules/resellers/infra/
 import { ResellerCommissionService } from './modules/resellers/domain/services/reseller-commission.service';
 import { ResellerCommissionObligationObserver } from './modules/resellers/infra/services/reseller-commission-obligation-observer';
 import { ResellerController } from './modules/resellers/presentation/reseller.controller';
+// specs/0361 REQ-17/REQ-23 — indicação aguardando e convite de vínculo do revendedor.
+import { ResellerInviteController } from './modules/resellers/presentation/reseller-invite.controller';
+import { ResellerLinkInviteMongooseRepository } from './modules/resellers/infra/repositories/reseller-link-invite.mongoose.repository';
+import { ReferralQualificationService } from './modules/referrals/domain/services/referral-qualification.service';
+import { ReferredRestaurantActivitySource } from './modules/referrals/infra/services/referred-restaurant-activity.source';
+import { migrateLegacyPendingReferrals } from './modules/referrals/infra/migrations/migrate-legacy-pending-referrals';
 import { ResellerSupportAgreementMongooseRepository } from './modules/resellers/infra/repositories/reseller-support-agreement.mongoose.repository';
 import { ResellerProgramSettingsMongooseRepository } from './modules/resellers/infra/repositories/reseller-program-settings.mongoose.repository';
 import { ResellerAuditEventMongooseRepository } from './modules/resellers/infra/repositories/reseller-audit-event.mongoose.repository';
@@ -408,6 +417,9 @@ const restaurantOperatorMiddlewareWithoutBillingGuard = buildRestaurantOperatorM
 const billingPayerRepository = new BillingPayerMongooseRepository();
 const billingSettingsVersionRepository = new BillingSettingsVersionMongooseRepository();
 const obligationRepository = new SubscriptionObligationMongooseRepository();
+// specs/0361 REQ-17 — situação da loja indicada (mensalidade, pedidos entregues) e conferência periódica.
+const referredRestaurantActivitySource = new ReferredRestaurantActivitySource(restaurantRepository, obligationRepository, restaurantOperatorRepository);
+const referralQualificationService = new ReferralQualificationService(new ReferralMongooseRepository(), referredRestaurantActivitySource);
 const subscriptionEventRepository = new SubscriptionEventMongooseRepository();
 const annualSubscriptionRepository = new AnnualSubscriptionMongooseRepository();
 const pixAvailabilityExceptionRepository = new PixAvailabilityExceptionMongooseRepository();
@@ -682,6 +694,8 @@ server
       resellerRepository,
       resellerClientRepository,
       new PlatformWhatsAppSignupWelcomeNotifier(platformWhatsAppConnectionService),
+      // specs/0361 REQ-6/REQ-7 — limite por IP, um WhatsApp por loja e "o número tem WhatsApp?".
+      new SignupAbuseGuard(restaurantRepository, platformWhatsAppConnectionService),
     ),
     new OnboardingChecklistController(
       restaurantRepository,
@@ -796,6 +810,12 @@ server
     // qualquer restaurante, as mesmas credenciais de integração que hoje só o dono edita
     // (reaproveita os mesmos repositórios de `IFoodOnboardingController`/`FiscalConfigController`/
     // `UberDeliveryConfigController`/etc., ver docstring do controller).
+    // specs/0361 REQ-9 — aviso "Cadastros parecidos" (lojas das últimas 24 h com IP, WhatsApp, domínio ou navegador iguais).
+    new PlatformSimilarSignupsController(
+      restaurantRepository,
+      restaurantOperatorRepository,
+      buildPlatformAdminMiddleware(parsePlatformAdminEmails(process.env.PLATFORM_ADMIN_EMAILS)),
+    ),
     new PlatformRestaurantIntegrationsController(
       restaurantRepository,
       fiscalConfigRepository,
@@ -861,6 +881,8 @@ server
       subscriptionEventRepository,
       platformBillingCycleService,
       webhookToken: environment.platformBilling.webhookToken ?? '',
+      // specs/0361 REQ-16 — confere o pagamento no Asaas antes de marcar paga/estornada.
+      asaasClient: platformAsaasClient,
       observers: [resellerCommissionObligationObserver],
       reconciliationService,
     }),
@@ -943,6 +965,7 @@ server
       restaurantRepository,
       customerPixKeyRepository,
       buildPlatformAdminMiddleware(parsePlatformAdminEmails(process.env.PLATFORM_ADMIN_EMAILS)),
+      referredRestaurantActivitySource,
     ),
     // specs/0090-integracao-ifood REQ-9 — cadastro das credenciais da integração.
     new IFoodOnboardingController(restaurantRepository, restaurantOperatorMiddleware),
@@ -1019,6 +1042,15 @@ server
       resellerSupportAgreementRepository,
       resellerSupportService,
     ),
+    // specs/0361 REQ-23 — convite de vínculo loja ↔ revendedor (aceite só do Dono).
+    new ResellerInviteController(
+      resellerRepository,
+      resellerProspectRepository,
+      resellerClientRepository,
+      new ResellerLinkInviteMongooseRepository(),
+      resellerMiddleware,
+      restaurantOperatorMiddleware,
+    ),
     new PlatformResellersController(
       resellerRepository,
       resellerProspectRepository,
@@ -1036,6 +1068,18 @@ server
     migrateOperatorRolesToDono,
     backfillManualBestSellers,
     backfillStockTracking,
+    // specs/0361 REQ-13 — avulsos antigos (totem/PDV/marketplace) ganham a loja do 1º pedido como dona.
+    async () => {
+      const count = await backfillStandaloneCustomerCreator();
+      // eslint-disable-next-line no-console
+      if (count > 0) console.log(`[customers] ${count} cliente(s) avulso(s) ligado(s) à loja do 1º pedido (spec 0361)`);
+    },
+    // specs/0361 REQ-17 — indicações `pendente` antigas voltam a `aguardando` e passam pela regra nova.
+    async () => {
+      const count = await migrateLegacyPendingReferrals();
+      // eslint-disable-next-line no-console
+      if (count > 0) console.log(`[referrals] ${count} indicação(ões) pendente(s) voltaram a aguardando (spec 0361)`);
+    },
     // specs/0175-cobranca-assinatura-asaas REQ-34.
     () => activatePlatformBilling({ activationRepository: platformBillingActivationRepository, settingsVersionRepository: billingSettingsVersionRepository, billingSettingsRepository }),
   ])
@@ -1048,6 +1092,20 @@ server
   // nunca atrasa nem derruba a inicialização do servidor; erro só logado, nunca propagado). A
   // migração acima já rodou antes deste `.then()` (está dentro de `bootstrap`), garantindo que
   // `PlatformBillingActivation`/a versão 1 das configurações já existem quando o ciclo rodar.
+  // specs/0362 T003 — bloqueios manuais antigos (gravados em `billing.status`) viram `manualBlock` ANTES do primeiro
+  // recálculo, senão ele os apagaria. Erro só logado: nunca impede o ciclo nem o boot.
+  .then(() =>
+    platformBillingCycleService
+      .migrateLegacyManualBlocks(new Date())
+      .then((ids) => {
+        // eslint-disable-next-line no-console
+        if (ids.length > 0) console.log(`[platform-billing] bloqueio manual migrado (spec 0362): ${ids.join(', ')}`);
+      })
+      .catch((error) => {
+        // eslint-disable-next-line no-console
+        console.error('[platform-billing] erro ao migrar bloqueios manuais (spec 0362):', error);
+      }),
+  )
   .then(() =>
     platformBillingCycleService.runCycle(new Date()).catch((error) => {
       // eslint-disable-next-line no-console
@@ -1072,6 +1130,14 @@ server
   // do MESMO worker ainda não terminou, nos três `setInterval` abaixo (billing/Instagram/iFood).
   .then(() => {
     startPeriodicWorker('platform-billing', 5 * 60_000, () => platformBillingCycleService.runCycle(new Date()));
+  })
+  // specs/0361 REQ-17 — indicação `aguardando` vira "a pagar" quando a loja cumpre a regra. Mesmo ritmo do ciclo de
+  // cobrança (5 min), worker próprio e leve; a primeira conferência logo depois do boot (e da migração acima).
+  .then(() => {
+    referralQualificationService.run().catch((error) => console.error('[referral-qualification] erro inesperado:', error));
+    startPeriodicWorker('referral-qualification', 5 * 60_000, async () => {
+      await referralQualificationService.run();
+    });
   })
   // Pedido explícito do usuário (follow-up) — automação de postagens no Instagram precisa de
   // execução autônoma de verdade pra cumprir o que promete ("agendadas"): diferente do ciclo de

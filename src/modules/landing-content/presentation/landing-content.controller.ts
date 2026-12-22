@@ -6,6 +6,7 @@ import { NotFoundError, TooManyRequestsError } from 'restify-errors';
 import { environment } from '../../../shared/config/environment';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
 import { parseBody } from '../../../shared/http/validate';
+import { getClientIp } from '../../../shared/http/client-ip';
 import { BaseRouter } from '../../../shared/router/base.router';
 import { s3Client } from '../../../shared/storage/s3-client';
 import type { ILandingContentRepository, ILandingTestimonialRepository, LandingContent } from '../domain/landing-content';
@@ -119,9 +120,8 @@ export class LandingContentController extends BaseRouter {
 
   // Em memória: suficiente contra envio em massa por um mesmo IP; a moderação cobre o resto.
   private assertWithinRateLimit(req: Request): void {
-    const forwarded = req.headers['x-forwarded-for'];
-    const first = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(',')[0]?.trim();
-    const ip = first || req.socket?.remoteAddress || 'unknown';
+    // specs/0361 REQ-10 — IP real (CF-Connecting-IP/X-Real-IP), nunca o X-Forwarded-For forjável.
+    const ip = getClientIp(req);
     const now = Date.now();
     const recent = (this.submissions.get(ip) ?? []).filter((time) => now - time < HOUR_MS);
     if (recent.length >= SUBMISSIONS_PER_HOUR) {

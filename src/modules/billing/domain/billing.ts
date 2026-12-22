@@ -81,6 +81,22 @@ export function isBillingBlocked(billing: IRestaurantBilling | undefined): boole
   return billing?.status === 'blocked';
 }
 
+/** specs/0362 REQ-2 — por que a loja está bloqueada: `manual` (plataforma, `manualBlock`) tem
+ * prioridade sobre `billing` (dívida, `billing.status`), porque pagar não libera o bloqueio manual. */
+export type RestaurantBlockReason = 'manual' | 'billing';
+
+export function restaurantBlockReason(restaurant: { billing?: IRestaurantBilling; manualBlock?: unknown }): RestaurantBlockReason | null {
+  if (restaurant.manualBlock) return 'manual';
+  if (isBillingBlocked(restaurant.billing)) return 'billing';
+  return null;
+}
+
+/** specs/0362 REQ-2 — loja bloqueada por qualquer motivo (manual OU dívida). Use no lugar de
+ * `isBillingBlocked` em todo ponto que barra acesso (retaguarda, app, totem, cardápio de mesa). */
+export function isRestaurantBlocked(restaurant: { billing?: IRestaurantBilling; manualBlock?: unknown }): boolean {
+  return restaurantBlockReason(restaurant) !== null;
+}
+
 /** Mês de referência `YYYY-MM` no fuso de Brasília (UTC-3, sem horário de verão desde 2019). */
 export function monthKeyOf(now: Date): string {
   const local = new Date(now.getTime() - 3 * 60 * 60 * 1000);

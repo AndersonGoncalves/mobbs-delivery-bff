@@ -39,6 +39,31 @@ describe('firebaseAuthMiddleware', () => {
 
     await firebaseAuthMiddleware(req);
 
-    expect(req.user).toEqual({ uid: 'uid-123', email: 'ana@example.com' });
+    expect(req.user).toEqual({ uid: 'uid-123', email: 'ana@example.com', emailVerified: false });
+  });
+
+  it('specs/0361 AC-1: guarda email_verified e o provedor do login; senha sem e-mail confirmado continua autenticada', async () => {
+    const verifyIdToken = jest.fn().mockResolvedValue({
+      uid: 'uid-1', email: 'cliente@example.com', email_verified: false, firebase: { sign_in_provider: 'password' },
+    });
+    (admin.auth as unknown as jest.Mock).mockReturnValue({ verifyIdToken });
+    const req = buildRequest('Bearer token-valido');
+
+    // Rota do cliente do app (só este middleware) segue aceitando a conta: nada muda para o cliente.
+    await expect(firebaseAuthMiddleware(req)).resolves.toBeUndefined();
+
+    expect(req.user).toMatchObject({ uid: 'uid-1', emailVerified: false, signInProvider: 'password' });
+  });
+
+  it('specs/0361: login Google com e-mail confirmado', async () => {
+    const verifyIdToken = jest.fn().mockResolvedValue({
+      uid: 'uid-2', email: 'g@example.com', email_verified: true, firebase: { sign_in_provider: 'google.com' },
+    });
+    (admin.auth as unknown as jest.Mock).mockReturnValue({ verifyIdToken });
+    const req = buildRequest('Bearer token-valido');
+
+    await firebaseAuthMiddleware(req);
+
+    expect(req.user).toMatchObject({ emailVerified: true, signInProvider: 'google.com' });
   });
 });

@@ -162,6 +162,23 @@ const restaurantSchema = new Schema(
       ),
       default: undefined,
     },
+    // specs/0362 REQ-1 — bloqueio manual da plataforma, separado de `billing` (a cobrança nunca grava aqui).
+    manualBlock: {
+      type: new Schema(
+        {
+          blockedAt: { type: Date, required: true },
+          blockedBy: { type: String, required: true },
+          reason: { type: String },
+        },
+        { _id: false },
+      ),
+      default: undefined,
+    },
+    // specs/0361 REQ-7/REQ-9 — IP real e navegador de quem fez o autocadastro (limite por IP e "Cadastros parecidos");
+    // `signupViaReseller`: veio pelo link de revendedor aprovado e não conta no limite por IP.
+    signupIp: { type: String },
+    signupUserAgent: { type: String },
+    signupViaReseller: { type: Boolean },
     banners: { type: [bannerSchema], default: [] },
     // specs/0032-ajustes-diversos-rating-taxa-entrega REQ-2.
     allowCustomerCancelOrder: { type: Boolean, required: true, default: true },
@@ -365,6 +382,8 @@ const restaurantSchema = new Schema(
 );
 
 restaurantSchema.index({ slug: 1 }, { unique: true });
+// specs/0361 REQ-7 — contagem de lojas criadas por IP nas últimas 24 h.
+restaurantSchema.index({ signupIp: 1, createdAt: -1 }, { partialFilterExpression: { signupIp: { $exists: true } } });
 
 // Nome da coleção explícito (singular, camelCase, docs/architecture/patterns.md §16.6.1) — sem o
 // terceiro argumento, o Mongoose pluralizaria sozinho para "restaurants", quebrando a convenção

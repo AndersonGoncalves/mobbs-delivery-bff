@@ -30,11 +30,6 @@ export class ResellerClientMongooseRepository implements IResellerClientReposito
     return doc ? toEntity(doc) : null;
   }
 
-  async listClaimedRestaurantIds(): Promise<Set<string>> {
-    const docs = await ResellerClientModel.find().select('restaurantId').lean<{ restaurantId: string }[]>();
-    return new Set(docs.map((doc) => doc.restaurantId));
-  }
-
   async countByReseller(resellerId: string): Promise<number> {
     return ResellerClientModel.countDocuments({ resellerId });
   }

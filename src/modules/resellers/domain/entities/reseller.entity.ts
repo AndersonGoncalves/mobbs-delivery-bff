@@ -26,6 +26,23 @@ export interface IReseller {
   /** specs/0309 REQ-2 — aceite do aditivo "Revendedor com suporte" (data e versão do texto). */
   supportAddendumAcceptedAt?: Date;
   supportAddendumVersion?: string;
+  /** specs/0361 REQ-1 — uid da conta Firebase que fez o cadastro (`POST /reseller/signup`). Essa conta entra na própria
+   * revenda mesmo com senha e e-mail ainda não confirmado; qualquer outra conta com o mesmo e-mail precisa confirmá-lo. */
+  signupUid?: string;
+  /** specs/0361 REQ-19 — autocadastro nasce `pendente` até o admin aprovar em Plataforma → Revendedores. Ausente =
+   * `aprovado` (revendedores que já existiam antes desta spec e os criados pelo próprio admin). */
+  approvalStatus?: ResellerApprovalStatus;
+  approvalDecidedAt?: Date;
+  /** E-mail do admin que aprovou ou recusou. */
+  approvalDecidedBy?: string;
+}
+
+/** specs/0361 REQ-19. */
+export type ResellerApprovalStatus = 'pendente' | 'aprovado' | 'recusado';
+
+/** specs/0361 REQ-19 — sem o campo (cadastro antigo ou feito pelo admin) = aprovado. */
+export function resellerApprovalStatus(reseller: Pick<IReseller, 'approvalStatus'>): ResellerApprovalStatus {
+  return reseller.approvalStatus ?? 'aprovado';
 }
 
 /** specs/0309 REQ-1. */

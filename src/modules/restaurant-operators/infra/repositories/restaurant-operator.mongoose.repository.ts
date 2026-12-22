@@ -16,6 +16,7 @@ interface RestaurantOperatorLeanDocument {
   lastLocation?: { lat: number; lng: number; updatedAt: Date };
   lastAdminActionByEmail?: string;
   lastAdminActionAt?: Date;
+  createdByUid?: string;
 }
 
 function toEntity(doc: RestaurantOperatorLeanDocument): IRestaurantOperator {
@@ -37,6 +38,7 @@ function toEntity(doc: RestaurantOperatorLeanDocument): IRestaurantOperator {
     lastLocation: doc.lastLocation,
     lastAdminActionByEmail: doc.lastAdminActionByEmail,
     lastAdminActionAt: doc.lastAdminActionAt,
+    ...(doc.createdByUid ? { createdByUid: doc.createdByUid } : {}),
   };
 }
 
@@ -82,8 +84,9 @@ export class RestaurantOperatorMongooseRepository implements IRestaurantOperator
     name: string,
     whatsapp?: string,
     photoUrl?: string,
+    createdByUid?: string,
   ): Promise<IRestaurantOperator> {
-    const doc = await RestaurantOperatorModel.create({ restaurantId, email, role, name, whatsapp, photoUrl });
+    const doc = await RestaurantOperatorModel.create({ restaurantId, email, role, name, whatsapp, photoUrl, ...(createdByUid ? { createdByUid } : {}) });
     return toEntity(doc.toObject());
   }
 
@@ -99,6 +102,12 @@ export class RestaurantOperatorMongooseRepository implements IRestaurantOperator
   async findManyByIds(ids: string[]): Promise<IRestaurantOperator[]> {
     if (ids.length === 0) return [];
     const docs = await RestaurantOperatorModel.find({ _id: { $in: ids } }).lean<RestaurantOperatorLeanDocument[]>();
+    return docs.map(toEntity);
+  }
+
+  async listOwnersByRestaurantIds(restaurantIds: string[]): Promise<IRestaurantOperator[]> {
+    if (restaurantIds.length === 0) return [];
+    const docs = await RestaurantOperatorModel.find({ restaurantId: { $in: restaurantIds }, role: 'dono' }).lean<RestaurantOperatorLeanDocument[]>();
     return docs.map(toEntity);
   }
 

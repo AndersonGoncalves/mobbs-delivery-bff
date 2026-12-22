@@ -13,12 +13,17 @@ import { IAddressRepository } from '../../customers/domain/repositories/address.
 import { ICustomerRepository } from '../../customers/domain/repositories/customer.repository.interface';
 import { saveAddressSchema } from '../../customers/presentation/customers.schemas';
 import { ICustomerSummaryRepository } from '../domain/repositories/customer-summary.repository.interface';
-import { isLinkedToRestaurant } from '../../customers/domain/customer-restaurant-link';
+import {
+  canSeeCustomerData,
+  customerNameForRestaurant,
+  hasOrderPlacedByCustomer,
+  isLinkedToRestaurant,
+} from '../../customers/domain/customer-restaurant-link';
 import {
   canRestaurantEditNameAndPhone,
   canRestaurantEditDocument,
   canRestaurantEditEmail,
-  isCreatedByRestaurant,
+  ownsCustomerRecord,
   isTechnicalEmail,
   technicalEmailFor,
   visibleEmail,
@@ -86,16 +91,24 @@ export class CustomersSummaryController extends BaseRouter {
       async (req: Request, res: Response) => {
         const { name, phone, document, email, address } = parseBody(createCustomerByRestaurantSchema, req.body);
         const normalizedPhone = normalizePhoneNumber(phone);
+        const existing = await this.customerRepository.findByPhone(normalizedPhone);
+        const existingHasOrdersHere = !!existing && (await this.hasOrdersHere(existing.id, req.restaurantId!));
         // specs/0229 REQ-6 (opção A) — telefone de cliente que já existe e que este restaurante não
         // criou nem atendeu: só vincula, sem incluir endereço (a lista é do cliente). Recusa ANTES de
         // gravar qualquer coisa, para o operador cadastrar sem o endereço.
-        if (address) {
-          const existing = await this.customerRepository.findByPhone(normalizedPhone);
-          if (existing && !(await this.canManageCustomer(existing, req.restaurantId!))) {
-            throw new ConflictError(
-              'Este telefone já é de um cliente cadastrado na plataforma — cadastre sem o endereço; só o cliente inclui endereços na lista dele até fazer um pedido aqui.',
-            );
-          }
+        if (address && existing && !(ownsCustomerRecord(existing, req.restaurantId!) || existingHasOrdersHere)) {
+          throw new ConflictError(
+            'Este telefone já é de um cliente cadastrado na plataforma — cadastre sem o endereço; só o cliente inclui endereços na lista dele até fazer um pedido aqui.',
+          );
+        }
+        // specs/0361 REQ-13/AC-10 — cliente que não é desta loja (outra loja criou, ou é do app, e
+        // nunca pediu aqui): só cria o vínculo, guardando o nome digitado, e responde só com o que a
+        // própria loja enviou. Nome, CPF e e-mail do cadastro nunca saem daqui, e a loja não grava
+        // CPF/e-mail num cadastro que não é dela.
+        if (existing && !canSeeCustomerData(existing, req.restaurantId!, existingHasOrdersHere)) {
+          const linked = await this.customerRepository.createByRestaurant(req.restaurantId!, name, normalizedPhone);
+          res.json(201, { customerId: linked.id, name, phone: normalizedPhone, document, email });
+          return;
         }
         let customer = await this.customerRepository.createByRestaurant(req.restaurantId!, name, normalizedPhone);
         // specs/0229 REQ-3 — telefone pode ser de um cliente que já existe (o cadastro é único na
@@ -125,13 +138,13 @@ export class CustomersSummaryController extends BaseRouter {
     // `upsertProfile` nunca cria de novo aqui — `ensureCustomerBelongsToRestaurant` já garantiu
     // que o documento existe e pertence a este restaurante antes de chegar aqui.
     application.put('/restaurants/me/customers-summary/:customerId', ...writeAccess, async (req: Request, res: Response) => {
-      const { customer: existing, hasOrdersHere } = await this.ensureCanManageCustomer(req.params.customerId, req.restaurantId!);
+      const { customer: existing } = await this.ensureCanManageCustomer(req.params.customerId, req.restaurantId!);
       const { name, phone, document, email } = parseBody(updateCustomerByRestaurantSchema, req.body);
       // specs/0229 REQ-6 (opção A) — nome/telefone só de quem criou o cadastro (ou cliente avulso já
       // atendido aqui); mandar o mesmo valor que já está gravado não conta como troca.
       const nameChanged = name !== undefined && name !== existing.name;
       const phoneChanged = phone !== undefined && normalizePhoneNumber(phone) !== existing.phone;
-      if ((nameChanged || phoneChanged) && !canRestaurantEditNameAndPhone(existing, req.restaurantId!, hasOrdersHere)) {
+      if ((nameChanged || phoneChanged) && !canRestaurantEditNameAndPhone(existing, req.restaurantId!)) {
         throw new ConflictError('Nome e telefone foram informados pelo cliente no app — só ele pode alterar.');
       }
       // specs/0229 REQ-4 — CPF/e-mail informados pelo próprio cliente no app não são do restaurante.
@@ -169,15 +182,17 @@ export class CustomersSummaryController extends BaseRouter {
       const customer = await this.customerRepository.findById(req.params.customerId);
       if (!customer) throw new NotFoundError('Cliente não encontrado');
       const hasOrdersHere = await this.hasOrdersHere(customer.id, req.restaurantId!);
-      const canManage = isCreatedByRestaurant(customer, req.restaurantId!) || hasOrdersHere;
+      const canManage = ownsCustomerRecord(customer, req.restaurantId!) || hasOrdersHere;
       if (!canManage && !isLinkedToRestaurant(customer, req.restaurantId!)) throw new NotFoundError('Cliente não encontrado');
+      // specs/0361 REQ-13 — só vinculado: o nome que a loja digitou, sem CPF nem e-mail do cadastro.
+      const seesData = canSeeCustomerData(customer, req.restaurantId!, hasOrdersHere);
       res.json(200, {
         customerId: customer.id,
-        name: customer.name,
+        name: customerNameForRestaurant(customer, req.restaurantId!, hasOrdersHere),
         phone: customer.phone,
-        document: customer.document,
-        email: visibleEmail(customer),
-        canEditNameAndPhone: canManage && canRestaurantEditNameAndPhone(customer, req.restaurantId!, hasOrdersHere),
+        document: seesData ? customer.document : undefined,
+        email: seesData ? visibleEmail(customer) : undefined,
+        canEditNameAndPhone: canManage && canRestaurantEditNameAndPhone(customer, req.restaurantId!),
         canEditDocument: canManage && canRestaurantEditDocument(customer, req.restaurantId!),
         canEditEmail: canManage && canRestaurantEditEmail(customer, req.restaurantId!),
       });
@@ -242,10 +257,11 @@ export class CustomersSummaryController extends BaseRouter {
         // pedido; antes o endereço cadastrado junto com o cliente não aparecia. Cliente só vinculado
         // continua exigindo pedido aqui.
         const customer = await this.customerRepository.findById(req.params.customerId);
-        const createdHere = !!customer && isCreatedByRestaurant(customer, req.restaurantId!);
+        const createdHere = !!customer && ownsCustomerRecord(customer, req.restaurantId!);
         if (!createdHere) {
+          // specs/0361 REQ-13 — só pedido feito pelo próprio cliente libera os endereços (venda lançada pela loja não).
           const orders = await this.orderRepository.findManyByCustomerAndRestaurant(req.params.customerId, req.restaurantId!);
-          if (orders.length === 0) {
+          if (!hasOrderPlacedByCustomer(orders)) {
             res.json(200, []);
             return;
           }
@@ -331,16 +347,13 @@ export class CustomersSummaryController extends BaseRouter {
     const customer = await this.customerRepository.findById(customerId);
     if (!customer) throw new NotFoundError('Cliente não encontrado');
     const hasOrdersHere = await this.hasOrdersHere(customerId, restaurantId);
-    if (!isCreatedByRestaurant(customer, restaurantId) && !hasOrdersHere) throw new NotFoundError('Cliente não encontrado');
+    if (!ownsCustomerRecord(customer, restaurantId) && !hasOrdersHere) throw new NotFoundError('Cliente não encontrado');
     return { customer, hasOrdersHere };
   }
 
-  private async canManageCustomer(customer: ICustomer, restaurantId: string): Promise<boolean> {
-    return isCreatedByRestaurant(customer, restaurantId) || (await this.hasOrdersHere(customer.id, restaurantId));
-  }
-
+  /** specs/0361 REQ-13 — só pedido feito pelo próprio cliente (app); venda lançada pela loja/marketplace não conta. */
   private async hasOrdersHere(customerId: string, restaurantId: string): Promise<boolean> {
-    return (await this.orderRepository.findManyByCustomerAndRestaurant(customerId, restaurantId)).length > 0;
+    return hasOrderPlacedByCustomer(await this.orderRepository.findManyByCustomerAndRestaurant(customerId, restaurantId));
   }
 
   private async findCustomerAddress(addressId: string, customerId: string): Promise<IAddress> {

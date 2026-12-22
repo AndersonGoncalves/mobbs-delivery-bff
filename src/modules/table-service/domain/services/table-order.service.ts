@@ -215,7 +215,7 @@ export class TableOrderService {
     });
 
     if (table && !(await this.tableRepository.claimForOrder(table.id, restaurantId, order.id))) {
-      await this.orderRepository.updateStatus(order.id, 'cancelado', restaurantId, 'Mesa ocupada por outra abertura concorrente');
+      await this.orderRepository.transitionStatus(order.id, order.status, 'cancelado', restaurantId, 'Mesa ocupada por outra abertura concorrente');
       throw new ConflictError('Esta mesa já está ocupada');
     }
     return order;
@@ -542,7 +542,9 @@ export class TableOrderService {
    */
   async cancelOrder(restaurantId: string, orderId: string, reason: string, operatorId: string) {
     const order = await this.findOpenOrder(restaurantId, orderId);
-    const updated = await this.orderRepository.updateStatus(order.id, 'cancelado', operatorId, reason);
+    // specs/0361 REQ-14 — atômico: cancelar a mesma mesa duas vezes ao mesmo tempo não estorna duas vezes.
+    const updated = await this.orderRepository.transitionStatus(order.id, order.status, 'cancelado', operatorId, reason);
+    if (!updated) throw new ConflictError('O pedido mudou de situação. Atualize a tela.');
     if (order.items.some((item) => (item.stockReservations?.length ?? 0) > 0)) {
       await this.stockReservationService.releaseOrderReservations(restaurantId, order.id, order.items);
     }
@@ -612,7 +614,7 @@ export class TableOrderService {
       tableClosedAt: new Date().toISOString(),
       tableMergedIntoOrderId: target.id,
     });
-    await this.orderRepository.updateStatus(source.id, 'cancelado', restaurantId, `Unido ao pedido ${target.orderNumber}`);
+    await this.orderRepository.transitionStatus(source.id, source.status, 'cancelado', restaurantId, `Unido ao pedido ${target.orderNumber}`);
     await this.tableRepository.releaseFromOrder(source.tableId, restaurantId, source.id);
     return updatedTarget;
   }

@@ -17,12 +17,27 @@ export function isCreatedByRestaurant(customer: ICustomer, restaurantId: string)
 }
 
 /**
- * specs/0229 REQ-6 (opção A, decisão do usuário 27/11/2026) — nome e telefone: só o restaurante que
- * CRIOU o cadastro, ou, no cliente avulso sem conta no app (`totem_…`: totem, iFood, 99Food, Keeta,
- * PDV), quem já o atendeu. Cliente do app: só ele, pelo app.
+ * specs/0361 REQ-13 — cliente avulso sem conta no app (`totem_…`: totem, iFood, 99Food, Keeta, Rappi,
+ * PDV) criado no atendimento desta loja (`createdByRestaurantId`, gravado na criação e preenchido nos
+ * antigos por `backfillStandaloneCustomerCreator`). Antes valia "quem já o atendeu", e uma venda no
+ * PDV com o telefone dele dava a outra loja o direito de ver e editar o cadastro.
  */
-export function canRestaurantEditNameAndPhone(customer: ICustomer, restaurantId: string, hasOrdersHere: boolean): boolean {
-  return isCreatedByRestaurant(customer, restaurantId) || (customer.id.startsWith('totem_') && hasOrdersHere);
+export function isStandaloneCreatedByRestaurant(customer: ICustomer, restaurantId: string): boolean {
+  return customer.id.startsWith('totem_') && customer.createdByRestaurantId === restaurantId;
+}
+
+/** Cadastro que é desta loja: criado em "Novo cliente" ou avulso criado no atendimento dela. */
+export function ownsCustomerRecord(customer: ICustomer, restaurantId: string): boolean {
+  return isCreatedByRestaurant(customer, restaurantId) || isStandaloneCreatedByRestaurant(customer, restaurantId);
+}
+
+/**
+ * specs/0229 REQ-6 (opção A, decisão do usuário 27/11/2026) — nome e telefone: só o restaurante que
+ * CRIOU o cadastro (em "Novo cliente" ou, no avulso sem conta no app, no atendimento — specs/0361
+ * REQ-13). Cliente do app: só ele, pelo app.
+ */
+export function canRestaurantEditNameAndPhone(customer: ICustomer, restaurantId: string): boolean {
+  return ownsCustomerRecord(customer, restaurantId);
 }
 
 export function canRestaurantEditDocument(customer: ICustomer, restaurantId: string): boolean {

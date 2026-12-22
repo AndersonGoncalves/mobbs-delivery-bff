@@ -142,7 +142,7 @@ export class IFoodPollingWorker {
         if (event.code === PLACED_EVENT_CODE && !(await this.orderRepository.findById(event.orderId))) {
           const ifoodOrder = await this.ifoodClient.getOrderDetails(accessToken, event.orderId);
           const phone = typeof ifoodOrder.customer.phone === 'string' ? ifoodOrder.customer.phone : ifoodOrder.customer.phone?.number;
-          const customer = await this.customerRepository.createStandalone(ifoodOrder.customer.name, phone);
+          const customer = await this.customerRepository.createStandalone(ifoodOrder.customer.name, phone, restaurantId);
           const input = mapIFoodOrderToNewOrderInput(ifoodOrder, restaurantId, customer.id);
           await this.orderRepository.create(input);
         } else {

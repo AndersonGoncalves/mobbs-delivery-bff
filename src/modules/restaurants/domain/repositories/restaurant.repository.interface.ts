@@ -1,4 +1,4 @@
-import { DeliveryFeeMode, IBusinessHours, IFoodSyncStatus, IIntegrationHealth, IntegrationHealthKey, IRestaurant, IRestaurantBilling, IRestaurantOpeningConfirmation } from '../entities/restaurant.entity';
+import { DeliveryFeeMode, IBusinessHours, IFoodSyncStatus, IIntegrationHealth, IntegrationHealthKey, IRestaurant, IRestaurantBilling, IRestaurantManualBlock, IRestaurantOpeningConfirmation, IRestaurantSignupInfo } from '../entities/restaurant.entity';
 
 /** specs/0249 S12 — passos de abertura de uma loja do autocadastro. */
 export type OpeningConfirmationStep = 'address' | 'businessHours';
@@ -129,7 +129,17 @@ export interface IRestaurantRepository {
     /** specs/0249 S12 — autocadastro nasce fechado, com os passos de abertura pendentes. */
     isActive?: boolean;
     openingConfirmation?: IRestaurantOpeningConfirmation;
+    /** specs/0361 REQ-7/REQ-9 — só o autocadastro grava. */
+    signupIp?: string;
+    signupUserAgent?: string;
+    signupViaReseller?: boolean;
   }): Promise<IRestaurant>;
+  /** specs/0361 REQ-7 — lojas do autocadastro criadas por este IP desde `since`, fora as do link de revendedor. */
+  countSignupsByIpSince(ip: string, since: Date): Promise<number>;
+  /** specs/0361 REQ-7 — lojas cujo `phone` é exatamente um dos números informados (quem chama gera as variantes). */
+  findByPhones(phones: string[]): Promise<IRestaurant[]>;
+  /** specs/0361 REQ-9 — lojas criadas desde `since`, com os dados do autocadastro, para "Cadastros parecidos". */
+  listSignupsSince(since: Date): Promise<IRestaurantSignupInfo[]>;
   findBySlug(slug: string): Promise<IRestaurant | null>;
   /** specs/0226 REQ-A4 — restaurantes vinculados a esta conta Mercado Pago (`user_id` do webhook).
    * specs/0233 REQ-1 — lista: o dono pode vincular mais de uma loja à mesma conta. */
@@ -164,6 +174,8 @@ export interface IRestaurantRepository {
   setActive(id: string, isActive: boolean): Promise<IRestaurant>;
   /** specs/0042 — grava o estado de cobrança inteiro do restaurante (faixa, avisos, status, ciclo). */
   updateBilling(id: string, billing: IRestaurantBilling): Promise<IRestaurant>;
+  /** specs/0362 REQ-3 — grava (`manualBlock`) ou apaga (`null`) o bloqueio manual da plataforma. */
+  setManualBlock(id: string, manualBlock: IRestaurantManualBlock | null): Promise<IRestaurant | null>;
   updateSlug(id: string, slug: string): Promise<IRestaurant>;
 
   /** specs/0013-notificacoes-whatsapp REQ-11/REQ-12 — atualizado pelo `WhatsAppConnectionService`

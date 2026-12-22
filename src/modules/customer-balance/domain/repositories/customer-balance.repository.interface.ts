@@ -27,7 +27,11 @@ export interface ICustomerBalanceRepository {
 
   resetLoyaltyStamp(customerId: string, restaurantId: string): Promise<ICustomerBalance>;
 
-  addTransaction(input: NewCustomerBalanceTransactionInput): Promise<ICustomerBalanceTransaction>;
+  /**
+   * specs/0361 REQ-15 — `null` quando já existe um movimento com o mesmo `(orderId, source)`
+   * (índice único parcial): quem chama trata como "já feito" e não mexe no saldo.
+   */
+  addTransaction(input: NewCustomerBalanceTransactionInput): Promise<ICustomerBalanceTransaction | null>;
 
   /** Mais recente primeiro — REQ-8 (0131)/REQ-6 (0132). */
   getHistory(customerId: string, restaurantId: string): Promise<ICustomerBalanceTransaction[]>;

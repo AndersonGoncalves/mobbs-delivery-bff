@@ -2,6 +2,7 @@ import type { Request } from 'restify';
 import { ForbiddenError } from 'restify-errors';
 
 import { IResellerRepository } from '../../modules/resellers/domain/repositories/reseller.repository.interface';
+import { assertEmailTrustedOrOwner } from './email-verification';
 
 declare module 'restify' {
   interface Request {
@@ -27,6 +28,8 @@ export function buildResellerMiddleware(repository: IResellerRepository) {
     if (!reseller || !reseller.isActive) {
       throw new ForbiddenError('Acesso restrito a revendedores ativos');
     }
+    // specs/0361 REQ-1 — senha com e-mail não confirmado só entra na revenda que a própria conta cadastrou.
+    assertEmailTrustedOrOwner(req.user, reseller.signupUid);
     req.resellerId = reseller.id;
   };
 }

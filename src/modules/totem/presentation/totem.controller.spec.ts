@@ -248,7 +248,7 @@ describe('TotemController (specs/0155-app-totem-autoatendimento)', () => {
 
       await runTotemChain(routes['POST /restaurants/me/totem/orders'], { restaurantId: 'r-1', body }, { json });
 
-      expect(customerRepository.createStandalone).toHaveBeenCalledWith('Cliente Totem', undefined);
+      expect(customerRepository.createStandalone).toHaveBeenCalledWith('Cliente Totem', undefined, 'r-1');
       expect(orderRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           orderType: 'pickup',

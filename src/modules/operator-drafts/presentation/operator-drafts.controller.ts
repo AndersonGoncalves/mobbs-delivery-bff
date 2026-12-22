@@ -1,11 +1,15 @@
 import type { PendingMercadoPagoPixCanceller } from '../../orders/domain/services/pending-mercado-pago-pix-canceller';
-import { isLinkedToRestaurant } from '../../customers/domain/customer-restaurant-link';
+import {
+  canSeeCustomerData,
+  customerNameForRestaurant,
+  hasOrderPlacedByCustomer,
+  isLinkedToRestaurant,
+} from '../../customers/domain/customer-restaurant-link';
 import { randomUUID } from 'crypto';
 import type { Request, Response, Server } from 'restify';
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from 'restify-errors';
 
-import { isBillingBlocked } from '../../billing/domain/billing';
-import { BillingBlockedError } from '../../../shared/http/billing-blocked.error';
+import { assertRestaurantNotBlocked } from '../../../shared/http/billing-blocked.error';
 import { BaseRouter } from '../../../shared/router/base.router';
 import { parseBody } from '../../../shared/http/validate';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
@@ -218,14 +222,25 @@ export class OperatorDraftsController extends BaseRouter {
         res.json(200, { customer: null, addresses: [], blocked });
         return;
       }
-      const addresses = await this.addressRepository.listByCustomer(customer.id);
+      // specs/0361 REQ-13 — só VINCULADO ou só com venda lançada pela loja (sem pedido feito pelo
+      // próprio cliente nem cadastro desta loja): o nome que a loja digitou e nenhum endereço; nome e
+      // endereços do cadastro são de outra loja/do app.
+      const hasOrdersHere = hasOrderPlacedByCustomer(ownOrders);
+      const addresses = canSeeCustomerData(customer, req.restaurantId!, hasOrdersHere)
+        ? await this.addressRepository.listByCustomer(customer.id)
+        : [];
       res.json(200, {
         // T019 (specs/0174) — `allowedPaymentMethods` exposto aqui pela primeira vez: a UI
         // (web/extensão) precisa dele pra pré-filtrar a lista de formas de pagamento mostrada
         // (interseção com `restaurant.acceptedPaymentMethods`), mesma regra já aplicada no
         // servidor em `resolveAllowedPaymentMethods` no finalize — isso é só UX, a validação real
         // continua sendo a do servidor.
-        customer: { id: customer.id, name: customer.name, phone: customer.phone, allowedPaymentMethods: customer.allowedPaymentMethods },
+        customer: {
+          id: customer.id,
+          name: customerNameForRestaurant(customer, req.restaurantId!, hasOrdersHere),
+          phone: customer.phone,
+          allowedPaymentMethods: customer.allowedPaymentMethods,
+        },
         addresses,
         blocked,
       });
@@ -242,7 +257,9 @@ export class OperatorDraftsController extends BaseRouter {
         const ownOrders = await this.orderRepository.findManyByCustomerAndRestaurant(existing.id, req.restaurantId!);
         const hasRelationship = ownOrders.length > 0 || isLinkedToRestaurant(existing, req.restaurantId!);
         if (hasRelationship) {
-          res.json(200, { id: existing.id, name: existing.name, phone: existing.phone, allowedPaymentMethods: existing.allowedPaymentMethods });
+          // specs/0361 REQ-13 — só vinculado: o nome que esta loja digitou antes, nunca o do cadastro.
+          const name = customerNameForRestaurant(existing, req.restaurantId!, hasOrderPlacedByCustomer(ownOrders));
+          res.json(200, { id: existing.id, name, phone: existing.phone, allowedPaymentMethods: existing.allowedPaymentMethods });
           return;
         }
         // Achado crítico de auditoria (31/10/2026) — "findByPhone global permite correlação de
@@ -255,7 +272,8 @@ export class OperatorDraftsController extends BaseRouter {
         res.json(200, { id: linked.id, name: payload.name, phone: linked.phone });
         return;
       }
-      const created = await this.customerRepository.createStandalone(payload.name, normalized);
+      // specs/0361 REQ-13 — o avulso nasce como cadastro desta loja.
+      const created = await this.customerRepository.createStandalone(payload.name, normalized, req.restaurantId!);
       res.json(201, { id: created.id, name: created.name, phone: created.phone });
     });
   }
@@ -325,7 +343,7 @@ export class OperatorDraftsController extends BaseRouter {
 
     const restaurant = await this.restaurantRepository.findById(restaurantId);
     if (!restaurant) throw new NotFoundError('Restaurante não encontrado');
-    if (isBillingBlocked(restaurant.billing)) throw new BillingBlockedError();
+    assertRestaurantNotBlocked(restaurant);
 
     validateDraftForFinalize({
       modality: current.modality,
@@ -416,7 +434,7 @@ export class OperatorDraftsController extends BaseRouter {
 
       // REQ-22 — nunca o operador "virando" cliente: resolve/cria um `Customer` real (balcão usa
       // o mesmo padrão de cliente avulso do totem, specs/0155 REQ-16a) e carimba `operatorId`.
-      const resolvedCustomer = customer ?? (await this.resolveOrCreateCustomer(current.modality, current.customerName, current.customerPhone));
+      const resolvedCustomer = customer ?? (await this.resolveOrCreateCustomer(restaurantId, current.modality, current.customerName, current.customerPhone));
 
       let items = orderItems;
       if (restaurant.stockControlEnabled && this.stockReservationService) {
@@ -591,15 +609,24 @@ export class OperatorDraftsController extends BaseRouter {
     return restaurantAccepted.filter((method) => customerAllowed.includes(method));
   }
 
-  private async resolveOrCreateCustomer(modality: OperatorDraftModality, name?: string, phone?: string) {
+  private async resolveOrCreateCustomer(restaurantId: string, modality: OperatorDraftModality, name?: string, phone?: string) {
     if (modality === 'counter' && !phone) {
       // REQ-13/REQ-22 — balcão sem identificação ainda precisa de um `Customer` (todo `Order`
       // sempre tem um, `order.entity.ts`); mesmo padrão de cliente avulso de balcão (specs/0120).
-      return this.customerRepository.createStandalone('Cliente balcão');
+      return this.customerRepository.createStandalone('Cliente balcão', undefined, restaurantId);
     }
     const normalizedPhone = normalizePhoneNumber(phone!);
     const existing = await this.customerRepository.findByPhone(normalizedPhone);
-    if (existing) return existing;
-    return this.customerRepository.createStandalone(name ?? 'Cliente balcão', normalizedPhone);
+    if (existing) {
+      // specs/0361 REQ-13 — telefone de um cadastro que não é desta loja: a venda usa o mesmo cliente
+      // (cadastro único), mas nada do que a loja digitou sobrescreve nome/CPF/e-mail dele; só cria o
+      // vínculo e guarda o nome digitado (`linkedRestaurantNames`), que é o que a loja passa a ver.
+      const customerOrderedHere = hasOrderPlacedByCustomer(await this.orderRepository.findManyByCustomerAndRestaurant(existing.id, restaurantId));
+      if (name?.trim() && !canSeeCustomerData(existing, restaurantId, customerOrderedHere)) {
+        return this.customerRepository.createByRestaurant(restaurantId, name.trim(), normalizedPhone);
+      }
+      return existing;
+    }
+    return this.customerRepository.createStandalone(name ?? 'Cliente balcão', normalizedPhone, restaurantId);
   }
 }

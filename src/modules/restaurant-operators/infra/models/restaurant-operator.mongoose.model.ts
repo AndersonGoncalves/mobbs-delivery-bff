@@ -37,6 +37,8 @@ const restaurantOperatorSchema = new Schema(
     // controller.ts` nunca grava estes dois campos).
     lastAdminActionByEmail: { type: String },
     lastAdminActionAt: { type: Date },
+    // specs/0361 REQ-1 — conta Firebase que criou a loja no cadastro; ausente em operador convidado.
+    createdByUid: { type: String },
   },
   { _id: false, timestamps: { createdAt: true, updatedAt: false } },
 );

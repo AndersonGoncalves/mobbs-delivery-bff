@@ -138,7 +138,7 @@ describe.each([
     };
     const paymentRepository = { markAsApproved: jest.fn().mockResolvedValue({ status: 'aprovado' } as IPayment) } as unknown as IPaymentRepository;
     const orderRepository = {
-      updateStatus: jest.fn().mockImplementation(async (id: string, status: IOrder['status']) => ({ ...orders[id], status })),
+      transitionStatus: jest.fn().mockImplementation(async (id: string, _from: IOrder['status'], status: IOrder['status']) => ({ ...orders[id], status })),
     } as unknown as IOrderRepository;
     const whatsApp = {
       sendPaymentConfirmedMessage: jest.fn().mockResolvedValue(undefined),

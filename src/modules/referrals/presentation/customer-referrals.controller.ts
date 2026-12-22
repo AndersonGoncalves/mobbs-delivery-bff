@@ -1,6 +1,6 @@
 import type { Request, Response, Server } from 'restify';
 import { z } from 'zod';
-import { BadRequestError } from 'restify-errors';
+import { BadRequestError, ForbiddenError } from 'restify-errors';
 
 import { BaseRouter } from '../../../shared/router/base.router';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
@@ -62,6 +62,9 @@ export class CustomerReferralsController extends BaseRouter {
     });
 
     application.get('/customers/me/referrals', firebaseAuthMiddleware, async (req: Request, res: Response) => {
+      // specs/0361 REQ-17 — visitante anônimo (conta Firebase sem e-mail; o app só entra com Google ou como
+      // visitante) não ganha código: contas anônimas são infinitas e serviriam para se autoindicar.
+      if (!req.user!.email) throw new ForbiddenError('Entre com sua conta Google para indicar restaurantes');
       const customerId = req.user!.uid;
       let code = await this.referralCodeRepository.findByCustomerId(customerId);
       if (!code) {

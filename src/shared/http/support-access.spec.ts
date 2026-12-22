@@ -24,7 +24,7 @@ function setup() {
 }
 
 function request(email: string, restaurantId?: string): Request {
-  return { user: { uid: 'u', email }, headers: restaurantId ? { 'x-restaurant-id': restaurantId } : {} } as unknown as Request;
+  return { user: { uid: 'u', email, signInProvider: 'google.com' }, headers: restaurantId ? { 'x-restaurant-id': restaurantId } : {} } as unknown as Request;
 }
 
 describe('specs/0254 — acesso do suporte', () => {

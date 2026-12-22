@@ -2,8 +2,7 @@ import { randomUUID } from 'crypto';
 import type { Request, Response, Server } from 'restify';
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from 'restify-errors';
 
-import { isBillingBlocked } from '../../billing/domain/billing';
-import { BillingBlockedError } from '../../../shared/http/billing-blocked.error';
+import { assertRestaurantNotBlocked } from '../../../shared/http/billing-blocked.error';
 import { BaseRouter } from '../../../shared/router/base.router';
 import { parseBody } from '../../../shared/http/validate';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
@@ -162,7 +161,7 @@ export class TotemController extends BaseRouter {
       const restaurant = await this.restaurantRepository.findById(req.restaurantId!);
       if (!restaurant) throw new NotFoundError('Restaurante não encontrado');
       if (!restaurant.totemEnabled) throw new ForbiddenError('Totem não está habilitado para este restaurante');
-      if (isBillingBlocked(restaurant.billing)) throw new BillingBlockedError();
+      assertRestaurantNotBlocked(restaurant);
       if (!isRestaurantOpenNow(restaurant)) throw new ConflictError('Restaurante fechado no momento');
       if (!restaurant.orderTypes.includes('pickup')) {
         throw new BadRequestError('Este restaurante não aceita retirada no local');
@@ -194,7 +193,7 @@ export class TotemController extends BaseRouter {
       const initialStatus = resolveInitialOrderStatus(payload.paymentMethod, restaurant);
 
       // REQ-16a (decisão confirmada) — Customer avulso por pedido, sem conta/login.
-      const customer = await this.customerRepository.createStandalone(payload.customerName, payload.customerPhone);
+      const customer = await this.customerRepository.createStandalone(payload.customerName, payload.customerPhone, restaurant.id);
 
       const orderId = randomUUID();
       const items = restaurant.stockControlEnabled

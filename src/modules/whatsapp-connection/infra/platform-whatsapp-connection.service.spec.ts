@@ -73,6 +73,47 @@ describe('PlatformWhatsAppConnectionService (specs/0124-campanha-whatsapp-prospe
   });
 });
 
+// specs/0361 REQ-6 — "o número tem WhatsApp?" no cadastro de loja: nunca lança, nunca envia mensagem.
+describe('PlatformWhatsAppConnectionService.checkNumberOnWhatsApp (specs/0361 REQ-6)', () => {
+  function connectedService(onWhatsApp: jest.Mock) {
+    const service = new PlatformWhatsAppConnectionService();
+    const sendMessage = jest.fn();
+    (service as unknown as { entry: unknown }).entry = { socket: { onWhatsApp, sendMessage }, qr: null, connected: true, everConnected: true };
+    return { service, sendMessage };
+  }
+
+  beforeEach(() => jest.spyOn(console, 'warn').mockImplementation(() => undefined));
+  afterEach(() => jest.restoreAllMocks());
+
+  it('sessão desconectada → indisponivel', async () => {
+    await expect(new PlatformWhatsAppConnectionService().checkNumberOnWhatsApp('85986404604')).resolves.toBe('indisponivel');
+  });
+
+  it('algum candidato (com ou sem o nono dígito) existe → sim, sem enviar mensagem', async () => {
+    const onWhatsApp = jest.fn().mockResolvedValue([{ jid: '558586404604@s.whatsapp.net', exists: true }]);
+    const { service, sendMessage } = connectedService(onWhatsApp);
+
+    await expect(service.checkNumberOnWhatsApp('85986404604')).resolves.toBe('sim');
+    expect(onWhatsApp).toHaveBeenCalledWith('5585986404604@s.whatsapp.net', '558586404604@s.whatsapp.net');
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('nenhum candidato existe → nao', async () => {
+    const { service } = connectedService(jest.fn().mockResolvedValue([]));
+    await expect(service.checkNumberOnWhatsApp('85986404604')).resolves.toBe('nao');
+  });
+
+  it('erro na consulta → indisponivel', async () => {
+    const { service } = connectedService(jest.fn().mockRejectedValue(new Error('timeout do socket')));
+    await expect(service.checkNumberOnWhatsApp('85986404604')).resolves.toBe('indisponivel');
+  });
+
+  it('demora além do teto → indisponivel', async () => {
+    const { service } = connectedService(jest.fn().mockReturnValue(new Promise(() => undefined)));
+    await expect(service.checkNumberOnWhatsApp('85986404604', 20)).resolves.toBe('indisponivel');
+  });
+});
+
 // Achado crítico da auditoria pós-merge (31/10/2026) — "listener do WhatsApp com await fora de
 // try/catch", mesmo achado de `WhatsAppConnectionService`.
 describe('PlatformWhatsAppConnectionService — listener do connection.update', () => {

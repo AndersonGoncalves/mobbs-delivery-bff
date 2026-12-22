@@ -92,7 +92,7 @@ describe('TableServiceController', () => {
       findActiveTableOrder: jest.fn().mockResolvedValue(null),
       findById: jest.fn().mockResolvedValue(null),
       create: jest.fn().mockResolvedValue({}),
-      updateStatus: jest.fn().mockResolvedValue({}),
+      transitionStatus: jest.fn().mockResolvedValue({}),
       updateTableOrder: jest.fn().mockResolvedValue({}),
       addTablePayment: jest.fn().mockResolvedValue({}),
       closeTableOrder: jest.fn().mockResolvedValue({}),
@@ -713,7 +713,7 @@ describe('TableServiceController', () => {
     it('AC-3: cancelar o balcão cancela a cobrança pendente', async () => {
       const pendingPixCanceller = { cancel: jest.fn().mockResolvedValue(undefined) };
       const { routes } = setup({
-        orderRepository: { findById: jest.fn().mockResolvedValue(counterOrder), updateStatus: jest.fn().mockResolvedValue({ ...counterOrder, status: 'cancelado' }) },
+        orderRepository: { findById: jest.fn().mockResolvedValue(counterOrder), transitionStatus: jest.fn().mockResolvedValue({ ...counterOrder, status: 'cancelado' }) },
         pendingPixCanceller,
       });
 
@@ -751,7 +751,7 @@ describe('TableServiceController', () => {
       const { tableRepository, orderRepository, cashRegisterService, routes } = setup({
         orderRepository: {
           findById: jest.fn().mockResolvedValue(order),
-          updateStatus: jest.fn().mockResolvedValue(cancelledOrder),
+          transitionStatus: jest.fn().mockResolvedValue(cancelledOrder),
         },
         cashRegisterService: {},
       });
@@ -763,7 +763,7 @@ describe('TableServiceController', () => {
         { json, send: jest.fn() },
       );
 
-      expect(orderRepository.updateStatus).toHaveBeenCalledWith('o-table', 'cancelado', 'op-dono', 'Mesa esquecida aberta');
+      expect(orderRepository.transitionStatus).toHaveBeenCalledWith('o-table', expect.any(String), 'cancelado', 'op-dono', 'Mesa esquecida aberta');
       expect(tableRepository.releaseFromOrder).toHaveBeenCalledWith('t-1', 'r-1', 'o-table');
       expect(cashRegisterService!.addPartialRefundEntry).not.toHaveBeenCalled();
       expect(json).toHaveBeenCalledWith(200, cancelledOrder);
@@ -780,7 +780,7 @@ describe('TableServiceController', () => {
       const { cashRegisterService, routes } = setup({
         orderRepository: {
           findById: jest.fn().mockResolvedValue(order),
-          updateStatus: jest.fn().mockResolvedValue(cancelledOrder),
+          transitionStatus: jest.fn().mockResolvedValue(cancelledOrder),
         },
         cashRegisterService: {},
       });
@@ -812,7 +812,7 @@ describe('TableServiceController', () => {
           { json: jest.fn(), send: jest.fn() },
         ),
       ).rejects.toMatchObject({ statusCode: 400 });
-      expect(orderRepository.updateStatus).not.toHaveBeenCalled();
+      expect(orderRepository.transitionStatus).not.toHaveBeenCalled();
     });
   });
 

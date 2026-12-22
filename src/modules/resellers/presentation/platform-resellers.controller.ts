@@ -10,7 +10,8 @@ import { IResellerProspectRepository } from '../domain/repositories/reseller-pro
 import { IResellerClientRepository } from '../domain/repositories/reseller-client.repository.interface';
 import { IResellerCommissionRepository } from '../domain/repositories/reseller-commission.repository.interface';
 import { generateUniqueResellerCode } from '../domain/generate-reseller-code';
-import { createResellerSchema, endSupportAgreementSchema, resellerProgramSettingsSchema, setResellerActiveSchema } from './resellers.schemas';
+import { createResellerSchema, endSupportAgreementSchema, resellerApprovalSchema, resellerProgramSettingsSchema, setResellerActiveSchema } from './resellers.schemas';
+import { resellerApprovalStatus } from '../domain/entities/reseller.entity';
 import { buildCommissionsSummary, parseCommissionsFilter } from './build-commissions-summary';
 import type { IResellerSupportAgreementRepository } from '../domain/repositories/reseller-support-agreement.repository.interface';
 import type { IResellerAuditEventRepository } from '../domain/entities/reseller-audit-event.entity';
@@ -49,6 +50,8 @@ export class PlatformResellersController extends BaseRouter {
       const resellers = await this.resellerRepository.listAll();
       const rows = await Promise.all(resellers.map(async (reseller) => ({
         ...reseller,
+        // specs/0361 REQ-19 — ausente = aprovado.
+        approvalStatus: resellerApprovalStatus(reseller),
         prospectsCount: (await this.prospectRepository.listByReseller(reseller.id)).length,
         clientsCount: await this.clientRepository.countByReseller(reseller.id),
       })));
@@ -77,7 +80,7 @@ export class PlatformResellersController extends BaseRouter {
       const restaurants = await Promise.all(clients.map((client) => this.restaurantRepository.findById(client.restaurantId)));
 
       res.json(200, {
-        reseller,
+        reseller: { ...reseller, approvalStatus: resellerApprovalStatus(reseller) },
         // specs/0309 REQ-4 — o que falta para poder ligar o suporte (vazio = habilitado).
         supportIssues: supportEnablementIssues(reseller),
         prospects,
@@ -93,6 +96,16 @@ export class PlatformResellersController extends BaseRouter {
             : { byReseller: false },
         })),
       });
+    });
+
+    // specs/0361 REQ-19 — aprova ou recusa o autocadastro do revendedor.
+    application.patch('/platform/resellers/:id/approval', ...adminAuthenticated, async (req: Request, res: Response) => {
+      const { decision } = parseBody(resellerApprovalSchema, req.body);
+      const updated = await this.resellerRepository.setApproval(
+        req.params.id, decision === 'aprovar' ? 'aprovado' : 'recusado', req.user!.email!, new Date(),
+      );
+      if (!updated) throw new NotFoundError('Revendedor não encontrado');
+      res.json(200, { ...updated, approvalStatus: resellerApprovalStatus(updated) });
     });
 
     // REQ-16.

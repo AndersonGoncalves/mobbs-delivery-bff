@@ -15,12 +15,17 @@ services:
     # (vira um restart isolado via `restart: always`, não um travamento do host inteiro). Ver
     # também o swapfile de 2GB adicionado na instância (fora deste repo, `/etc/fstab`).
     mem_limit: 300m
-    ports: ["3001:3001"]
+    # specs/0361 REQ-12 — só no 127.0.0.1 do servidor: o acesso público é pelo nginx (que fala com
+    # 127.0.0.1:3001). Antes a 3001 ficava aberta para a internet (e o Docker publica por fora do ufw),
+    # o que deixava qualquer um chamar a API sem passar pela Cloudflare e forjar o IP de origem.
+    ports: ["127.0.0.1:3001:3001"]
     environment:
       - DB_URL=mongodb://${MONGO_USER}:${MONGO_PASSWORD}@mongo:27017/mobbs-delivery?authSource=admin
       # specs/0106 — e-mails (separados por vírgula) com acesso ao painel da plataforma (/plataforma).
       - PLATFORM_ADMIN_EMAILS=${PLATFORM_ADMIN_EMAILS}
       - SUPPORT_EMAILS=${SUPPORT_EMAILS}
+      # specs/0361 REQ-8 — domínios de e-mail descartável a mais (separados por vírgula), além da lista fixa do BFF.
+      - DISPOSABLE_EMAIL_DOMAINS_EXTRA=${DISPOSABLE_EMAIL_DOMAINS_EXTRA:-}
       # specs/0023-portabilidade-dados — SMTP para o e-mail de exportação de dados (LGPD). Sem estas
       # variáveis o envio falha em silêncio (só aparece no log) e o cliente recebe a confirmação mesmo assim.
       - SMTP_HOST=${SMTP_HOST}
@@ -137,7 +142,9 @@ services:
     # além do que o container tem margem pra usar.
     command: ["mongod", "--auth", "--bind_ip_all", "--wiredTigerCacheSizeGB", "0.25"]
     mem_limit: 350m
-    ports: ["27017:27017"]
+    # specs/0361 REQ-12 — só no 127.0.0.1 do servidor (o túnel SSH `-L 27018:127.0.0.1:27017` continua
+    # funcionando). Hoje o Security Group já não libera a 27017; isto é a segunda trava.
+    ports: ["127.0.0.1:27017:27017"]
     environment:
       - MONGO_INITDB_ROOT_USERNAME=${MONGO_USER}
       - MONGO_INITDB_ROOT_PASSWORD=${MONGO_PASSWORD}

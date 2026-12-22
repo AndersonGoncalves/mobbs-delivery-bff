@@ -1,7 +1,7 @@
 import { computeRewardBase, hasRewardScope } from '../../customer-balance/domain/reward-scope';
-import { isBillingBlocked } from '../../billing/domain/billing';
+import { isRestaurantBlocked } from '../../billing/domain/billing';
 import { randomUUID } from 'crypto';
-import { BillingBlockedError } from '../../../shared/http/billing-blocked.error';
+import { assertRestaurantNotBlocked } from '../../../shared/http/billing-blocked.error';
 import { resolveNeighborhoodFeeCents } from '../../restaurants/domain/find-delivery-fee-zone';
 import type { Request, Response, Server } from 'restify';
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError, ServiceUnavailableError } from 'restify-errors';
@@ -67,6 +67,7 @@ import type { IPlatformConfigRepository } from '../../platform-config/domain/pla
 import { isValidCellphone } from '../../../shared/utils/is-valid-cellphone';
 import { normalizePhoneNumber } from '../../../shared/utils/normalize-phone-number';
 import { acceptIFoodDisputeSchema, assignOrderMotoboySchema, cancelOrderWithReasonSchema, createOrderSchema, rejectIFoodDisputeSchema, salesSummaryQuerySchema, updateOrderStatusSchema } from './orders.schemas';
+import { customerForOrderView } from '../../customers/domain/customer-restaurant-link';
 
 /** specs/0241 — rótulos para o registro de atividades. */
 const ORDER_STATUS_LABELS: Record<string, string> = {
@@ -210,7 +211,7 @@ export class OrdersController extends BaseRouter {
       const restaurant = await this.restaurantRepository.findById(payload.restaurantId);
       if (!restaurant) throw new NotFoundError('Restaurante não encontrado');
       // specs/0042 REQ-7 — restaurante inadimplente não recebe pedido novo, mesmo chamando a API direto.
-      if (isBillingBlocked(restaurant.billing)) throw new BillingBlockedError();
+      assertRestaurantNotBlocked(restaurant);
 
       // Pedido precisa de nome e WhatsApp válido do cliente: sem WhatsApp o restaurante não recebe a
       // confirmação. O app já bloqueia no checkout, mas nunca confia só no client.
@@ -507,7 +508,10 @@ export class OrdersController extends BaseRouter {
       if (order.status !== 'aguardandoConfirmacao') {
         throw new BadRequestError('Pedido não pode mais ser cancelado');
       }
-      const updated = await this.orderRepository.updateStatus(order.id, 'cancelado', req.user!.uid);
+      // specs/0361 REQ-14 — atômico: só um de vários cancelamentos simultâneos vence; os outros
+      // recebem 409 e não repetem estorno/cashback/estoque/aviso.
+      const updated = await this.orderRepository.transitionStatus(order.id, order.status, 'cancelado', req.user!.uid);
+      if (!updated) throw new ConflictError('O pedido mudou de situação. Atualize a tela.');
       if (order.items.some((item) => (item.stockReservations?.length ?? 0) > 0)) {
         await this.requireStockReservationService().releaseOrderReservations(order.restaurantId, order.id, order.items);
       }
@@ -682,7 +686,12 @@ export class OrdersController extends BaseRouter {
         const orders = await this.orderRepository.findActiveByRestaurant(req.restaurantId!);
         const customerIds = [...new Set(orders.map((order) => order.customerId))];
         const customers = customerIds.length ? await this.customerRepository.findManyByIds(customerIds) : [];
-        const customerNameById = new Map(customers.map((customer) => [customer.id, customer.name as string | undefined]));
+        const customerById = new Map(customers.map((customer) => [customer.id, customer]));
+        // specs/0361 REQ-13 — mesmo nome que a loja vê no quadro de pedidos (`customerForOrderView`).
+        const customerNameById = new Map(orders.flatMap((order) => {
+          const customer = customerById.get(order.customerId);
+          return customer ? [[order.customerId, customerForOrderView(customer, order).name as string | undefined] as const] : [];
+        }));
         res.json(200, toCustomerDisplayOrders(orders, customerNameById, new Date()));
       },
     );
@@ -735,7 +744,10 @@ export class OrdersController extends BaseRouter {
           throw new BadRequestError(`Não é possível mudar de "${order.status}" para "${status}"`);
         }
 
-        const updated = await this.orderRepository.updateStatus(order.id, status, req.restaurantId);
+        // specs/0361 REQ-14 — atômico: dois "entregue" simultâneos → um vence, o outro 409 sem efeitos
+        // (caixa, estoque, faturamento, avisos).
+        const updated = await this.orderRepository.transitionStatus(order.id, order.status, status, req.restaurantId);
+        if (!updated) throw new ConflictError('O pedido mudou de situação. Atualize a tela.');
         // specs/0241 — quem mudou o status (ex.: "quem marcou como entregue?").
         recordAudit(req, {
           area: 'pedidos',
@@ -881,7 +893,9 @@ export class OrdersController extends BaseRouter {
           throw new BadRequestError('Escolha o motivo da recusa aceito pela Rappi.');
         }
 
-        const updated = await this.orderRepository.updateStatus(order.id, 'cancelado', req.restaurantId, reason);
+        // specs/0361 REQ-14 — atômico: cancelamentos simultâneos → um vence, os outros 409 sem efeitos.
+        const updated = await this.orderRepository.transitionStatus(order.id, order.status, 'cancelado', req.restaurantId, reason);
+        if (!updated) throw new ConflictError('O pedido mudou de situação. Atualize a tela.');
         if (order.items.some((item) => (item.stockReservations?.length ?? 0) > 0)) {
           await this.requireStockReservationService().releaseOrderReservations(order.restaurantId, order.id, order.items);
         }
@@ -1047,7 +1061,7 @@ export class OrdersController extends BaseRouter {
       // link direto, mesmo sentinela já usado por `GET /restaurants/resolve/:slug`: nunca expõe
       // dado do pedido pra visitante de restaurante bloqueado (REQ-30).
       const restaurant = await this.restaurantRepository.findById(found.restaurantId);
-      if (restaurant && isBillingBlocked(restaurant.billing)) {
+      if (restaurant && isRestaurantBlocked(restaurant)) {
         res.json(200, { blocked: true });
         return;
       }
@@ -2051,7 +2065,9 @@ export class OrdersController extends BaseRouter {
     const motoboyById = new Map(motoboys.map((motoboy) => [motoboy.id, motoboy]));
 
     return orders.map((order) => {
-      const customer = customerById.get(order.customerId);
+      const found = customerById.get(order.customerId);
+      // specs/0361 REQ-13 — venda lançada pela loja com o telefone de um cadastro que não é dela: só o nome digitado.
+      const customer = found && customerForOrderView(found, order);
       const motoboy = order.deliveryMotoboy && motoboyById.get(order.deliveryMotoboy.id);
       return {
         ...order,

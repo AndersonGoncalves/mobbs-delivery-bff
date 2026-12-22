@@ -30,6 +30,8 @@ export interface IRestaurantOperatorRepository {
     name: string,
     whatsapp?: string,
     photoUrl?: string,
+    /** specs/0361 REQ-1 — só o cadastro de loja informa: a conta que criou a loja. */
+    createdByUid?: string,
   ): Promise<IRestaurantOperator>;
   deactivate(id: string): Promise<void>;
   findById(id: string): Promise<IRestaurantOperator | null>;
@@ -38,6 +40,8 @@ export interface IRestaurantOperatorRepository {
    * cair num loop de `findById` por id único (ex.: `OrdersController.attachCustomers`,
    * resolução de motoboy no quadro de pedidos ativos). `[]` devolve `[]` sem consultar o banco. */
   findManyByIds(ids: string[]): Promise<IRestaurantOperator[]>;
+  /** specs/0361 REQ-9 — donos (ativos ou não) destas lojas, numa consulta só; `[]` devolve `[]`. */
+  listOwnersByRestaurantIds(restaurantIds: string[]): Promise<IRestaurantOperator[]>;
   /** specs/0021-papeis-operador REQ-8 — troca o papel de um operador já cadastrado. */
   updateRole(id: string, role: OperatorRole): Promise<void>;
   updateFullAccess(id: string, hasFullAccess: boolean): Promise<void>;

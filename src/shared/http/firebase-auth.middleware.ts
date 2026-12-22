@@ -11,6 +11,10 @@ export interface AuthenticatedUser {
    * um `Customer` persistido); nunca sobrescrevem o que já foi salvo em `/customers/me`. */
   name?: string;
   picture?: string;
+  /** specs/0361 REQ-1 — `email_verified` do token. */
+  emailVerified?: boolean;
+  /** specs/0361 REQ-1/REQ-2 — `firebase.sign_in_provider` do token (`password`, `google.com`, `anonymous`...). */
+  signInProvider?: string;
 }
 
 declare module 'restify' {
@@ -46,6 +50,8 @@ export async function firebaseAuthMiddleware(req: Request): Promise<void> {
       email: decodedToken.email,
       name: decodedToken.name,
       picture: decodedToken.picture,
+      emailVerified: decodedToken.email_verified === true,
+      signInProvider: decodedToken.firebase?.sign_in_provider,
     };
   } catch {
     throw new UnauthorizedError('Token inválido ou expirado');

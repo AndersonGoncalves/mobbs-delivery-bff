@@ -53,7 +53,7 @@ describe('PaymentWebhookController (specs/0140-confirmacao-automatica-pix REQ-1b
   } = {}) {
     const orderRepository: Partial<IOrderRepository> = {
       findById: jest.fn().mockResolvedValue(buildOrder()),
-      updateStatus: jest.fn().mockImplementation((id, status) => Promise.resolve(buildOrder({ id, status }))),
+      transitionStatus: jest.fn().mockImplementation((id, _from, status) => Promise.resolve(buildOrder({ id, status }))),
       ...overrides.orderRepository,
     };
     const paymentRepository: Partial<IPaymentRepository> = {
@@ -96,7 +96,7 @@ describe('PaymentWebhookController (specs/0140-confirmacao-automatica-pix REQ-1b
     );
 
     expect(paymentRepository.markAsApproved).toHaveBeenCalledWith('o-1');
-    expect(orderRepository.updateStatus).toHaveBeenCalledWith('o-1', 'confirmado', 'r-1');
+    expect(orderRepository.transitionStatus).toHaveBeenCalledWith('o-1', 'aguardandoConfirmacao', 'confirmado', 'r-1');
     expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ status: 'confirmado', payment: { method: 'pix', status: 'aprovado' } }));
   });
 
@@ -110,7 +110,7 @@ describe('PaymentWebhookController (specs/0140-confirmacao-automatica-pix REQ-1b
       { json, send: jest.fn() },
     );
 
-    expect(orderRepository.updateStatus).not.toHaveBeenCalled();
+    expect(orderRepository.transitionStatus).not.toHaveBeenCalled();
     expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ status: 'aguardandoConfirmacao', payment: { method: 'pix', status: 'aprovado' } }));
   });
 
@@ -139,7 +139,7 @@ describe('PaymentWebhookController (specs/0140-confirmacao-automatica-pix REQ-1b
 
     expect(send).toHaveBeenCalledWith(204);
     expect(paymentRepository.markAsApproved).not.toHaveBeenCalled();
-    expect(orderRepository.updateStatus).not.toHaveBeenCalled();
+    expect(orderRepository.transitionStatus).not.toHaveBeenCalled();
   });
 
   it('pedido de outro restaurante é 404', async () => {
@@ -179,7 +179,7 @@ describe('PaymentWebhookController (specs/0140-confirmacao-automatica-pix REQ-1b
     );
 
     expect(paymentRepository.markAsApproved).not.toHaveBeenCalled();
-    expect(orderRepository.updateStatus).not.toHaveBeenCalled();
+    expect(orderRepository.transitionStatus).not.toHaveBeenCalled();
     expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ payment: { method: 'pix', status: 'aprovado' } }));
   });
 

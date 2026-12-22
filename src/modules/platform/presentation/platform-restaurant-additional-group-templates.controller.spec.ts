@@ -67,7 +67,7 @@ describe('PlatformRestaurantAdditionalGroupTemplatesController (tela de suporte,
 
   const adminReq = (extra: FakeRequest = {}): FakeRequest => ({
     params: { id: 'r-1' },
-    user: { email: 'admin@bsdelivery.com.br' } as Request['user'],
+    user: { email: 'admin@bsdelivery.com.br', signInProvider: 'google.com' } as Request['user'],
     ...extra,
   });
 

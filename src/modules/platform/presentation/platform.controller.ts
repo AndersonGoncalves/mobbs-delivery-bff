@@ -8,8 +8,9 @@ import { parseBody } from '../../../shared/http/validate';
 import { paginationQuerySchema, resolvePagination } from '../../../shared/http/pagination';
 import { IOrderRepository } from '../../orders/domain/repositories/order.repository.interface';
 import { IRestaurantRepository } from '../../restaurants/domain/repositories/restaurant.repository.interface';
-import { IRestaurant, IRestaurantBilling } from '../../restaurants/domain/entities/restaurant.entity';
-import { BillingSettings, computeBillingTier, defaultBilling, isBillingBlocked, monthKeyOf, monthRange, sumRevenueCents } from '../../billing/domain/billing';
+import { IRestaurant } from '../../restaurants/domain/entities/restaurant.entity';
+import { BillingSettings, computeBillingTier, defaultBilling, isBillingBlocked, isRestaurantBlocked, monthKeyOf, monthRange, sumRevenueCents } from '../../billing/domain/billing';
+import { recordPlatformAudit } from '../../audit-log/domain/audit-recorder';
 import type { IBillingSettingsRepository } from '../../billing/domain/repositories/billing-settings.repository.interface';
 import type { IAnnualSubscriptionRepository } from '../../platform-billing/domain/repositories/annual-subscription.repository.interface';
 import type { IBillingPayerRepository } from '../../platform-billing/domain/repositories/billing-payer.repository.interface';
@@ -30,7 +31,10 @@ type AsyncHandler = (req: Request, res: Response) => Promise<void>;
 // existe via `IAnnualSubscription`, `PlatformBillingController`). `status` continua editável à
 // mão como escape-hatch operacional (mesmo comportamento de specs/0106, nunca removido) — a
 // exceção AUDITADA (motivo/autoria/prazo, REQ-32) é a rota nova `POST .../exceptions` abaixo.
-const billingChangeSchema = z.object({ status: z.enum(['ok', 'blocked']) });
+// specs/0362 REQ-3 — desde a 0362, `status` aqui é o BLOQUEIO MANUAL (`manualBlock`), não mais `billing.status`:
+// o recálculo da cobrança regravava `billing.status` a cada 5 min e desfazia o bloqueio. Loja com dívida só é
+// liberada pela exceção auditada (`POST .../exceptions`).
+const billingChangeSchema = z.object({ status: z.enum(['ok', 'blocked']), reason: z.string().trim().max(300).optional() });
 
 // specs/0175 REQ-23 (opção C) — decisão do administrador sobre uma fatura estornada.
 // specs/0175 T058 (opção B) — estorno PARCIAL: "Cobrar a diferença" (`charge_difference`) ou "Ciente" (`acknowledge`).
@@ -72,7 +76,12 @@ export interface PlatformRestaurantRow {
   annualTier?: 'free' | 'pro' | 'premium';
   revenueCents: number;
   lastDeliveredAt: string | null;
+  /** specs/0362 REQ-2 — bloqueada por qualquer motivo (manual OU dívida). */
   blocked: boolean;
+  /** specs/0362 REQ-5 — bloqueio manual da plataforma (`null` sem bloqueio manual). */
+  manualBlock: { blockedAt: string; blockedBy: string; reason: string | null } | null;
+  /** specs/0362 REQ-4/REQ-5 — bloqueada por fatura vencida (`billing.status`), independente do manual. */
+  billingBlocked: boolean;
 }
 
 function groupByRestaurant(obligations: ISubscriptionObligation[]): Map<string, ISubscriptionObligation[]> {
@@ -174,7 +183,11 @@ export class PlatformController extends BaseRouter {
       ...(standing ? { annualTier: standing.tier } : {}),
       revenueCents,
       lastDeliveredAt: lastDelivered ? lastDelivered.toISOString() : null,
-      blocked: isBillingBlocked(restaurant.billing),
+      blocked: isRestaurantBlocked(restaurant),
+      manualBlock: restaurant.manualBlock
+        ? { blockedAt: restaurant.manualBlock.blockedAt.toISOString(), blockedBy: restaurant.manualBlock.blockedBy, reason: restaurant.manualBlock.reason ?? null }
+        : null,
+      billingBlocked: isBillingBlocked(restaurant.billing),
     };
   }
 
@@ -216,9 +229,22 @@ export class PlatformController extends BaseRouter {
       const restaurant = await this.restaurantRepository.findById(req.params.id);
       if (!restaurant) throw new NotFoundError('Restaurante não encontrado');
       const month = monthKeyOf(new Date());
-      const current: IRestaurantBilling = restaurant.billing ?? defaultBilling(month);
-      const next: IRestaurantBilling = { ...current, status: change.status };
-      const updated = await this.restaurantRepository.updateBilling(restaurant.id, next);
+      const block = change.status === 'blocked';
+      const reason = change.reason ? change.reason : undefined;
+      const updated = await this.restaurantRepository.setManualBlock(
+        restaurant.id,
+        block ? { blockedAt: new Date(), blockedBy: req.user?.email ?? 'plataforma', ...(reason ? { reason } : {}) } : null,
+      );
+      if (!updated) throw new NotFoundError('Restaurante não encontrado');
+      // specs/0362 REQ-7 — só registra quando muda de verdade (bloquear já bloqueada só troca o motivo).
+      if (block || restaurant.manualBlock) {
+        recordPlatformAudit(restaurant.id, req.user?.email, {
+          area: 'configuracoes',
+          action: block ? 'platform.restaurant_blocked' : 'platform.restaurant_unblocked',
+          description: block ? 'Plataforma bloqueou o acesso da loja' : 'Plataforma desbloqueou o acesso da loja',
+          ...(block && reason ? { reason } : {}),
+        });
+      }
       const settings = await this.billingSettingsRepository.get();
       res.json(200, await this.buildRow(updated, month, settings));
     });
