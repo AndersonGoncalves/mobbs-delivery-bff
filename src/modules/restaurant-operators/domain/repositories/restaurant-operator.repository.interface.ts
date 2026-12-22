@@ -30,6 +30,8 @@ export interface IRestaurantOperatorRepository {
     name: string,
     whatsapp?: string,
     photoUrl?: string,
+    /** specs/0361 REQ-1 — só o cadastro de loja informa: a conta que criou a loja. */
+    createdByUid?: string,
   ): Promise<IRestaurantOperator>;
   deactivate(id: string): Promise<void>;
   findById(id: string): Promise<IRestaurantOperator | null>;

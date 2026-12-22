@@ -138,6 +138,25 @@ describe('CustomerBlockingController', () => {
     expect(blockedCustomerRepository.block).toHaveBeenCalledWith('r-1', '5585984224877', undefined);
   });
 
+  // specs/0361 REQ-13 — só vinculado: o nome que esta loja digitou, nunca o do cadastro.
+  it('POST /restaurants/me/blocked-customers com cliente só vinculado guarda o nome digitado pela loja', async () => {
+    const { blockedCustomerRepository, routes } = setup({
+      customerRepository: {
+        findByPhone: jest.fn().mockResolvedValue({
+          id: 'c-1', name: 'Michelle', email: 'm@x.com', phone: '5585984224877', linkedRestaurantIds: ['r-1'], linkedRestaurantNames: { 'r-1': 'Mi' },
+        }),
+      },
+    });
+
+    await runOperatorChain(
+      routes['POST /restaurants/me/blocked-customers'],
+      { restaurantId: 'r-1', body: { phone: '85984224877' } },
+      { json: jest.fn(), send: jest.fn() },
+    );
+
+    expect(blockedCustomerRepository.block).toHaveBeenCalledWith('r-1', '5585984224877', 'Mi');
+  });
+
   it('DELETE /restaurants/me/blocked-customers/:id remove o bloqueio', async () => {
     const { blockedCustomerRepository, routes } = setup();
     const send = jest.fn();

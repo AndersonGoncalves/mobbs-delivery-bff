@@ -193,7 +193,7 @@ export class TotemController extends BaseRouter {
       const initialStatus = resolveInitialOrderStatus(payload.paymentMethod, restaurant);
 
       // REQ-16a (decisão confirmada) — Customer avulso por pedido, sem conta/login.
-      const customer = await this.customerRepository.createStandalone(payload.customerName, payload.customerPhone);
+      const customer = await this.customerRepository.createStandalone(payload.customerName, payload.customerPhone, restaurant.id);
 
       const orderId = randomUUID();
       const items = restaurant.stockControlEnabled

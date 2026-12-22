@@ -1,7 +1,7 @@
 import { buildPlatformAdminMiddleware, parsePlatformAdminEmails } from './platform-admin.middleware';
 
 function requestWithEmail(email?: string) {
-  return { user: email ? { email } : undefined } as unknown as Parameters<ReturnType<typeof buildPlatformAdminMiddleware>>[0];
+  return { user: email ? { email, signInProvider: 'google.com' } : undefined } as unknown as Parameters<ReturnType<typeof buildPlatformAdminMiddleware>>[0];
 }
 
 describe('platformAdminMiddleware (specs/0106 REQ-1/REQ-5)', () => {

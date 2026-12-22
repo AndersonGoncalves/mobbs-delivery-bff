@@ -1,6 +1,6 @@
 import { CustomerModel } from '../../../customers/infra/models/customer.mongoose.model';
 import { OrderModel } from '../../../orders/infra/models/order.mongoose.model';
-import { CustomerSummaryMongooseRepository } from './customer-summary.mongoose.repository';
+import { CUSTOMER_PLACED_ORDER, CustomerSummaryMongooseRepository } from './customer-summary.mongoose.repository';
 
 // Achado de auditoria pré-produção (31/10/2026) — "customers-summary sem paginação, agrega o
 // histórico inteiro": `listByRestaurantPage` é um método NOVO, separado de `listByRestaurant`
@@ -124,6 +124,8 @@ describe('CustomerSummaryMongooseRepository — cancelado fora dos totais (QA B1
           totalOrders: { $sum: { $cond: [condition, 1, 0] } },
           totalSpent: { $sum: { $cond: [condition, '$total', 0] } },
           lastOrderAt: { $max: '$createdAt' },
+          // specs/0361 REQ-13 — marca se algum pedido foi feito pelo próprio cliente.
+          customerPlaced: CUSTOMER_PLACED_ORDER,
         },
       });
     });
@@ -164,5 +166,62 @@ describe('QA B16: uma linha por telefone', () => {
 
     expect(result.map((row) => row.customerId)).toEqual(['a2', 'm2']);
     expect(result[0].mergedCustomerIds).toEqual(['a2', 'm1']);
+  });
+});
+
+// specs/0361 REQ-13 — cliente só vinculado (sem pedido aqui, cadastro de outra loja/do app): a lista
+// mostra o nome que a loja digitou, nunca o do cadastro.
+describe('specs/0361 REQ-13: nome de cliente só vinculado na lista', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it('listByRestaurant: criado aqui mostra o nome do cadastro; só vinculado, o nome digitado (ou "Cliente vinculado")', async () => {
+    jest.spyOn(OrderModel, 'aggregate').mockResolvedValue([] as never);
+    const find = jest.spyOn(CustomerModel, 'find').mockReturnValue({
+      lean: () =>
+        Promise.resolve([
+          { _id: 'own', name: 'Criado aqui', phone: '5511900000001', createdByRestaurantId: 'r-1' },
+          { _id: 'app', name: 'Nome Real do App', phone: '5511900000002', linkedRestaurantIds: ['r-1'], linkedRestaurantNames: { 'r-1': 'Digitado' } },
+          { _id: 'old', name: 'Nome Real Antigo', phone: '5511900000003', createdByRestaurantId: 'r-outra', linkedRestaurantIds: ['r-1'] },
+        ]),
+    } as never);
+
+    const result = await new CustomerSummaryMongooseRepository().listByRestaurant('r-1', 'dig');
+
+    expect(result.map((row) => row.name).sort()).toEqual(['Cliente vinculado', 'Criado aqui', 'Digitado']);
+    // A busca por nome só olha o nome do cadastro no que a loja criou; no só vinculado, o nome digitado.
+    const query = (find.mock.calls as unknown as Array<[{ $and: Array<Record<string, unknown>> }]>)[0][0];
+    expect(query.$and[1]).toEqual({
+      $or: [{ createdByRestaurantId: 'r-1', name: /dig/i }, { 'linkedRestaurantNames.r-1': /dig/i }, { phone: /dig/i }],
+    });
+  });
+
+  it('listByRestaurantPage: o $unionWith projeta o nome digitado para quem só vinculou', async () => {
+    const aggregateSpy = jest.spyOn(OrderModel, 'aggregate').mockResolvedValue([{ items: [], totalCount: [] }] as never);
+
+    await new CustomerSummaryMongooseRepository().listByRestaurantPage('r-1', { skip: 0, limit: 25 });
+
+    const pipeline = aggregateSpy.mock.calls[0][0] as unknown as Array<Record<string, unknown>>;
+    const unionStage = pipeline.find((stage) => '$unionWith' in stage) as {
+      $unionWith: { pipeline: Array<{ $project?: Record<string, unknown> }> };
+    };
+    expect(unionStage.$unionWith.pipeline[1].$project?.name).toEqual({
+      $cond: [
+        { $or: [{ $eq: [0, 1] }, { $eq: ['$createdByRestaurantId', 'r-1'] }, { $eq: ['$_id', 'table-customer-r-1'] }] },
+        '$name',
+        { $ifNull: [{ $getField: { field: { $literal: 'r-1' }, input: '$linkedRestaurantNames' } }, 'Cliente vinculado'] },
+      ],
+    });
+  });
+});
+
+describe('specs/0361 REQ-13: pedido feito pelo próprio cliente (CUSTOMER_PLACED_ORDER)', () => {
+  it('só conta pedido sem source, sem operatorId e fora de mesa', () => {
+    expect(CUSTOMER_PLACED_ORDER.$max.$cond[0]).toEqual({
+      $and: [
+        { $eq: [{ $ifNull: ['$source', null] }, null] },
+        { $eq: [{ $ifNull: ['$operatorId', null] }, null] },
+        { $ne: ['$orderType', 'table'] },
+      ],
+    });
   });
 });

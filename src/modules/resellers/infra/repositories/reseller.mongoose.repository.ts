@@ -1,4 +1,4 @@
-import { IReseller, IResellerSupportContact } from '../../domain/entities/reseller.entity';
+import { IReseller, IResellerSupportContact, ResellerApprovalStatus } from '../../domain/entities/reseller.entity';
 import { IResellerRepository } from '../../domain/repositories/reseller.repository.interface';
 import { ResellerModel } from '../models/reseller.mongoose.model';
 
@@ -15,6 +15,10 @@ interface ResellerLeanDocument {
   supportContact?: IResellerSupportContact;
   supportAddendumAcceptedAt?: Date;
   supportAddendumVersion?: string;
+  signupUid?: string;
+  approvalStatus?: ResellerApprovalStatus;
+  approvalDecidedAt?: Date;
+  approvalDecidedBy?: string;
 }
 
 function toEntity(doc: ResellerLeanDocument): IReseller {
@@ -33,11 +37,16 @@ function toEntity(doc: ResellerLeanDocument): IReseller {
       : undefined,
     supportAddendumAcceptedAt: doc.supportAddendumAcceptedAt,
     supportAddendumVersion: doc.supportAddendumVersion,
+    ...(doc.signupUid ? { signupUid: doc.signupUid } : {}),
+    // specs/0361 REQ-19.
+    ...(doc.approvalStatus ? { approvalStatus: doc.approvalStatus } : {}),
+    ...(doc.approvalDecidedAt ? { approvalDecidedAt: doc.approvalDecidedAt } : {}),
+    ...(doc.approvalDecidedBy ? { approvalDecidedBy: doc.approvalDecidedBy } : {}),
   };
 }
 
 export class ResellerMongooseRepository implements IResellerRepository {
-  async create(input: { name: string; email: string; phone: string; code: string; contractAcceptedAt?: Date }): Promise<IReseller> {
+  async create(input: { name: string; email: string; phone: string; code: string; contractAcceptedAt?: Date; signupUid?: string; approvalStatus?: ResellerApprovalStatus }): Promise<IReseller> {
     const doc = await ResellerModel.create({ ...input, email: input.email.toLowerCase(), isActive: true });
     return toEntity(doc.toObject());
   }
@@ -81,6 +90,15 @@ export class ResellerMongooseRepository implements IResellerRepository {
     const doc = await ResellerModel.findByIdAndUpdate(
       id,
       { $set: { supportAddendumAcceptedAt: acceptedAt, supportAddendumVersion: version } },
+      { new: true },
+    ).lean<ResellerLeanDocument>();
+    return doc ? toEntity(doc) : null;
+  }
+
+  async setApproval(id: string, status: Exclude<ResellerApprovalStatus, 'pendente'>, decidedBy: string, decidedAt: Date): Promise<IReseller | null> {
+    const doc = await ResellerModel.findByIdAndUpdate(
+      id,
+      { $set: { approvalStatus: status, approvalDecidedBy: decidedBy, approvalDecidedAt: decidedAt } },
       { new: true },
     ).lean<ResellerLeanDocument>();
     return doc ? toEntity(doc) : null;

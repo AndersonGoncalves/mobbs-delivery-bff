@@ -23,7 +23,7 @@ function setup() {
   async function run(route: string, body?: unknown, email = 'owner@example.com') {
     const json = jest.fn();
     const handlers = routes[route];
-    const req = { body, user: { email } } as Request;
+    const req = { body, user: { email, signInProvider: 'google.com' } } as Request;
     // Firebase tem testes proprios; executa o middleware real da plataforma e o handler.
     for (const handler of handlers.filter((item) => item !== firebaseAuthMiddleware)) {
       await handler(req, { json } as unknown as Response);

@@ -82,6 +82,8 @@ export interface AsaasPaymentResult {
   /** specs/0175 T058 — valor da cobrança e total já devolvido (estornos `DONE`), em reais. Só no `getPayment`. */
   value?: number;
   refundedValue?: number;
+  /** specs/0361 REQ-16 — conferido pelo webhook de cobrança da plataforma (id da obrigação). Só no `getPayment`. */
+  externalReference?: string;
 }
 
 export interface AsaasBalanceResult {
@@ -265,13 +267,13 @@ export class AsaasClient {
    * específica, pra reconciliação (`ReconciliationService`): webhook perdido/atrasado,
    * pagamento durante indisponibilidade, estorno total/parcial. */
   async getPayment(chargeId: string): Promise<AsaasPaymentResult> {
-    const result = await this.request<{ id: string; status: string; value?: number; refunds?: { status?: string; value?: number }[] | null }>(
+    const result = await this.request<{ id: string; status: string; value?: number; externalReference?: string | null; refunds?: { status?: string; value?: number }[] | null }>(
       'GET',
-      `/payments/${chargeId}`,
+      `/payments/${encodeURIComponent(chargeId)}`,
     );
     // specs/0175 T058 — estorno parcial: o Asaas mantém a cobrança "RECEIVED" e lista os estornos em `refunds`.
     const refundedValue = (result.refunds ?? []).filter((refund) => refund.status === 'DONE').reduce((sum, refund) => sum + (refund.value ?? 0), 0);
-    return { id: result.id, status: result.status, value: result.value, refundedValue };
+    return { id: result.id, status: result.status, value: result.value, refundedValue, externalReference: result.externalReference ?? undefined };
   }
 
   /** `GET /v3/finance/balance` (fase 2, REQ-7) — saldo disponível da subconta. */

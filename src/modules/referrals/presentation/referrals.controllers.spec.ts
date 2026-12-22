@@ -9,6 +9,7 @@ import { ICustomerPixKeyRepository, ICustomerPixKeyRecord } from '../domain/repo
 import { encryptField } from '../../../shared/crypto/field-encryption';
 import { CustomerReferralsController } from './customer-referrals.controller';
 import { PlatformReferralsController } from './platform-referrals.controller';
+import type { IReferredRestaurantActivitySource } from '../domain/services/referral-qualification.service';
 
 type RouteHandler = (req: Request, res: Response) => Promise<void>;
 
@@ -79,7 +80,7 @@ describe('CustomerReferralsController (specs/0110 REQ-1/REQ-2)', () => {
     const { referralCodeRepository, routes } = setup();
     const json = jest.fn();
 
-    await runChain(routes['GET /customers/me/referrals'], { user: { uid: 'cu-1' } } as Partial<Request>, { json } as unknown as Partial<Response>);
+    await runChain(routes['GET /customers/me/referrals'], { user: { uid: 'cu-1', email: 'cu@exemplo.com' } } as Partial<Request>, { json } as unknown as Partial<Response>);
 
     const code = (referralCodeRepository.save as jest.Mock).mock.calls[0][1] as string;
     expect((referralCodeRepository.save as jest.Mock).mock.calls[0][0]).toBe('cu-1');
@@ -91,7 +92,7 @@ describe('CustomerReferralsController (specs/0110 REQ-1/REQ-2)', () => {
     const { referralCodeRepository, routes } = setup({ findByCustomerId: jest.fn().mockResolvedValue('ABC123') });
     const json = jest.fn();
 
-    await runChain(routes['GET /customers/me/referrals'], { user: { uid: 'cu-1' } } as Partial<Request>, { json } as unknown as Partial<Response>);
+    await runChain(routes['GET /customers/me/referrals'], { user: { uid: 'cu-1', email: 'cu@exemplo.com' } } as Partial<Request>, { json } as unknown as Partial<Response>);
 
     expect(referralCodeRepository.save).not.toHaveBeenCalled();
     expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ referralCode: 'ABC123' }));
@@ -107,7 +108,7 @@ describe('CustomerReferralsController (specs/0110 REQ-1/REQ-2)', () => {
     );
     const json = jest.fn();
 
-    await runChain(routes['GET /customers/me/referrals'], { user: { uid: 'cu-1' } } as Partial<Request>, { json } as unknown as Partial<Response>);
+    await runChain(routes['GET /customers/me/referrals'], { user: { uid: 'cu-1', email: 'cu@exemplo.com' } } as Partial<Request>, { json } as unknown as Partial<Response>);
 
     expect(json).toHaveBeenCalledWith(
       200,
@@ -229,7 +230,7 @@ describe('chave Pix do cliente (specs/0112)', () => {
     });
     const json = jest.fn();
 
-    await runChain(routes['GET /customers/me/referrals'], { user: { uid: 'cu-1' } } as Partial<Request>, { json } as unknown as Partial<Response>);
+    await runChain(routes['GET /customers/me/referrals'], { user: { uid: 'cu-1', email: 'cu@exemplo.com' } } as Partial<Request>, { json } as unknown as Partial<Response>);
 
     const body = json.mock.calls[0][1];
     expect(body.pixKey).toEqual({ type: 'email', masked: '*************om' });
@@ -244,5 +245,68 @@ describe('chave Pix do cliente (specs/0112)', () => {
 
     expect(pixKeyRepository.deleteByCustomerId).toHaveBeenCalledWith('cu-1');
     expect(send).toHaveBeenCalledWith(204);
+  });
+});
+
+describe('specs/0361 REQ-17 — indicação aguardando', () => {
+  function setupPlatform(referral: IReferral, activity: Awaited<ReturnType<IReferredRestaurantActivitySource['get']>> | null = null) {
+    const referralRepository = {
+      listAll: jest.fn().mockResolvedValue([referral]),
+      findById: jest.fn().mockResolvedValue(referral),
+      markPaid: jest.fn(),
+    } as unknown as IReferralRepository;
+    const customerRepository = {
+      findById: jest.fn().mockResolvedValue({ id: 'cu-1', name: 'Anderson', email: 'dono@exemplo.com', phone: '5511999999999' }),
+    } as unknown as ICustomerRepository;
+    const restaurantRepository = { findById: jest.fn().mockResolvedValue({ id: 'r-1', name: 'Pizzaria do João' }) } as unknown as IRestaurantRepository;
+    const activitySource = activity ? { get: jest.fn().mockResolvedValue(activity) } : undefined;
+    const { application, routes } = buildFakeApplication();
+    new PlatformReferralsController(referralRepository, customerRepository, restaurantRepository, buildPixRepository(), jest.fn(), activitySource).initializeRoutes(application);
+    return { referralRepository, routes };
+  }
+
+  it('AC-14: indicação aguardando não pode ser marcada como paga (409, sem gravar)', async () => {
+    const { referralRepository, routes } = setupPlatform(buildReferral({ status: 'aguardando' }));
+
+    await expect(runChain(routes['PATCH /platform/referrals/:id/paid'], { params: { id: 'ref-1' } } as unknown as Partial<Request>, { json: jest.fn() } as unknown as Partial<Response>))
+      .rejects.toThrow(/aguardando/i);
+    expect(referralRepository.markPaid).not.toHaveBeenCalled();
+  });
+
+  it('o filtro aceita "aguardando"', async () => {
+    const { referralRepository, routes } = setupPlatform(buildReferral({ status: 'aguardando' }));
+
+    await runChain(routes['GET /platform/referrals'], { query: { status: 'aguardando' } } as unknown as Partial<Request>, { json: jest.fn() } as unknown as Partial<Response>);
+
+    expect(referralRepository.listAll).toHaveBeenCalledWith({ status: 'aguardando' });
+  });
+
+  it('o painel mostra a situação da loja e avisa quando WhatsApp e e-mail coincidem com os de quem indicou', async () => {
+    const { routes } = setupPlatform(buildReferral({ status: 'aguardando' }), {
+      exists: true,
+      active: true,
+      firstPaidFeeAt: null,
+      deliveredOrders: 4,
+      distinctCustomers: 2,
+      contact: { phone: '(11) 99999-9999', emails: ['DONO@exemplo.com'] },
+    });
+    const json = jest.fn();
+
+    await runChain(routes['GET /platform/referrals'], { query: {} } as unknown as Partial<Request>, { json } as unknown as Partial<Response>);
+
+    const [row] = json.mock.calls[0][1];
+    expect(row.qualification).toEqual(expect.objectContaining({ deliveredOrders: 4, distinctCustomers: 2, minDeliveredOrders: 10, minDays: 30, monthlyFeePaidAt: null, restaurantActive: true }));
+    expect(row.coincidences).toEqual(['whatsapp', 'email']);
+  });
+
+  it('visitante anônimo (token sem e-mail) não ganha código de indicação', async () => {
+    const referralCodeRepository = { findByCustomerId: jest.fn(), findCustomerIdByCode: jest.fn(), save: jest.fn() } as unknown as IReferralCodeRepository;
+    const { application, routes } = buildFakeApplication();
+    new CustomerReferralsController(referralCodeRepository, {} as IReferralRepository, {} as IRestaurantRepository, buildPixRepository()).initializeRoutes(application);
+
+    await expect(runChain(routes['GET /customers/me/referrals'], { user: { uid: 'anon-1' } } as Partial<Request>, { json: jest.fn() } as unknown as Partial<Response>))
+      .rejects.toThrow(/Google/);
+    expect(referralCodeRepository.save).not.toHaveBeenCalled();
+    expect(referralCodeRepository.findByCustomerId).not.toHaveBeenCalled();
   });
 });

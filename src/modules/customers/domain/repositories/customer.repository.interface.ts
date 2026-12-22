@@ -51,7 +51,7 @@ export interface ICustomerRepository {
    * (nunca usado de verdade) só porque o schema exige o campo — mesmo padrão de
    * `anonymize`, que já grava um e-mail sintético pra um `Customer` sem e-mail real.
    */
-  createStandalone(name: string, phone?: string): Promise<ICustomer>;
+  createStandalone(name: string, phone?: string, restaurantId?: string): Promise<ICustomer>;
 
   /**
    * (achado real, pedido explícito do usuário) — "NOVO" em Clientes (`CustomersSummaryController`,

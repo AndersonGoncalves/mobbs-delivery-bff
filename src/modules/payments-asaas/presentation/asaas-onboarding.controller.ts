@@ -5,11 +5,13 @@ import { ForbiddenError } from 'restify-errors';
 import { BaseRouter } from '../../../shared/router/base.router';
 import { parseBody } from '../../../shared/http/validate';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
-import { requireOperatorRole } from '../../../shared/http/require-operator-role.middleware';
+import { requireOperatorRole, requireOwnerRole } from '../../../shared/http/require-operator-role.middleware';
 import { environment } from '../../../shared/config/environment';
 import { IRestaurantRepository } from '../../restaurants/domain/repositories/restaurant.repository.interface';
 import type { IPlatformConfigRepository } from '../../platform-config/domain/platform-config.repository.interface';
 import { AsaasClient } from '../infra/asaas-client';
+import { formatAuditValue, recordAudit } from '../../audit-log/domain/audit-recorder';
+import { maskPixKey } from '../../referrals/domain/pix-key';
 import { createAsaasSubaccountSchema, reconnectAsaasSubaccountSchema, savePixTransferKeySchema } from './asaas-onboarding.schemas';
 
 type AsyncHandler = (req: Request, res: Response) => Promise<void>;
@@ -147,13 +149,34 @@ export class AsaasOnboardingController extends BaseRouter {
       res.json(200, { transfers });
     });
 
-    // specs/0194-ajustes-menu-ajuda-assinatura-estoque REQ-10 — chave Pix de destino do repasse,
-    // mesma restrição de acesso de saldo/repasses (financeiro incluso).
-    application.post('/restaurants/me/asaas/transfer-pix-key', ...financialAuthenticated, async (req: Request, res: Response) => {
+    // specs/0361 REQ-18 — `requireOwnerRole` (e não `requireOperatorRole('dono')`, que deixa passar o Gerente com
+    // acesso total): só o Dono mexe em para onde e quando o dinheiro da subconta sai.
+    const ownerAuthenticated: AsyncHandler[] = [
+      firebaseAuthMiddleware,
+      this.restaurantOperatorMiddleware,
+      requireOwnerRole(),
+    ];
+
+    // specs/0194-ajustes-menu-ajuda-assinatura-estoque REQ-10 — chave Pix de destino do repasse.
+    // specs/0361 REQ-18 — trocar a chave para onde o dinheiro vai é só do Dono (Gerente/Financeiro → 403),
+    // com registro em "Atividades" (chave mascarada).
+    application.post('/restaurants/me/asaas/transfer-pix-key', ...ownerAuthenticated, async (req: Request, res: Response) => {
       const { pixAddressKey, pixAddressKeyType } = parseBody(savePixTransferKeySchema, req.body);
+      const previous = await this.restaurantRepository.findById(req.restaurantId!);
       await this.restaurantRepository.updateProfile(req.restaurantId!, {
         asaasTransferPixKey: pixAddressKey,
         asaasTransferPixKeyType: pixAddressKeyType,
+      });
+      recordAudit(req, {
+        area: 'financeiro',
+        action: 'asaas.transfer_pix_key_changed',
+        description: `Trocou a chave Pix de repasse do Asaas para ${maskPixKey(pixAddressKey)} (${pixAddressKeyType})`,
+        changes: [{
+          field: 'asaasTransferPixKey',
+          label: 'Chave Pix de repasse',
+          from: previous?.asaasTransferPixKey ? maskPixKey(previous.asaasTransferPixKey) : '—',
+          to: maskPixKey(pixAddressKey),
+        }],
       });
       res.json(200, { asaasTransferPixKey: pixAddressKey, asaasTransferPixKeyType: pixAddressKeyType });
     });
@@ -161,7 +184,8 @@ export class AsaasOnboardingController extends BaseRouter {
     // specs/0194-ajustes-menu-ajuda-assinatura-estoque REQ-10 — repassa SEMPRE o saldo total
     // disponível no momento (sem valor informado pelo operador, decisão confirmada com o usuário)
     // pra chave Pix já cadastrada acima.
-    application.post('/restaurants/me/asaas/transfer', ...financialAuthenticated, async (req: Request, res: Response) => {
+    // specs/0361 REQ-18 — só do Dono, com registro do valor e da chave (mascarada).
+    application.post('/restaurants/me/asaas/transfer', ...ownerAuthenticated, async (req: Request, res: Response) => {
       const restaurant = await this.restaurantRepository.findById(req.restaurantId!);
       if (!restaurant?.asaasApiKey) {
         throw new Error('Subconta Asaas não conectada — conecte em Integrações > Asaas antes de transferir.');
@@ -175,6 +199,11 @@ export class AsaasOnboardingController extends BaseRouter {
         throw new Error('Saldo disponível insuficiente pra transferir.');
       }
       const transfer = await client.createTransfer(balance, restaurant.asaasTransferPixKey, restaurant.asaasTransferPixKeyType);
+      recordAudit(req, {
+        area: 'financeiro',
+        action: 'asaas.transfer_requested',
+        description: `Transferiu ${formatAuditValue(balance, 'money')} do Asaas para a chave Pix ${maskPixKey(restaurant.asaasTransferPixKey)}`,
+      });
       res.json(200, { transfer });
     });
   }

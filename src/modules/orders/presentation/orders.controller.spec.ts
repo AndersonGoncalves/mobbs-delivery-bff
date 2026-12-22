@@ -10,6 +10,7 @@ import { IStockMovementRepository } from '../../raw-materials/domain/repositorie
 import { IRawMaterialRepository } from '../../raw-materials/domain/repositories/raw-material.repository.interface';
 import { IRestaurantRepository } from '../../restaurants/domain/repositories/restaurant.repository.interface';
 import { IOrderRepository } from '../domain/repositories/order.repository.interface';
+import type { OrderStatus } from '../domain/entities/order.entity';
 import { getSuccessLogMark } from '../../../shared/http/request-log';
 import { IPaymentRepository } from '../domain/repositories/payment.repository.interface';
 import { IRestaurantTableRepository } from '../../table-service/domain/repositories/table.repository.interface';
@@ -347,14 +348,6 @@ describe('OrdersController', () => {
       findActiveByRestaurantAndMotoboy: jest.fn().mockResolvedValue([buildOrder()]),
       findByRestaurantBetween: jest.fn().mockResolvedValue([]),
       assignDeliveryMotoboy: jest.fn().mockImplementation(async (_id, deliveryMotoboy) => ({ ...buildOrder(), deliveryMotoboy })),
-      updateStatus: jest.fn().mockImplementation(async (id, status, changedBy, reason) => ({
-        ...buildOrder(),
-        status,
-        statusHistory: [
-          ...buildOrder().statusHistory,
-          { status, changedAt: new Date().toISOString(), changedBy, reason },
-        ],
-      })),
       updateIFoodDispute: jest.fn().mockImplementation(async (_id, ifoodDispute) => ({ ...buildOrder({ source: 'ifood' }), ifoodDispute })),
       transitionStatus: jest.fn().mockImplementation(async (id, _from, status, changedBy, reason) => ({
         ...buildOrder(),
@@ -1371,7 +1364,7 @@ describe('OrdersController', () => {
       { json },
     );
 
-    expect(orderRepository.updateStatus).toHaveBeenCalledWith('o-1', 'cancelado', 'customer-1');
+    expect(orderRepository.transitionStatus).toHaveBeenCalledWith('o-1', expect.any(String), 'cancelado', 'customer-1');
     expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ status: 'cancelado' }));
   });
 
@@ -1387,7 +1380,76 @@ describe('OrdersController', () => {
         { json: jest.fn() },
       ),
     ).rejects.toMatchObject({ statusCode: 400 });
-    expect(orderRepository.updateStatus).not.toHaveBeenCalled();
+    expect(orderRepository.transitionStatus).not.toHaveBeenCalled();
+  });
+
+  // specs/0361 REQ-14/REQ-15 — `transitionStatus` atômico: o fake só aceita a mudança se o status ainda é `from`
+  // (mesmo filtro do `findOneAndUpdate` real).
+  describe('specs/0361 REQ-14 — mudança de status atômica', () => {
+    function atomicTransition(initial: ReturnType<typeof buildOrder>) {
+      let current = initial;
+      return jest.fn().mockImplementation(async (_id: string, from: OrderStatus, to: OrderStatus) => {
+        await Promise.resolve();
+        if (current.status !== from) return null;
+        current = { ...current, status: to };
+        return current;
+      });
+    }
+
+    it('AC-11: 10 cancelamentos simultâneos → 1 sucesso, 9 respondem 409; o cashback volta uma vez', async () => {
+      const order = buildOrder({ cashbackUsed: 5, status: 'aguardandoConfirmacao' });
+      const customerBalanceRepository = buildFakeCustomerBalanceRepository({ balance: 0 });
+      const { routes, whatsAppNotificationService } = setup({
+        customerBalanceRepository,
+        orderRepository: { findById: jest.fn().mockResolvedValue(order), transitionStatus: atomicTransition(order) },
+      });
+
+      const results = await Promise.allSettled(Array.from({ length: 10 }, () => runAuthenticatedChain(
+        routes['PATCH /orders/:id/cancel'], { params: { id: 'o-1' }, user: { uid: 'customer-1' } }, { json: jest.fn() },
+      )));
+
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      const rejected = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+      expect(rejected).toHaveLength(9);
+      rejected.forEach((r) => expect(r.reason).toMatchObject({ statusCode: 409 }));
+      await expect(customerBalanceRepository.getOrCreate('customer-1', 'r-1')).resolves.toMatchObject({ balance: 5 });
+      expect(whatsAppNotificationService.sendOrderStatusUpdate).toHaveBeenCalledTimes(1);
+    });
+
+    it('AC-11: cancelamentos simultâneos pela loja → um vence, o outro 409 sem devolver cashback de novo', async () => {
+      const order = buildOrder({ cashbackUsed: 5, status: 'confirmado' });
+      const customerBalanceRepository = buildFakeCustomerBalanceRepository({ balance: 0 });
+      const { routes } = setup({
+        customerBalanceRepository,
+        orderRepository: { findById: jest.fn().mockResolvedValue(order), transitionStatus: atomicTransition(order) },
+      });
+
+      const results = await Promise.allSettled([1, 2].map(() => runOperatorChain(
+        routes['PATCH /restaurants/me/orders/:id/cancel'],
+        { restaurantId: 'r-1', params: { id: 'o-1' }, body: { reason: 'cliente desistiu' } },
+        { json: jest.fn() },
+      )));
+
+      expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+      await expect(customerBalanceRepository.getOrCreate('customer-1', 'r-1')).resolves.toMatchObject({ balance: 5 });
+    });
+
+    it('AC-12: dois "entregue" simultâneos → um lançamento no caixa, o outro 409', async () => {
+      const order = buildOrder({ status: 'saiuParaEntrega', paymentMethod: 'cash' });
+      const { routes, cashRegisterService } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(order), transitionStatus: atomicTransition(order) },
+      });
+
+      const results = await Promise.allSettled([1, 2].map(() => runOperatorChain(
+        routes['PATCH /restaurants/me/orders/:id/status'],
+        { restaurantId: 'r-1', params: { id: 'o-1' }, body: { status: 'entregue' } },
+        { json: jest.fn() },
+      )));
+
+      expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+      expect((results.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason).toMatchObject({ statusCode: 409 });
+      expect(cashRegisterService.addAutomaticEntry).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('PATCH /orders/:id/cancel lança 404 quando o pedido é de outro cliente', async () => {
@@ -1749,7 +1811,7 @@ describe('OrdersController', () => {
       { json },
     );
 
-    expect(orderRepository.updateStatus).toHaveBeenCalledWith('o-1', 'entregue', 'r-1');
+    expect(orderRepository.transitionStatus).toHaveBeenCalledWith('o-1', expect.any(String), 'entregue', 'r-1');
     expect(json).toHaveBeenCalledWith(200, expect.anything());
   });
 
@@ -1765,7 +1827,7 @@ describe('OrdersController', () => {
         { json: jest.fn() },
       ),
     ).rejects.toMatchObject({ statusCode: 403 });
-    expect(orderRepository.updateStatus).not.toHaveBeenCalled();
+    expect(orderRepository.transitionStatus).not.toHaveBeenCalled();
   });
 
   it('specs/0137 REQ-3: motoboy não pode mudar status pra algo diferente de entregue, mesmo no próprio pedido (403)', async () => {
@@ -1780,7 +1842,7 @@ describe('OrdersController', () => {
         { json: jest.fn() },
       ),
     ).rejects.toMatchObject({ statusCode: 403 });
-    expect(orderRepository.updateStatus).not.toHaveBeenCalled();
+    expect(orderRepository.transitionStatus).not.toHaveBeenCalled();
   });
 
   it('AC-2: PATCH /restaurants/me/orders/:id/status avança um passo (aguardandoConfirmacao -> confirmado)', async () => {
@@ -1793,7 +1855,7 @@ describe('OrdersController', () => {
       { json },
     );
 
-    expect(orderRepository.updateStatus).toHaveBeenCalledWith('o-1', 'confirmado', 'r-1');
+    expect(orderRepository.transitionStatus).toHaveBeenCalledWith('o-1', expect.any(String), 'confirmado', 'r-1');
     expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ status: 'confirmado' }));
   });
 
@@ -1814,7 +1876,7 @@ describe('OrdersController', () => {
       const { restaurantRepository, routes } = setup({
         orderRepository: {
           findById: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood' })),
-          updateStatus: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', status: 'confirmado' })),
+          transitionStatus: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', status: 'confirmado' })),
         },
         restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ ifoodMerchantId: 'merchant-1', ifoodClientId: 'client-1', ifoodClientSecret: 'secret-1' })) },
       });
@@ -1837,7 +1899,7 @@ describe('OrdersController', () => {
         const { routes } = setup({
           orderRepository: {
             findById: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood' })),
-            updateStatus: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', status: 'confirmado' })),
+            transitionStatus: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', status: 'confirmado' })),
           },
           restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ ifoodMerchantId: 'merchant-1' })) },
         });
@@ -1871,7 +1933,7 @@ describe('OrdersController', () => {
       const { routes } = setup({
         orderRepository: {
           findById: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', status: 'confirmado' })),
-          updateStatus: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', status: 'cancelado' })),
+          transitionStatus: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', status: 'cancelado' })),
         },
         restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ ifoodMerchantId: 'merchant-1', ifoodClientId: 'client-1', ifoodClientSecret: 'secret-1' })) },
       });
@@ -1891,7 +1953,7 @@ describe('OrdersController', () => {
       const { orderRepository, routes } = setup({
         orderRepository: {
           findById: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', status: 'confirmado' })),
-          updateStatus: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', status: 'cancelado' })),
+          transitionStatus: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', status: 'cancelado' })),
         },
         restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ ifoodMerchantId: 'merchant-1', ifoodClientId: 'client-1', ifoodClientSecret: 'secret-1' })) },
       });
@@ -1902,7 +1964,7 @@ describe('OrdersController', () => {
         { json: jest.fn() },
       );
 
-      expect(orderRepository.updateStatus).toHaveBeenCalledWith('o-1', 'cancelado', 'r-1', 'Produto em falta');
+      expect(orderRepository.transitionStatus).toHaveBeenCalledWith('o-1', expect.any(String), 'cancelado', 'r-1', 'Produto em falta');
       expect(MockedIFoodClient.prototype.requestCancellation).not.toHaveBeenCalled();
       errorSpy.mockRestore();
     });
@@ -1947,7 +2009,7 @@ describe('OrdersController', () => {
       const { orderRepository, routes } = setup({
         orderRepository: {
           findById: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood' })),
-          updateStatus: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', status: 'confirmado' })),
+          transitionStatus: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', status: 'confirmado' })),
         },
         restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ ifoodMerchantId: 'merchant-1', ifoodClientId: 'client-1', ifoodClientSecret: 'secret-1' })) },
       });
@@ -1959,7 +2021,7 @@ describe('OrdersController', () => {
         { json },
       );
 
-      expect(orderRepository.updateStatus).toHaveBeenCalled();
+      expect(orderRepository.transitionStatus).toHaveBeenCalled();
       expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ status: 'confirmado' }));
     });
   });
@@ -1980,7 +2042,7 @@ describe('OrdersController', () => {
       const { restaurantRepository, routes } = setup({
         orderRepository: {
           findById: jest.fn().mockResolvedValue(buildOrder({ source: '99food', ninetyNineFoodOrderId: '5764656197621845665' })),
-          updateStatus: jest.fn().mockResolvedValue(buildOrder({ source: '99food', ninetyNineFoodOrderId: '5764656197621845665', status: 'confirmado' })),
+          transitionStatus: jest.fn().mockResolvedValue(buildOrder({ source: '99food', ninetyNineFoodOrderId: '5764656197621845665', status: 'confirmado' })),
         },
         restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ ninetyNineFoodAppShopId: 'shop-1', ninetyNineFoodAuthToken: 'token-0' })) },
       });
@@ -2011,7 +2073,7 @@ describe('OrdersController', () => {
       const { routes } = setup({
         orderRepository: {
           findById: jest.fn().mockResolvedValue(buildOrder({ source: '99food', ninetyNineFoodOrderId: '5764656197621845665', status: 'confirmado' })),
-          updateStatus: jest.fn().mockResolvedValue(buildOrder({ source: '99food', ninetyNineFoodOrderId: '5764656197621845665', status: 'cancelado' })),
+          transitionStatus: jest.fn().mockResolvedValue(buildOrder({ source: '99food', ninetyNineFoodOrderId: '5764656197621845665', status: 'cancelado' })),
         },
         restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ ninetyNineFoodAppShopId: 'shop-1', ninetyNineFoodAuthToken: 'token-0' })) },
       });
@@ -2030,7 +2092,7 @@ describe('OrdersController', () => {
       const { orderRepository, routes } = setup({
         orderRepository: {
           findById: jest.fn().mockResolvedValue(buildOrder({ source: '99food', ninetyNineFoodOrderId: '5764656197621845665' })),
-          updateStatus: jest.fn().mockResolvedValue(buildOrder({ source: '99food', ninetyNineFoodOrderId: '5764656197621845665', status: 'confirmado' })),
+          transitionStatus: jest.fn().mockResolvedValue(buildOrder({ source: '99food', ninetyNineFoodOrderId: '5764656197621845665', status: 'confirmado' })),
         },
         restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ ninetyNineFoodAppShopId: 'shop-1', ninetyNineFoodAuthToken: 'token-0' })) },
       });
@@ -2042,7 +2104,7 @@ describe('OrdersController', () => {
         { json },
       );
 
-      expect(orderRepository.updateStatus).toHaveBeenCalled();
+      expect(orderRepository.transitionStatus).toHaveBeenCalled();
       expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ status: 'confirmado' }));
     });
   });
@@ -2070,7 +2132,7 @@ describe('OrdersController', () => {
       const { routes } = setup({
         orderRepository: {
           findById: jest.fn().mockResolvedValue(rappiOrder()),
-          updateStatus: jest.fn().mockResolvedValue(rappiOrder({ status: 'confirmado' })),
+          transitionStatus: jest.fn().mockResolvedValue(rappiOrder({ status: 'confirmado' })),
         },
       });
 
@@ -2083,7 +2145,7 @@ describe('OrdersController', () => {
       const { routes, controller } = setup({
         orderRepository: {
           findById: jest.fn().mockResolvedValue(rappiOrder()),
-          updateStatus: jest.fn().mockResolvedValue(rappiOrder({ status: 'confirmado' })),
+          transitionStatus: jest.fn().mockResolvedValue(rappiOrder({ status: 'confirmado' })),
         },
       });
       controller.rappiRetryDelayMs = 0;
@@ -2102,14 +2164,14 @@ describe('OrdersController', () => {
       const { routes, orderRepository } = setup({
         orderRepository: {
           findById: jest.fn().mockResolvedValue(rappiOrder({ status: 'aguardandoConfirmacao' })),
-          updateStatus: jest.fn().mockResolvedValue(rappiOrder({ status: 'cancelado' })),
+          transitionStatus: jest.fn().mockResolvedValue(rappiOrder({ status: 'cancelado' })),
         },
       });
 
       await expect(
         runOperatorChain(routes['PATCH /restaurants/me/orders/:id/cancel'], { restaurantId: 'r-1', params: { id: 'o-1' }, body: { reason: 'Sem estoque' } }, { json: jest.fn() }),
       ).rejects.toThrow('Escolha o motivo da recusa aceito pela Rappi.');
-      expect(orderRepository.updateStatus).not.toHaveBeenCalled();
+      expect(orderRepository.transitionStatus).not.toHaveBeenCalled();
 
       const json = jest.fn();
       await runOperatorChain(
@@ -2125,7 +2187,7 @@ describe('OrdersController', () => {
       const { routes } = setup({
         orderRepository: {
           findById: jest.fn().mockResolvedValue(rappiOrder({ status: 'confirmado' })),
-          updateStatus: jest.fn().mockResolvedValue(rappiOrder({ status: 'cancelado' })),
+          transitionStatus: jest.fn().mockResolvedValue(rappiOrder({ status: 'cancelado' })),
         },
       });
       const json = jest.fn();
@@ -2141,7 +2203,7 @@ describe('OrdersController', () => {
       const { routes } = setup({
         orderRepository: {
           findById: jest.fn().mockResolvedValue(rappiOrder({ status: 'emPreparo' })),
-          updateStatus: jest.fn().mockResolvedValue(rappiOrder({ status: 'saiuParaEntrega' })),
+          transitionStatus: jest.fn().mockResolvedValue(rappiOrder({ status: 'saiuParaEntrega' })),
           markRappiReadyNotified,
         },
       });
@@ -2179,7 +2241,7 @@ describe('OrdersController', () => {
       const { restaurantRepository, routes } = setup({
         orderRepository: {
           findById: jest.fn().mockResolvedValue(buildOrder({ source: 'keeta', keetaOrderViewId: '756823555555859' })),
-          updateStatus: jest.fn().mockResolvedValue(buildOrder({ source: 'keeta', keetaOrderViewId: '756823555555859', status: 'confirmado' })),
+          transitionStatus: jest.fn().mockResolvedValue(buildOrder({ source: 'keeta', keetaOrderViewId: '756823555555859', status: 'confirmado' })),
         },
         restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ keetaShopId: 'shop-1', keetaAccessToken: 'tok-0', keetaRefreshToken: 'ref-0' })) },
       });
@@ -2210,7 +2272,7 @@ describe('OrdersController', () => {
       const { routes } = setup({
         orderRepository: {
           findById: jest.fn().mockResolvedValue(buildOrder({ source: 'keeta', keetaOrderViewId: '756823555555859', status: 'confirmado' })),
-          updateStatus: jest.fn().mockResolvedValue(buildOrder({ source: 'keeta', keetaOrderViewId: '756823555555859', status: 'cancelado' })),
+          transitionStatus: jest.fn().mockResolvedValue(buildOrder({ source: 'keeta', keetaOrderViewId: '756823555555859', status: 'cancelado' })),
         },
         restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ keetaShopId: 'shop-1', keetaAccessToken: 'tok-0', keetaRefreshToken: 'ref-0' })) },
       });
@@ -2228,7 +2290,7 @@ describe('OrdersController', () => {
       const { routes } = setup({
         orderRepository: {
           findById: jest.fn().mockResolvedValue(buildOrder({ source: 'keeta', keetaOrderViewId: '756823555555859', orderType: 'pickup', status: 'emPreparo' })),
-          updateStatus: jest.fn().mockResolvedValue(buildOrder({ source: 'keeta', keetaOrderViewId: '756823555555859', orderType: 'pickup', status: 'saiuParaEntrega' })),
+          transitionStatus: jest.fn().mockResolvedValue(buildOrder({ source: 'keeta', keetaOrderViewId: '756823555555859', orderType: 'pickup', status: 'saiuParaEntrega' })),
         },
         restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ keetaShopId: 'shop-1', keetaAccessToken: 'tok-0', keetaRefreshToken: 'ref-0' })) },
       });
@@ -2246,7 +2308,7 @@ describe('OrdersController', () => {
       const { routes } = setup({
         orderRepository: {
           findById: jest.fn().mockResolvedValue(buildOrder({ source: 'keeta', keetaOrderViewId: '756823555555859', orderType: 'delivery', status: 'emPreparo' })),
-          updateStatus: jest.fn().mockResolvedValue(buildOrder({ source: 'keeta', keetaOrderViewId: '756823555555859', orderType: 'delivery', status: 'saiuParaEntrega' })),
+          transitionStatus: jest.fn().mockResolvedValue(buildOrder({ source: 'keeta', keetaOrderViewId: '756823555555859', orderType: 'delivery', status: 'saiuParaEntrega' })),
         },
         restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ keetaShopId: 'shop-1', keetaAccessToken: 'tok-0', keetaRefreshToken: 'ref-0' })) },
       });
@@ -2265,7 +2327,7 @@ describe('OrdersController', () => {
       const { orderRepository, routes } = setup({
         orderRepository: {
           findById: jest.fn().mockResolvedValue(buildOrder({ source: 'keeta', keetaOrderViewId: '756823555555859' })),
-          updateStatus: jest.fn().mockResolvedValue(buildOrder({ source: 'keeta', keetaOrderViewId: '756823555555859', status: 'confirmado' })),
+          transitionStatus: jest.fn().mockResolvedValue(buildOrder({ source: 'keeta', keetaOrderViewId: '756823555555859', status: 'confirmado' })),
         },
         restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ keetaShopId: 'shop-1', keetaAccessToken: 'tok-0', keetaRefreshToken: 'ref-0' })) },
       });
@@ -2277,7 +2339,7 @@ describe('OrdersController', () => {
         { json },
       );
 
-      expect(orderRepository.updateStatus).toHaveBeenCalled();
+      expect(orderRepository.transitionStatus).toHaveBeenCalled();
       expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ status: 'confirmado' }));
     });
   });
@@ -2301,7 +2363,7 @@ describe('OrdersController', () => {
     const { cashRegisterService, routes } = setup({
       orderRepository: {
         findById: jest.fn().mockResolvedValue(buildOrder({ status: 'saiuParaEntrega', paymentMethod: 'cash' })),
-        updateStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'entregue', paymentMethod: 'cash' })),
+        transitionStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'entregue', paymentMethod: 'cash' })),
       },
     });
 
@@ -2339,7 +2401,7 @@ describe('OrdersController', () => {
     const { cashRegisterService, routes } = setup({
       orderRepository: {
         findById: jest.fn().mockResolvedValue(buildOrder({ status: 'aguardandoConfirmacao', paymentMethod: 'pix' })),
-        updateStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'confirmado', paymentMethod: 'pix' })),
+        transitionStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'confirmado', paymentMethod: 'pix' })),
       },
     });
 
@@ -2362,7 +2424,7 @@ describe('OrdersController', () => {
     const { cashRegisterService, routes } = setup({
       orderRepository: {
         findById: jest.fn().mockResolvedValue(buildOrder({ status: 'saiuParaEntrega', paymentMethod: 'pix' })),
-        updateStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'entregue', paymentMethod: 'pix' })),
+        transitionStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'entregue', paymentMethod: 'pix' })),
       },
     });
 
@@ -2383,7 +2445,7 @@ describe('OrdersController', () => {
       recomputeRestaurantBilling,
       orderRepository: {
         findById: jest.fn().mockResolvedValue(buildOrder({ status: 'aguardandoConfirmacao', paymentMethod })),
-        updateStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'confirmado', paymentMethod })),
+        transitionStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'confirmado', paymentMethod })),
       },
     });
 
@@ -2402,7 +2464,7 @@ describe('OrdersController', () => {
       recomputeRestaurantBilling,
       orderRepository: {
         findById: jest.fn().mockResolvedValue(buildOrder({ status: 'aguardandoConfirmacao', paymentMethod: 'cash' })),
-        updateStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'confirmado', paymentMethod: 'cash' })),
+        transitionStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'confirmado', paymentMethod: 'cash' })),
       },
     });
 
@@ -2421,7 +2483,7 @@ describe('OrdersController', () => {
       recomputeRestaurantBilling,
       orderRepository: {
         findById: jest.fn().mockResolvedValue(buildOrder({ status: 'saiuParaEntrega', paymentMethod: 'cash' })),
-        updateStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'entregue', paymentMethod: 'cash' })),
+        transitionStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'entregue', paymentMethod: 'cash' })),
       },
     });
 
@@ -2440,7 +2502,7 @@ describe('OrdersController', () => {
     const { cashRegisterService, routes } = setup({
       orderRepository: {
         findById: jest.fn().mockResolvedValue(buildOrder({ status: 'aguardandoConfirmacao', paymentMethod: 'creditCardOnline' })),
-        updateStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'confirmado', paymentMethod: 'creditCardOnline' })),
+        transitionStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'confirmado', paymentMethod: 'creditCardOnline' })),
       },
     });
 
@@ -2459,7 +2521,7 @@ describe('OrdersController', () => {
     const { cashRegisterService, routes } = setup({
       orderRepository: {
         findById: jest.fn().mockResolvedValue(buildOrder({ status: 'saiuParaEntrega', paymentMethod: 'creditCardOnline' })),
-        updateStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'entregue', paymentMethod: 'creditCardOnline' })),
+        transitionStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'entregue', paymentMethod: 'creditCardOnline' })),
       },
     });
 
@@ -2476,7 +2538,7 @@ describe('OrdersController', () => {
     const confirm = setup({
       orderRepository: {
         findById: jest.fn().mockResolvedValue(buildOrder({ status: 'aguardandoConfirmacao', paymentMethod: 'creditCardOnline', source: 'ifood' })),
-        updateStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'confirmado', paymentMethod: 'creditCardOnline', source: 'ifood' })),
+        transitionStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'confirmado', paymentMethod: 'creditCardOnline', source: 'ifood' })),
       },
     });
     await runOperatorChain(
@@ -2489,7 +2551,7 @@ describe('OrdersController', () => {
     const deliver = setup({
       orderRepository: {
         findById: jest.fn().mockResolvedValue(buildOrder({ status: 'saiuParaEntrega', paymentMethod: 'creditCardOnline', source: 'ifood' })),
-        updateStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'entregue', paymentMethod: 'creditCardOnline', source: 'ifood' })),
+        transitionStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'entregue', paymentMethod: 'creditCardOnline', source: 'ifood' })),
       },
     });
     await runOperatorChain(
@@ -2603,7 +2665,7 @@ describe('OrdersController', () => {
         { json: jest.fn() },
       ),
     ).rejects.toMatchObject({ statusCode: 400 });
-    expect(orderRepository.updateStatus).not.toHaveBeenCalled();
+    expect(orderRepository.transitionStatus).not.toHaveBeenCalled();
   });
 
   it('PATCH /restaurants/me/orders/:id/status lança 404 quando o pedido é de outro restaurante', async () => {
@@ -2630,7 +2692,7 @@ describe('OrdersController', () => {
       { json },
     );
 
-    expect(orderRepository.updateStatus).toHaveBeenCalledWith('o-1', 'cancelado', 'r-1', 'Cliente desistiu');
+    expect(orderRepository.transitionStatus).toHaveBeenCalledWith('o-1', expect.any(String), 'cancelado', 'r-1', 'Cliente desistiu');
     expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ status: 'cancelado' }));
   });
 
@@ -2670,7 +2732,7 @@ describe('OrdersController', () => {
       { restaurantId: 'r-1', params: { id: 'o-1' }, body: { reason: 'Cliente desistiu' } },
       { json: jest.fn() },
     );
-    expect(orderRepository.updateStatus).toHaveBeenCalledWith('o-1', 'cancelado', 'r-1', 'Cliente desistiu');
+    expect(orderRepository.transitionStatus).toHaveBeenCalledWith('o-1', expect.any(String), 'cancelado', 'r-1', 'Cliente desistiu');
   });
 
   // specs/0213-caixa-pix-na-confirmacao REQ-3/REQ-4/REQ-5 — AC-3/AC-4/AC-5: estorna o movimento
@@ -2823,7 +2885,7 @@ describe('OrdersController', () => {
       { json },
     );
 
-    expect(orderRepository.updateStatus).toHaveBeenCalledWith('o-1', 'cancelado', 'r-1', 'Cliente desistiu');
+    expect(orderRepository.transitionStatus).toHaveBeenCalledWith('o-1', expect.any(String), 'cancelado', 'r-1', 'Cliente desistiu');
     expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ status: 'cancelado' }));
   });
 
@@ -2838,7 +2900,7 @@ describe('OrdersController', () => {
         { json: jest.fn() },
       ),
     ).rejects.toMatchObject({ statusCode: 400 });
-    expect(orderRepository.updateStatus).not.toHaveBeenCalled();
+    expect(orderRepository.transitionStatus).not.toHaveBeenCalled();
   });
 
   it('0176: consumidor não pode cancelar saiuParaEntrega', async () => {
@@ -2850,7 +2912,7 @@ describe('OrdersController', () => {
       { user: { uid: 'customer-1' }, params: { id: 'o-1' } },
       { json: jest.fn() },
     )).rejects.toMatchObject({ statusCode: 400 });
-    expect(orderRepository.updateStatus).not.toHaveBeenCalled();
+    expect(orderRepository.transitionStatus).not.toHaveBeenCalled();
   });
 
   it.each(['garcom', 'motoboy'])('0176: %s não ganha autorização para cancelamento administrativo', async (operatorRole) => {
@@ -2858,7 +2920,7 @@ describe('OrdersController', () => {
     await expect(routes['PATCH /restaurants/me/orders/:id/cancel'][2](
       { operatorRole, restaurantId: 'r-1' }, { json: jest.fn() },
     )).rejects.toMatchObject({ statusCode: 403 });
-    expect(orderRepository.updateStatus).not.toHaveBeenCalled();
+    expect(orderRepository.transitionStatus).not.toHaveBeenCalled();
   });
 
   it('AC-4: GET /restaurants/me/sales-summary devolve o agregado do período, escopado ao restaurante do operador', async () => {
@@ -3089,7 +3151,7 @@ describe('OrdersController', () => {
         { json },
       );
 
-      expect(orderRepository.updateStatus).toHaveBeenCalledWith('o-1', 'confirmado', 'r-1');
+      expect(orderRepository.transitionStatus).toHaveBeenCalledWith('o-1', expect.any(String), 'confirmado', 'r-1');
       const [, payload] = json.mock.calls[0] as [number, Record<string, unknown>];
       expect(payload).toMatchObject({ status: 'confirmado', payment: { status: 'aprovado' } });
       expect(whatsAppNotificationService.sendOrderStatusUpdate).toHaveBeenCalledWith(expect.objectContaining({ id: 'o-1', status: 'confirmado' }));
@@ -3112,7 +3174,7 @@ describe('OrdersController', () => {
         { json },
       );
 
-      expect(orderRepository.updateStatus).toHaveBeenCalledWith('o-1', 'confirmado', 'r-1');
+      expect(orderRepository.transitionStatus).toHaveBeenCalledWith('o-1', expect.any(String), 'confirmado', 'r-1');
       const [, payload] = json.mock.calls[0] as [number, Record<string, unknown>];
       expect(payload).toMatchObject({ status: 'confirmado', payment: { status: 'aprovado' } });
       // Curto-circuito (`options.manual`) — nem precisa consultar o restaurante.
@@ -3132,7 +3194,7 @@ describe('OrdersController', () => {
         { json: jest.fn() },
       );
 
-      expect(orderRepository.updateStatus).not.toHaveBeenCalled();
+      expect(orderRepository.transitionStatus).not.toHaveBeenCalled();
     });
 
     it('T005: PATCH .../payment/confirm rejeita (409) quando o pagamento já foi confirmado', async () => {
@@ -3442,7 +3504,7 @@ describe('OrdersController', () => {
         { restaurantId: 'r-1', params: { id: 'o-1' }, body: { reason: 'Cliente desistiu' } },
         { json: jest.fn() },
       );
-      expect(orderRepository.updateStatus).toHaveBeenCalledWith('o-1', 'cancelado', 'r-1', 'Cliente desistiu');
+      expect(orderRepository.transitionStatus).toHaveBeenCalledWith('o-1', expect.any(String), 'cancelado', 'r-1', 'Cliente desistiu');
       expect(productRepository.restoreStock).toHaveBeenCalledWith('p-1', 1);
       expect(stockMovementRepository.create).toHaveBeenCalledWith(expect.objectContaining({ operationId: 'reserve-1:release' }));
       expect(MockedAsaasClient.prototype.refundCharge).toHaveBeenCalledWith('pay_1');
@@ -4011,7 +4073,7 @@ describe('OrdersController', () => {
         restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ cashbackPercent: 10 })) },
         orderRepository: {
           findById: jest.fn().mockResolvedValue(buildOrder({ status: 'saiuParaEntrega' })),
-          updateStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'entregue', total: 30 })),
+          transitionStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'entregue', total: 30 })),
         },
       });
 
@@ -4033,7 +4095,7 @@ describe('OrdersController', () => {
         restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ loyaltyGoalOrders: 10, loyaltyRewardValue: 15 })) },
         orderRepository: {
           findById: jest.fn().mockResolvedValue(buildOrder({ status: 'saiuParaEntrega' })),
-          updateStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'entregue' })),
+          transitionStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'entregue' })),
         },
       });
 
@@ -4058,7 +4120,7 @@ describe('OrdersController', () => {
           },
           orderRepository: {
             findById: jest.fn().mockResolvedValue(buildOrder({ status: 'saiuParaEntrega' })),
-            updateStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'entregue', total: 15 })),
+            transitionStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'entregue', total: 15 })),
           },
         });
 
@@ -4082,7 +4144,7 @@ describe('OrdersController', () => {
           },
           orderRepository: {
             findById: jest.fn().mockResolvedValue(buildOrder({ status: 'saiuParaEntrega' })),
-            updateStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'entregue', total: 25 })),
+            transitionStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'entregue', total: 25 })),
           },
         });
 
@@ -4104,7 +4166,7 @@ describe('OrdersController', () => {
           restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ loyaltyGoalOrders: 5, loyaltyRewardValue: 15 })) },
           orderRepository: {
             findById: jest.fn().mockResolvedValue(buildOrder({ status: 'saiuParaEntrega' })),
-            updateStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'entregue', total: 1 })),
+            transitionStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'entregue', total: 1 })),
           },
         });
 
@@ -4146,7 +4208,7 @@ describe('OrdersController', () => {
           restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant(restaurant)) },
           orderRepository: {
             findById: jest.fn().mockResolvedValue(buildOrder({ status: 'saiuParaEntrega' })),
-            updateStatus: jest.fn().mockResolvedValue(order),
+            transitionStatus: jest.fn().mockResolvedValue(order),
           },
         });
         await runOperatorChain(
@@ -4450,7 +4512,7 @@ describe('OrdersController', () => {
         { json },
       );
 
-      expect(orderRepository.updateStatus).toHaveBeenCalledWith('o-1', 'emPreparo', 'r-1');
+      expect(orderRepository.transitionStatus).toHaveBeenCalledWith('o-1', expect.any(String), 'emPreparo', 'r-1');
       expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ status: 'emPreparo' }));
     });
 
@@ -4468,7 +4530,7 @@ describe('OrdersController', () => {
             { json: jest.fn() },
           ),
         ).rejects.toMatchObject({ statusCode: 403 });
-        expect(orderRepository.updateStatus).not.toHaveBeenCalled();
+        expect(orderRepository.transitionStatus).not.toHaveBeenCalled();
       },
     );
   });
@@ -4495,7 +4557,7 @@ describe('OrdersController', () => {
       const { routes } = setup({
         orderRepository: {
           findById: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', status: 'emPreparo', ...orderOverrides })),
-          updateStatus: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', status: 'saiuParaEntrega', ...orderOverrides })),
+          transitionStatus: jest.fn().mockResolvedValue(buildOrder({ source: 'ifood', status: 'saiuParaEntrega', ...orderOverrides })),
         },
         restaurantRepository: { findById: jest.fn().mockResolvedValue(ifoodRestaurant()) },
       });
@@ -4618,7 +4680,6 @@ describe('OrdersController', () => {
       await controller.markDeliveredViaExternalCourier('o-1', 'r-1');
 
       expect(orderRepository.transitionStatus).toHaveBeenCalledWith('o-1', 'saiuParaEntrega', 'entregue', 'r-1');
-      expect(orderRepository.updateStatus).not.toHaveBeenCalled();
       expect(whatsAppNotificationService.sendOrderStatusUpdate).toHaveBeenCalled();
       expect(cashRegisterService.addAutomaticEntry).toHaveBeenCalled();
     });
@@ -4669,7 +4730,6 @@ describe('OrdersController', () => {
       await controller.markOutForDeliveryViaExternalCourier('o-1', 'r-1');
 
       expect(orderRepository.transitionStatus).toHaveBeenCalledWith('o-1', 'emPreparo', 'saiuParaEntrega', 'r-1');
-      expect(orderRepository.updateStatus).not.toHaveBeenCalled();
       expect(whatsAppNotificationService.sendOrderStatusUpdate).toHaveBeenCalled();
     });
 
@@ -5052,7 +5112,7 @@ describe('OrdersController', () => {
       const { paymentRepository, orderRepository, routes } = setup({
         orderRepository: {
           findById: jest.fn().mockResolvedValue(buildOrder({ paymentMethod: 'creditCardOnline', status: 'confirmado' })),
-          updateStatus: jest.fn().mockResolvedValue(buildOrder({ paymentMethod: 'creditCardOnline', status: 'cancelado' })),
+          transitionStatus: jest.fn().mockResolvedValue(buildOrder({ paymentMethod: 'creditCardOnline', status: 'cancelado' })),
         },
         paymentRepository: {
           findByOrderId: jest.fn().mockResolvedValue(buildPayment({ method: 'creditCardOnline', status: 'aprovado', externalReference: '192732502932', provider: 'mercadopago' })),
@@ -5063,7 +5123,7 @@ describe('OrdersController', () => {
 
       await runOperatorChain(routes['PATCH /restaurants/me/orders/:id/cancel'], { restaurantId: 'r-1', params: { id: 'o-1' }, body: { reason: 'teste' } }, { json: jest.fn() });
 
-      expect(orderRepository.updateStatus).toHaveBeenCalledWith('o-1', 'cancelado', 'r-1', 'teste');
+      expect(orderRepository.transitionStatus).toHaveBeenCalledWith('o-1', expect.any(String), 'cancelado', 'r-1', 'teste');
       expect(markRefundFailed).toHaveBeenCalledWith('o-1', expect.stringContaining('Mercado Pago: Mercado Pago API (POST /v1/payments/1/refunds) respondeu 401'));
       expect(paymentRepository.markAsRefunded).not.toHaveBeenCalled();
       errorSpy.mockRestore();
@@ -5076,7 +5136,7 @@ describe('OrdersController', () => {
       const { routes } = setup({
         orderRepository: {
           findById: jest.fn().mockResolvedValue(buildOrder({ paymentMethod: 'pix', status: 'confirmado' })),
-          updateStatus: jest.fn().mockResolvedValue(buildOrder({ paymentMethod: 'pix', status: 'cancelado' })),
+          transitionStatus: jest.fn().mockResolvedValue(buildOrder({ paymentMethod: 'pix', status: 'cancelado' })),
         },
         paymentRepository: {
           findByOrderId: jest.fn().mockResolvedValue(buildPayment({ method: 'pix', status: 'aprovado', externalReference: 'pay_1', provider: 'asaas' })),
@@ -5097,7 +5157,7 @@ describe('OrdersController', () => {
       const { paymentRepository, routes } = setup({
         orderRepository: {
           findById: jest.fn().mockResolvedValue(buildOrder({ paymentMethod: 'creditCardOnline', status: 'confirmado' })),
-          updateStatus: jest.fn().mockResolvedValue(buildOrder({ paymentMethod: 'creditCardOnline', status: 'cancelado' })),
+          transitionStatus: jest.fn().mockResolvedValue(buildOrder({ paymentMethod: 'creditCardOnline', status: 'cancelado' })),
         },
         paymentRepository: {
           findByOrderId: jest.fn().mockResolvedValue(buildPayment({ method: 'creditCardOnline', status: 'aprovado', externalReference: 'mp-1', provider: 'mercadopago' })),
@@ -5306,7 +5366,7 @@ describe('OrdersController', () => {
       const { routes } = setup({
         orderRepository: {
           findById: jest.fn().mockResolvedValue(buildOrder({ status: 'confirmado', orderNumber: 45, total: 52.9, paymentMethod: 'pix' })),
-          updateStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'cancelado', orderNumber: 45 })),
+          transitionStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'cancelado', orderNumber: 45 })),
         },
       });
 

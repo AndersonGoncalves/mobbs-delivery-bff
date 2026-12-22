@@ -6,7 +6,7 @@ import type { IObligationPaymentObserver } from './i-obligation-payment-observer
 /** Só o método de `AsaasClient` que a reconciliação precisa — consulta por id direto (a
  * obligation já tem `asaasChargeId` persistido, diferente da emissão, que ainda não sabe o id). */
 export interface PlatformAsaasPaymentClient {
-  getPayment(chargeId: string): Promise<{ id: string; status: string; refundedValue?: number }>;
+  getPayment(chargeId: string): Promise<{ id: string; status: string; value?: number; refundedValue?: number; externalReference?: string }>;
 }
 
 // Valores reais do campo `status` de um pagamento Asaas (verificado em

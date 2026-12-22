@@ -165,7 +165,7 @@ describe('NinetyNineFoodWebhookController (specs/0122-integracao-99food REQ-1/RE
 
       await routes['POST /webhooks/99food'].at(-1)!(signedRequest(rawBody), { send });
 
-      expect(customerRepository.createStandalone).toHaveBeenCalledWith('Ana', '11999998888');
+      expect(customerRepository.createStandalone).toHaveBeenCalledWith('Ana', '11999998888', 'restaurant-1');
       expect(orderRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           restaurantId: 'restaurant-1',

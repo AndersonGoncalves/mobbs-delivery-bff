@@ -3,6 +3,7 @@ import { IRestaurantRepository } from '../../restaurants/domain/repositories/res
 import type { IPlatformConfigRepository } from '../../platform-config/domain/platform-config.repository.interface';
 import { AsaasClient } from '../infra/asaas-client';
 import { AsaasOnboardingController } from './asaas-onboarding.controller';
+import { configureAuditRecorder } from '../../audit-log/domain/audit-recorder';
 
 jest.mock('../infra/asaas-client');
 // Controller lança erro cedo sem `environment.asaas.apiKey` (chave da conta mãe) configurada —
@@ -373,6 +374,54 @@ describe('AsaasOnboardingController (specs/0101-integracao-asaas, fase 1)', () =
         asaasTransferPixKeyType: 'EMAIL',
       });
       expect(json).toHaveBeenCalledWith(200, { asaasTransferPixKey: 'dono@primepizza.com', asaasTransferPixKeyType: 'EMAIL' });
+    });
+
+    // specs/0361 REQ-18/AC-15 — o 3º handler da cadeia é a trava de papel.
+    describe('specs/0361 AC-15 — só o Dono troca a chave e transfere', () => {
+      afterEach(() => configureAuditRecorder(null));
+
+      it.each([
+        ['gerente', false], ['gerente', true], ['financeiro', false],
+      ])('%s (acesso total: %s) → 403 nas duas rotas', async (operatorRole, hasFullAccess) => {
+        const { routes } = setup();
+        for (const route of ['POST /restaurants/me/asaas/transfer-pix-key', 'POST /restaurants/me/asaas/transfer']) {
+          const guard = routes[route][2] as unknown as (req: unknown) => Promise<void>;
+          await expect(guard({ restaurantId: 'r-1', operatorRole, hasFullAccess })).rejects.toMatchObject({ statusCode: 403 });
+        }
+      });
+
+      it('Dono → 200 e grava auditoria da troca de chave (mascarada) e da transferência (valor e chave mascarada)', async () => {
+        const create = jest.fn().mockResolvedValue(undefined);
+        configureAuditRecorder({ create, list: jest.fn() } as never);
+        MockedAsaasClient.prototype.getBalance = jest.fn().mockResolvedValue({ balance: 500 });
+        MockedAsaasClient.prototype.createTransfer = jest.fn().mockResolvedValue({ id: 'tr_3', status: 'PENDING', value: 500 });
+        const { routes } = setup({
+          restaurantRepository: {
+            findById: jest.fn().mockResolvedValue({ id: 'r-1', asaasApiKey: 'key-subconta', asaasTransferPixKey: 'dono@primepizza.com', asaasTransferPixKeyType: 'EMAIL' }),
+          },
+        });
+        const ownerReq = { restaurantId: 'r-1', operatorId: 'op-dono', operatorRole: 'dono' };
+        for (const route of ['POST /restaurants/me/asaas/transfer-pix-key', 'POST /restaurants/me/asaas/transfer']) {
+          await (routes[route][2] as unknown as (req: unknown) => Promise<void>)(ownerReq);
+        }
+        const json = jest.fn();
+
+        await runOperatorChain(
+          routes['POST /restaurants/me/asaas/transfer-pix-key'],
+          { ...ownerReq, body: { pixAddressKey: 'novo@primepizza.com', pixAddressKeyType: 'EMAIL' } } as never,
+          { json, send: jest.fn() },
+        );
+        await runOperatorChain(routes['POST /restaurants/me/asaas/transfer'], ownerReq as never, { json, send: jest.fn() });
+
+        expect(json).toHaveBeenCalledTimes(2);
+        expect(json.mock.calls.every(([status]) => status === 200)).toBe(true);
+        const events = create.mock.calls.map(([event]) => event);
+        expect(events).toEqual([
+          expect.objectContaining({ action: 'asaas.transfer_pix_key_changed', area: 'financeiro', description: expect.stringContaining('*****************om') }),
+          expect.objectContaining({ action: 'asaas.transfer_requested', description: expect.stringMatching(/500,00.*\*+om/) }),
+        ]);
+        expect(JSON.stringify(events)).not.toContain('primepizza.com');
+      });
     });
 
     it('chave Pix inválida pro tipo selecionado é rejeitada (400)', async () => {

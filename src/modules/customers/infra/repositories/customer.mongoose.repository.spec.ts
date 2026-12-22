@@ -15,7 +15,12 @@ describe('CustomerMongooseRepository.createByRestaurant (specs/0229 REQ-6)', () 
 
     const result = await new CustomerMongooseRepository().createByRestaurant('r-1', 'Outro nome', '5585999990000');
 
-    expect(update).toHaveBeenCalledWith('firebase-uid-1', { $addToSet: { linkedRestaurantIds: 'r-1' } }, { new: true });
+    // specs/0361 REQ-13 — guarda também o nome que este restaurante digitou (é o que ele passa a ver).
+    expect(update).toHaveBeenCalledWith(
+      'firebase-uid-1',
+      { $addToSet: { linkedRestaurantIds: 'r-1' }, $set: { 'linkedRestaurantNames.r-1': 'Outro nome' } },
+      { new: true },
+    );
     expect(result).toMatchObject({ id: 'firebase-uid-1', name: 'Cliente do app', createdByRestaurantId: 'r-outro', linkedRestaurantIds: ['r-1'] });
   });
 
@@ -28,5 +33,15 @@ describe('CustomerMongooseRepository.createByRestaurant (specs/0229 REQ-6)', () 
 
     expect(update).not.toHaveBeenCalled();
     expect(result).toMatchObject({ id: 'retaguarda_1', createdByRestaurantId: 'r-1' });
+  });
+
+  it('specs/0361: devolve os nomes digitados como objeto comum (o lean pode trazer Map)', async () => {
+    const linked = { _id: 'firebase-uid-1', name: 'Cliente do app', email: 'c@gmail.com', phone: '5585999990000', linkedRestaurantNames: new Map([['r-1', 'Outro nome']]) };
+    jest.spyOn(CustomerModel, 'findOne').mockReturnValue(lean(linked));
+    jest.spyOn(CustomerModel, 'findByIdAndUpdate').mockReturnValue(lean(linked));
+
+    const result = await new CustomerMongooseRepository().createByRestaurant('r-1', 'Outro nome', '5585999990000');
+
+    expect(result.linkedRestaurantNames).toEqual({ 'r-1': 'Outro nome' });
   });
 });

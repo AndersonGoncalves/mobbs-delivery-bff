@@ -40,6 +40,8 @@ function buildFakeRepository(initial: Partial<ICustomerBalance> = {}): ICustomer
       return snapshot();
     }),
     addTransaction: jest.fn().mockImplementation(async (input: NewCustomerBalanceTransactionInput) => {
+      // specs/0361 REQ-15 — mesmo comportamento do índice único parcial `(orderId, source)`.
+      if (input.orderId && transactions.some((t) => t.orderId === input.orderId && t.source === input.source)) return null;
       const transaction: ICustomerBalanceTransaction = { id: `t-${transactions.length + 1}`, createdAt: new Date().toISOString(), ...input };
       transactions.push(transaction);
       return transaction;
@@ -49,6 +51,39 @@ function buildFakeRepository(initial: Partial<ICustomerBalance> = {}): ICustomer
 }
 
 describe('CustomerBalanceService (specs/0131-cashback-app + specs/0132-programa-fidelidade-app)', () => {
+  describe('specs/0361 REQ-15 — idempotente por (orderId, source)', () => {
+    it('AC-11: 10 devoluções simultâneas do mesmo pedido devolvem o cashback uma vez só', async () => {
+      const repository = buildFakeRepository();
+      const service = new CustomerBalanceService(repository);
+
+      await Promise.all(Array.from({ length: 10 }, () => service.refundRedemption(CUSTOMER_ID, RESTAURANT_ID, 7, 'o-9')));
+
+      expect((await service.getOrCreate(CUSTOMER_ID, RESTAURANT_ID)).balance).toBe(7);
+      expect(await service.getHistory(CUSTOMER_ID, RESTAURANT_ID)).toHaveLength(1);
+    });
+
+    it('crédito de cashback e recompensa repetidos para o mesmo pedido creditam uma vez cada', async () => {
+      const repository = buildFakeRepository();
+      const service = new CustomerBalanceService(repository);
+
+      await service.creditCashback(CUSTOMER_ID, RESTAURANT_ID, 5, 'o-1');
+      await service.creditCashback(CUSTOMER_ID, RESTAURANT_ID, 5, 'o-1');
+      await service.creditLoyaltyReward(CUSTOMER_ID, RESTAURANT_ID, 10, 'o-1');
+      await service.creditLoyaltyReward(CUSTOMER_ID, RESTAURANT_ID, 10, 'o-1');
+
+      expect((await service.getOrCreate(CUSTOMER_ID, RESTAURANT_ID)).balance).toBe(15);
+    });
+
+    it('resgate repetido para o mesmo pedido desfaz o segundo débito', async () => {
+      const repository = buildFakeRepository({ balance: 20 });
+      const service = new CustomerBalanceService(repository);
+
+      expect(await service.debitRedemption(CUSTOMER_ID, RESTAURANT_ID, 5, 50, 'o-3')).toBe(5);
+      expect(await service.debitRedemption(CUSTOMER_ID, RESTAURANT_ID, 5, 50, 'o-3')).toBe(0);
+      expect((await service.getOrCreate(CUSTOMER_ID, RESTAURANT_ID)).balance).toBe(15);
+    });
+  });
+
   it('AC-2: credita cashback e grava a transação correspondente', async () => {
     const repository = buildFakeRepository();
     const service = new CustomerBalanceService(repository);

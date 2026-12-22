@@ -21,6 +21,12 @@ const resellerSchema = new Schema(
     },
     supportAddendumAcceptedAt: { type: Date, required: false },
     supportAddendumVersion: { type: String, required: false },
+    // specs/0361 REQ-1 — conta que cadastrou a revenda (ausente nas criadas pelo admin ou antes da migração REQ-1a).
+    signupUid: { type: String, required: false },
+    // specs/0361 REQ-19 — ausente = aprovado (revendedores antigos e os criados pelo admin).
+    approvalStatus: { type: String, enum: ['pendente', 'aprovado', 'recusado'], required: false },
+    approvalDecidedAt: { type: Date, required: false },
+    approvalDecidedBy: { type: String, required: false },
   },
   { _id: false },
 );

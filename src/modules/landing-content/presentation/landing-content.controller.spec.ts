@@ -252,10 +252,10 @@ describe('LandingContentController - 0183', () => {
   it('limita 5 envios por hora por IP', async () => {
     const { run } = setup();
     const body = { authorName: 'Maria', businessName: 'Pizzaria', text: 'Sistema muito bom de usar' };
-    const req = { body, headers: { 'x-forwarded-for': '1.2.3.4' } };
+    const req = { body, headers: { 'cf-connecting-ip': '1.2.3.4' } };
     for (let i = 0; i < 5; i += 1) await run('POST /landing/testimonials', req);
     await expect(run('POST /landing/testimonials', req)).rejects.toMatchObject({ statusCode: 429 });
-    await expect(run('POST /landing/testimonials', { ...req, headers: { 'x-forwarded-for': '5.6.7.8' } })).resolves.toBeDefined();
+    await expect(run('POST /landing/testimonials', { ...req, headers: { 'cf-connecting-ip': '5.6.7.8' } })).resolves.toBeDefined();
   });
 
   it('moderação: lista com filtro, altera status e exclui; id inexistente dá 404', async () => {

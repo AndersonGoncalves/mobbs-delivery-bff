@@ -1,6 +1,8 @@
 services:
   api:
     command: ["node", "--inspect=0.0.0.0:9229", "dist/main.js"]
+    # specs/0361 REQ-12 — a 3001 já vem do docker-compose.yml (127.0.0.1); repetir "3001:3001" aqui
+    # somaria uma publicação em 0.0.0.0 na mesma porta. O inspetor do Node também só no 127.0.0.1
+    # (quem alcança a 9229 executa código dentro do container).
     ports:
-      - "3001:3001"
-      - "9229:9229"
+      - "127.0.0.1:9229:9229"

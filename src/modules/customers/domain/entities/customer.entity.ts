@@ -36,6 +36,9 @@ export interface ICustomer {
   /** specs/0229 REQ-6 — restaurantes que só VINCULARAM este cliente (telefone já cadastrado em
    * "Novo cliente"/cadastro rápido do PDV); dá visibilidade, nunca direito de editar o cadastro. */
   linkedRestaurantIds?: string[];
+  /** specs/0361 REQ-13 — nome que cada restaurante só VINCULADO digitou (`restaurantId → nome`). É
+   * o nome que esse restaurante vê: o do cadastro (do cliente ou de outra loja) não é dele. */
+  linkedRestaurantNames?: Record<string, string>;
 }
 
 /**

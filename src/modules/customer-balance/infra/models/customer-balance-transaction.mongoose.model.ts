@@ -15,5 +15,11 @@ const customerBalanceTransactionSchema = new Schema(
 
 // REQ-8 (0131)/REQ-6 (0132) — histórico por cliente+restaurante, mais recente primeiro.
 customerBalanceTransactionSchema.index({ customerId: 1, restaurantId: 1, createdAt: -1 });
+// specs/0361 REQ-15 — cada movimento ligado a pedido acontece no máximo uma vez por `(orderId, source)`:
+// cancelamentos/entregas repetidos não devolvem nem creditam de novo. Parcial: movimentos sem pedido ficam fora.
+customerBalanceTransactionSchema.index(
+  { orderId: 1, source: 1 },
+  { unique: true, partialFilterExpression: { orderId: { $exists: true } } },
+);
 
 export const CustomerBalanceTransactionModel = model('CustomerBalanceTransaction', customerBalanceTransactionSchema, 'customer_balance_transaction');

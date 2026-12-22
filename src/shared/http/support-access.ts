@@ -40,10 +40,13 @@ export function buildSupportOperator(restaurantId: string, email: string): IRest
  * `modules/resellers` e ligada no `main.ts`.
  */
 export interface ResellerSupportAccess {
-  /** Revendedor ativo, com vínculo de suporte ativo neste restaurante; `null` se não. */
-  resolve(email: string, restaurantId: string): Promise<{ resellerId: string; resellerName: string } | null>;
-  /** Ids dos restaurantes com vínculo de suporte ativo deste e-mail de revendedor (vazio se não for revendedor ativo). */
-  listRestaurantIds(email: string): Promise<string[]>;
+  /** Revendedor ativo, com vínculo de suporte ativo neste restaurante; `null` se não. `signupUid` (specs/0361 REQ-1):
+   * conta que cadastrou a revenda, para aceitar senha sem e-mail confirmado só nela. */
+  resolve(email: string, restaurantId: string): Promise<{ resellerId: string; resellerName: string; signupUid?: string } | null>;
+  /** Ids dos restaurantes com vínculo de suporte ativo deste e-mail de revendedor (vazio se não for revendedor ativo).
+   * specs/0361 REQ-1 — com `untrustedUid` (conta com senha e e-mail não confirmado), só devolve algo se a revenda foi
+   * cadastrada por essa mesma conta (`signupUid === untrustedUid`). */
+  listRestaurantIds(email: string, untrustedUid?: string): Promise<string[]>;
 }
 
 export const RESELLER_SUPPORT_OPERATOR_PREFIX = 'revendedor-';

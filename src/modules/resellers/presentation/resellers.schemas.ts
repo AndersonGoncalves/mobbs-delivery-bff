@@ -30,9 +30,9 @@ export const resellerProspectInputSchema = z.object({
   notes: z.string().trim().min(1).optional(),
 });
 
-/** REQ-8. */
-export const convertProspectSchema = z.object({
-  restaurantId: z.string().trim().min(1),
+/** specs/0361 REQ-19 — admin aprova ou recusa o autocadastro do revendedor. */
+export const resellerApprovalSchema = z.object({
+  decision: z.enum(['aprovar', 'recusar']),
 });
 
 /** Pedido explícito do usuário (follow-up) — dados bancários autoatendidos. */

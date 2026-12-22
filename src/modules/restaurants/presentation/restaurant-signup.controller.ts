@@ -19,6 +19,7 @@ import { signupSchema } from './restaurants.schemas';
 import { IRawMaterialRepository } from '../../raw-materials/domain/repositories/raw-material.repository.interface';
 import { IResellerRepository } from '../../resellers/domain/repositories/reseller.repository.interface';
 import { IResellerClientRepository } from '../../resellers/domain/repositories/reseller-client.repository.interface';
+import { resellerApprovalStatus } from '../../resellers/domain/entities/reseller.entity';
 import { ISignupWelcomeNotifier } from '../domain/services/i-signup-welcome-notifier';
 
 /**
@@ -85,7 +86,10 @@ export class RestaurantSignupController extends BaseRouter {
         isActive: false,
         openingConfirmation: { addressConfirmedAt: null, businessHoursConfirmedAt: null },
       });
-      await this.restaurantOperatorRepository.create(restaurant.id, email, 'dono', ownerName);
+      // specs/0361 REQ-1 — `createdByUid`: esta conta criou a loja e entra nela mesmo antes de confirmar o e-mail.
+      await this.restaurantOperatorRepository.create(restaurant.id, email, 'dono', ownerName, undefined, undefined, req.user!.uid);
+      // specs/0361 REQ-17 — a indicação nasce `aguardando` (o repositório grava assim); só vira "a pagar" com a 1ª
+      // mensalidade paga ou 30 dias + 10 pedidos entregues (`ReferralQualificationService`).
       if (referrerCustomerId) {
         await this.referralRepository.create({
           referrerCustomerId,
@@ -95,7 +99,8 @@ export class RestaurantSignupController extends BaseRouter {
       }
       // REQ-10 — restaurante recém-criado nunca tem vínculo prévio, então não há colisão possível
       // aqui (diferente da conversão manual, que checa explicitamente — plan.md decisão 3).
-      if (reseller && reseller.isActive) {
+      // specs/0361 REQ-24 — continua automático (origem `link`), mas só para revendedor já aprovado (REQ-19).
+      if (reseller && reseller.isActive && resellerApprovalStatus(reseller) === 'aprovado') {
         await this.resellerClientRepository.create({ resellerId: reseller.id, restaurantId: restaurant.id, origin: 'link' });
       }
       // REQ-9 — catálogo inicial típico do tipo de negócio, sem imagem, pronto pro dono editar.

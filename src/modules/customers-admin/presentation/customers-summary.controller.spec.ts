@@ -112,9 +112,17 @@ describe('CustomersSummaryController (specs/0016-clientes-retaguarda)', () => {
     };
     const customerRepository: Partial<ICustomerRepository> = {
       createByRestaurant: jest.fn().mockResolvedValue({ id: 'cust-novo', name: 'Novo Cliente', email: 'x@retaguarda.mobbs-delivery.local', phone: '5511999990000' }),
-      // specs/0229 REQ-6 — cliente avulso (`totem_…`, sem conta no app) que já pediu aqui: o
-      // restaurante pode editar nome/telefone. Cliente do app fica bloqueado (testes da 0229 abaixo).
-      findById: jest.fn().mockResolvedValue({ id: 'totem_1', name: 'Maria Silva', email: 'maria@example.com', phone: '5511999990000', document: '12345678901' }),
+      // specs/0229 REQ-6 / specs/0361 REQ-13 — cliente avulso (`totem_…`, sem conta no app) criado no
+      // atendimento deste restaurante: ele pode editar nome/telefone. Cliente do app fica bloqueado.
+      // Só o próprio `totem_1` é desta loja; qualquer outro id pedido é de outra loja.
+      findById: jest.fn().mockImplementation(async (id: string) => ({
+        id: 'totem_1',
+        name: 'Maria Silva',
+        email: 'maria@example.com',
+        phone: '5511999990000',
+        document: '12345678901',
+        ...(id === 'totem_1' ? { createdByRestaurantId: 'r-1' } : {}),
+      })),
       findByPhone: jest.fn().mockResolvedValue(null),
       findAllByPhone: jest.fn().mockResolvedValue([]),
       upsertProfile: jest.fn().mockImplementation(async (id, patch) => ({ id, ...patch })),
@@ -745,6 +753,145 @@ describe('CustomersSummaryController (specs/0016-clientes-retaguarda)', () => {
       await expect(
         runOperatorChain(routes[PROFILE], { restaurantId: 'r-1', params: { customerId: 'firebase-uid-1' } }, { json: jest.fn() }),
       ).rejects.toMatchObject({ statusCode: 404 });
+    });
+  });
+
+  // specs/0361 REQ-13 — dados de clientes entre lojas.
+  describe('specs/0361 REQ-13 — loja só vê dados de cliente que é dela', () => {
+    const POST = 'POST /restaurants/me/customers';
+    const PROFILE = 'GET /restaurants/me/customers-summary/:customerId/profile';
+    const otherStoreCustomer = {
+      id: 'retaguarda_outra',
+      name: 'Nome Real da Outra Loja',
+      email: 'real@cliente.com',
+      phone: '5585999990000',
+      document: '11144477735',
+      createdByRestaurantId: 'r-outra',
+    };
+
+    it('AC-10: POST com o telefone de um cliente de outra loja não devolve nome, CPF nem e-mail dele', async () => {
+      const updateContactByRestaurant = jest.fn();
+      const { customerRepository, routes } = setup({
+        customerRepository: {
+          findByPhone: jest.fn().mockResolvedValue(otherStoreCustomer),
+          createByRestaurant: jest.fn().mockResolvedValue({ ...otherStoreCustomer, linkedRestaurantIds: ['r-1'] }),
+          updateContactByRestaurant,
+        },
+        orderRepository: { findManyByCustomerAndRestaurant: jest.fn().mockResolvedValue([]) },
+      });
+      const json = jest.fn();
+
+      await runOperatorChain(routes[POST], { restaurantId: 'r-1', body: { name: 'Nome digitado', phone: '85999990000' } }, { json });
+
+      expect(customerRepository.createByRestaurant).toHaveBeenCalledWith('r-1', 'Nome digitado', '5585999990000');
+      expect(json).toHaveBeenCalledWith(201, { customerId: 'retaguarda_outra', name: 'Nome digitado', phone: '5585999990000', document: undefined, email: undefined });
+      const body = JSON.stringify(json.mock.calls[0][1]);
+      expect(body).not.toContain('Nome Real da Outra Loja');
+      expect(body).not.toContain('11144477735');
+      expect(body).not.toContain('real@cliente.com');
+      // Nem grava CPF/e-mail num cadastro que não é desta loja.
+      expect(updateContactByRestaurant).not.toHaveBeenCalled();
+    });
+
+    it('AC-10: CPF/e-mail enviados voltam como a loja mandou, sem tocar no cadastro de outra loja', async () => {
+      const updateContactByRestaurant = jest.fn();
+      const { routes } = setup({
+        customerRepository: {
+          findByPhone: jest.fn().mockResolvedValue({ ...otherStoreCustomer, document: undefined, email: 'x@totem.mobbs-delivery.local' }),
+          createByRestaurant: jest.fn().mockResolvedValue(otherStoreCustomer),
+          updateContactByRestaurant,
+        },
+        orderRepository: { findManyByCustomerAndRestaurant: jest.fn().mockResolvedValue([]) },
+      });
+      const json = jest.fn();
+
+      await runOperatorChain(
+        routes[POST],
+        { restaurantId: 'r-1', body: { name: 'Nome digitado', phone: '85999990000', document: '529.982.247-25', email: 'loja@exemplo.com' } },
+        { json },
+      );
+
+      expect(json).toHaveBeenCalledWith(201, expect.objectContaining({ name: 'Nome digitado', document: '52998224725', email: 'loja@exemplo.com' }));
+      expect(updateContactByRestaurant).not.toHaveBeenCalled();
+    });
+
+    it('cliente que já pediu nesta loja continua com os dados do cadastro', async () => {
+      const { routes } = setup({
+        customerRepository: {
+          findByPhone: jest.fn().mockResolvedValue(otherStoreCustomer),
+          createByRestaurant: jest.fn().mockResolvedValue(otherStoreCustomer),
+        },
+      });
+      const json = jest.fn();
+
+      await runOperatorChain(routes[POST], { restaurantId: 'r-1', body: { name: 'Nome digitado', phone: '85999990000' } }, { json });
+
+      expect(json).toHaveBeenCalledWith(201, expect.objectContaining({ name: 'Nome Real da Outra Loja', document: '11144477735', email: 'real@cliente.com' }));
+    });
+
+    it('perfil de cliente só vinculado: o nome que a loja digitou, sem CPF nem e-mail', async () => {
+      const { routes } = setup({
+        customerRepository: {
+          findById: jest.fn().mockResolvedValue({ ...otherStoreCustomer, linkedRestaurantIds: ['r-1'], linkedRestaurantNames: { 'r-1': 'Nome digitado' } }),
+        },
+        orderRepository: { findManyByCustomerAndRestaurant: jest.fn().mockResolvedValue([]) },
+      });
+      const json = jest.fn();
+
+      await runOperatorChain(routes[PROFILE], { restaurantId: 'r-1', params: { customerId: 'retaguarda_outra' } }, { json });
+
+      expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ name: 'Nome digitado', document: undefined, email: undefined }));
+      expect(JSON.stringify(json.mock.calls[0][1])).not.toContain('Nome Real da Outra Loja');
+    });
+
+    it('AC-10: venda lançada pela loja (PDV) com o telefone dele não libera nome, CPF, e-mail nem endereços', async () => {
+      const pdvSale = [buildOrder({ source: 'operador-web', operatorId: 'op-1' })];
+      const { addressRepository, routes } = setup({
+        customerRepository: {
+          findById: jest.fn().mockResolvedValue({ ...otherStoreCustomer, linkedRestaurantIds: ['r-1'], linkedRestaurantNames: { 'r-1': 'Nome digitado' } }),
+        },
+        orderRepository: { findManyByCustomerAndRestaurant: jest.fn().mockResolvedValue(pdvSale) },
+      });
+      const profileJson = jest.fn();
+      await runOperatorChain(routes[PROFILE], { restaurantId: 'r-1', params: { customerId: 'retaguarda_outra' } }, { json: profileJson });
+      expect(profileJson).toHaveBeenCalledWith(200, expect.objectContaining({ name: 'Nome digitado', document: undefined, email: undefined, canEditNameAndPhone: false }));
+
+      const addressesJson = jest.fn();
+      await runOperatorChain(routes['GET /restaurants/me/customers-summary/:customerId/addresses'], { restaurantId: 'r-1', params: { customerId: 'retaguarda_outra' } }, { json: addressesJson });
+      expect(addressesJson).toHaveBeenCalledWith(200, []);
+      expect(addressRepository.listByCustomer).not.toHaveBeenCalled();
+    });
+
+    it('mesa aberta pela loja (sem source) também não libera os dados', async () => {
+      const { routes } = setup({
+        customerRepository: { findById: jest.fn().mockResolvedValue({ ...otherStoreCustomer, linkedRestaurantIds: ['r-1'] }) },
+        orderRepository: { findManyByCustomerAndRestaurant: jest.fn().mockResolvedValue([buildOrder({ orderType: 'table' })]) },
+      });
+      const json = jest.fn();
+      await runOperatorChain(routes[PROFILE], { restaurantId: 'r-1', params: { customerId: 'retaguarda_outra' } }, { json });
+      expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ name: 'Cliente vinculado', document: undefined }));
+    });
+
+    it('pedido feito pelo próprio cliente no app libera os dados do cadastro', async () => {
+      const { routes } = setup({
+        customerRepository: { findById: jest.fn().mockResolvedValue({ ...otherStoreCustomer, linkedRestaurantIds: ['r-1'] }) },
+        orderRepository: { findManyByCustomerAndRestaurant: jest.fn().mockResolvedValue([buildOrder()]) },
+      });
+      const json = jest.fn();
+      await runOperatorChain(routes[PROFILE], { restaurantId: 'r-1', params: { customerId: 'retaguarda_outra' } }, { json });
+      expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ name: 'Nome Real da Outra Loja', document: '11144477735', email: 'real@cliente.com' }));
+    });
+
+    it('perfil de vínculo antigo (sem nome guardado) mostra "Cliente vinculado"', async () => {
+      const { routes } = setup({
+        customerRepository: { findById: jest.fn().mockResolvedValue({ ...otherStoreCustomer, linkedRestaurantIds: ['r-1'] }) },
+        orderRepository: { findManyByCustomerAndRestaurant: jest.fn().mockResolvedValue([]) },
+      });
+      const json = jest.fn();
+
+      await runOperatorChain(routes[PROFILE], { restaurantId: 'r-1', params: { customerId: 'retaguarda_outra' } }, { json });
+
+      expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ name: 'Cliente vinculado' }));
     });
   });
 });

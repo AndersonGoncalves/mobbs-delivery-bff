@@ -8,6 +8,8 @@ import type { ISubscriptionEventRepository } from '../domain/repositories/subscr
 import type { ISubscriptionObligationRepository } from '../domain/repositories/subscription-obligation.repository.interface';
 import type { PlatformBillingCycleService } from '../domain/services/platform-billing-cycle.service';
 import type { IObligationPaymentObserver } from '../domain/services/i-obligation-payment-observer.interface';
+import type { PlatformAsaasPaymentClient } from '../domain/services/reconciliation.service';
+import type { ISubscriptionObligation } from '../domain/entities/subscription-obligation.entity';
 
 // Mesmos eventos reais do Asaas verificados em docs.asaas.com (2026-10-27) — ver tasks.md
 // "Achados de leitura de código".
@@ -16,6 +18,17 @@ const REFUNDED_EVENTS = new Set(['PAYMENT_REFUNDED']);
 const OVERDUE_EVENTS = new Set(['PAYMENT_OVERDUE']);
 /** specs/0175 T058 — estorno parcial: a cobrança continua "RECEIVED"; o valor devolvido vem da reconciliação. */
 const PARTIALLY_REFUNDED_EVENTS = new Set(['PAYMENT_PARTIALLY_REFUNDED']);
+
+/**
+ * specs/0361 REQ-16 — status que o Asaas precisa mostrar em `GET /payments/{id}` para cada aviso que
+ * muda a fatura (mesmos valores de `ReconciliationService`, docs.asaas.com). Sem isso, quem tivesse o
+ * token do webhook marcava qualquer fatura como paga só com o corpo do aviso.
+ */
+const EXPECTED_ASAAS_STATUSES: Array<[Set<string>, Set<string>]> = [
+  [PAID_EVENTS, new Set(['RECEIVED', 'CONFIRMED', 'RECEIVED_IN_CASH'])],
+  [REFUNDED_EVENTS, new Set(['REFUNDED'])],
+  [OVERDUE_EVENTS, new Set(['OVERDUE'])],
+];
 
 interface AsaasPaymentWebhookBody {
   id?: string;
@@ -44,6 +57,8 @@ export class PlatformBillingWebhookController extends BaseRouter {
       // specs/0205-comissao-revendedor plan.md — notificados depois de markPaid/markRefunded;
       // `platform-billing` não conhece quem os implementa (hoje, `resellers`).
       observers: IObligationPaymentObserver[];
+      /** specs/0361 REQ-16 — `GET /payments/{id}` no Asaas da plataforma antes de marcar paga/estornada/vencida. */
+      asaasClient: PlatformAsaasPaymentClient;
       /** specs/0175 T058 — consulta o Asaas pra saber quanto foi devolvido num estorno parcial. */
       reconciliationService?: { reconcile(now: Date, filter?: { obligationId?: string }): Promise<void> };
     },
@@ -90,10 +105,21 @@ export class PlatformBillingWebhookController extends BaseRouter {
       // estornada que "Cobrar de novo" substituiu, ou outra qualquer): fica registrado acima, mas
       // nunca muda a fatura (ex. um PAYMENT_REFUNDED atrasado da cobrança antiga não pode estornar
       // de novo a fatura reaberta).
+      // specs/0361 REQ-16 — sem `payment.id` não há o que conferir no Asaas: nunca muda a fatura.
       const paymentId = body.payment?.id;
-      const isCurrentCharge = !paymentId || (!(obligation.refundedChargeIds ?? []).includes(paymentId) && (!obligation.asaasChargeId || obligation.asaasChargeId === paymentId));
+      if (!paymentId) {
+        console.warn(`[platform-billing] aviso ${body.event} sem payment.id para a obrigação ${obligation.id} ignorado`);
+        res.json(200, { obligationId: obligation.id, status: obligation.status, ignored: true });
+        return;
+      }
+      const isCurrentCharge = !(obligation.refundedChargeIds ?? []).includes(paymentId) && (!obligation.asaasChargeId || obligation.asaasChargeId === paymentId);
       if (!isCurrentCharge) {
         console.warn(`[platform-billing] aviso ${body.event} da cobrança ${paymentId} ignorado: não é a cobrança atual da obrigação ${obligation.id}`);
+        res.json(200, { obligationId: obligation.id, status: obligation.status, ignored: true });
+        return;
+      }
+
+      if (!(await this.isConfirmedByAsaas(body.event, paymentId, obligation))) {
         res.json(200, { obligationId: obligation.id, status: obligation.status, ignored: true });
         return;
       }
@@ -126,5 +152,36 @@ export class PlatformBillingWebhookController extends BaseRouter {
       const refreshed = await this.deps.obligationRepository.findById(obligation.id);
       res.json(200, { obligationId: refreshed!.id, status: refreshed!.status });
     });
+  }
+
+  /**
+   * specs/0361 REQ-16 — antes de marcar como paga, estornada ou vencida, pergunta ao Asaas: o pagamento
+   * existe, está no status do aviso, é desta obrigação (`externalReference`) e cobre o valor dela. Se não
+   * bater (ou o Asaas não responder), registra no log e ignora: a reconciliação do ciclo de cobrança
+   * consulta o Asaas de novo e aplica o que for verdade. Outros eventos não mudam a fatura aqui.
+   */
+  private async isConfirmedByAsaas(event: string, paymentId: string, obligation: ISubscriptionObligation): Promise<boolean> {
+    const expected = EXPECTED_ASAAS_STATUSES.find(([events]) => events.has(event))?.[1];
+    if (!expected) return true;
+    let payment: Awaited<ReturnType<PlatformAsaasPaymentClient['getPayment']>>;
+    try {
+      payment = await this.deps.asaasClient.getPayment(paymentId);
+    } catch (error) {
+      console.error(`[platform-billing] não foi possível conferir no Asaas o pagamento ${paymentId} (aviso ${event}, obrigação ${obligation.id}); fica para a reconciliação:`, error);
+      return false;
+    }
+    const valueCents = payment.value === undefined ? undefined : Math.round(payment.value * 100);
+    const problems = [
+      payment.id !== paymentId && `id ${payment.id}`,
+      !expected.has(payment.status) && `status ${payment.status}`,
+      payment.externalReference !== obligation.id && `externalReference ${payment.externalReference ?? '(vazio)'}`,
+      // Multa/juros podem aumentar o valor; menor que a fatura nunca quita.
+      (valueCents === undefined || valueCents < obligation.amountCents) && `valor ${valueCents ?? '(vazio)'} < ${obligation.amountCents} centavos`,
+    ].filter(Boolean);
+    if (problems.length > 0) {
+      console.warn(`[platform-billing] aviso ${event} do pagamento ${paymentId} ignorado: o Asaas não confirma (${problems.join(', ')}) — obrigação ${obligation.id}`);
+      return false;
+    }
+    return true;
   }
 }

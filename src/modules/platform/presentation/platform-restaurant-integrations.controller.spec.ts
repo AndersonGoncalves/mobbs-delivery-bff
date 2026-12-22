@@ -97,7 +97,7 @@ describe('PlatformRestaurantIntegrationsController (tela de suporte, pedido expl
     return { restaurantRepository, fiscalConfigRepository, uberDeliveryConfigRepository, routes };
   }
 
-  const adminReq = (extra: FakeRequest = {}): FakeRequest => ({ params: { id: 'r-1' }, user: { email: 'admin@bsdelivery.com.br' } as Request['user'], ...extra });
+  const adminReq = (extra: FakeRequest = {}): FakeRequest => ({ params: { id: 'r-1' }, user: { email: 'admin@bsdelivery.com.br', signInProvider: 'google.com' } as Request['user'], ...extra });
 
   describe('acesso restrito a admin da plataforma', () => {
     it('rejeita (403) quem não está na lista de e-mails de admin', async () => {

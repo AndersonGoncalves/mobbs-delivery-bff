@@ -9,17 +9,19 @@ export class ResellerSupportAccessResolver implements ResellerSupportAccess {
     private readonly supportAgreementRepository: IResellerSupportAgreementRepository,
   ) {}
 
-  async resolve(email: string, restaurantId: string): Promise<{ resellerId: string; resellerName: string } | null> {
+  async resolve(email: string, restaurantId: string): Promise<{ resellerId: string; resellerName: string; signupUid?: string } | null> {
     const reseller = await this.resellerRepository.findByEmail(email);
     if (!reseller?.isActive) return null;
     const agreement = await this.supportAgreementRepository.findActiveByRestaurant(restaurantId);
     if (!agreement || agreement.resellerId !== reseller.id) return null;
-    return { resellerId: reseller.id, resellerName: reseller.name };
+    return { resellerId: reseller.id, resellerName: reseller.name, ...(reseller.signupUid ? { signupUid: reseller.signupUid } : {}) };
   }
 
-  async listRestaurantIds(email: string): Promise<string[]> {
+  async listRestaurantIds(email: string, untrustedUid?: string): Promise<string[]> {
     const reseller = await this.resellerRepository.findByEmail(email);
     if (!reseller?.isActive) return [];
+    // specs/0361 REQ-1 — senha sem e-mail confirmado: só a revenda que esta conta cadastrou.
+    if (untrustedUid !== undefined && reseller.signupUid !== untrustedUid) return [];
     return (await this.supportAgreementRepository.listActiveByReseller(reseller.id)).map((agreement) => agreement.restaurantId);
   }
 }

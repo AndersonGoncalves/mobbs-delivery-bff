@@ -84,7 +84,7 @@ describe('Sugestões 0179', () => {
   });
   it('AC-3: admin lista todas e responde com histórico datado', async () => {
     const { run, repository } = setup();
-    const user = { uid: 'admin', email: 'admin@example.com' };
+    const user = { uid: 'admin', email: 'admin@example.com', signInProvider: 'google.com' };
     await run('get /platform/suggestions', { user });
     expect(repository.list).toHaveBeenCalledWith({ page: 1, pageSize: 20 });
     await run('patch /platform/suggestions/:id', { user, body: { revision: 0, status: 'under_review', reply: ' Vamos analisar. ' } });
@@ -92,7 +92,7 @@ describe('Sugestões 0179', () => {
   });
   it('AC-3: permite só resposta ou só alteração de status, rejeita atualização vazia', async () => {
     const { run, repository } = setup();
-    const user = { uid: 'admin', email: 'admin@example.com' };
+    const user = { uid: 'admin', email: 'admin@example.com', signInProvider: 'google.com' };
     await run('patch /platform/suggestions/:id', { user, body: { revision: 0, status: 'received', reply: 'Obrigado pela sugestão!' } });
     await run('patch /platform/suggestions/:id', { user, body: { revision: 0, status: 'declined' } });
     expect(repository.update).toHaveBeenCalledTimes(2);
@@ -100,13 +100,13 @@ describe('Sugestões 0179', () => {
   });
   it.each([{ revision: 1, status: 'implemented' }, { revision: 0, status: 'invalid' }])('AC-3: rejeita revisão/status inválidos %p', async (body) => {
     const { run, repository } = setup();
-    await expect(run('patch /platform/suggestions/:id', { user: { uid: 'admin', email: 'admin@example.com' }, body })).rejects.toMatchObject({ statusCode: body.revision ? 409 : 400 });
+    await expect(run('patch /platform/suggestions/:id', { user: { uid: 'admin', email: 'admin@example.com', signInProvider: 'google.com' }, body })).rejects.toMatchObject({ statusCode: body.revision ? 409 : 400 });
     expect(repository.update).not.toHaveBeenCalled();
   });
   it('AC-3: conflito no compare-and-set não retorna sucesso', async () => {
     const { run, repository } = setup();
     repository.update.mockResolvedValue(null);
-    await expect(run('patch /platform/suggestions/:id', { user: { uid: 'admin', email: 'admin@example.com' }, body: { revision: 0, status: 'implemented' } })).rejects.toMatchObject({ statusCode: 409 });
+    await expect(run('patch /platform/suggestions/:id', { user: { uid: 'admin', email: 'admin@example.com', signInProvider: 'google.com' }, body: { revision: 0, status: 'implemented' } })).rejects.toMatchObject({ statusCode: 409 });
   });
   it('AC-4: registra apenas revisão visualizada, rejeitando revisão futura', async () => {
     const { run, repository, send } = setup();

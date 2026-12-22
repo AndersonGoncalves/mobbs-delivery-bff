@@ -59,7 +59,7 @@ describe('AsaasWebhookController (specs/0101-integracao-asaas, fase 1)', () => {
   } = {}) {
     const orderRepository: Partial<IOrderRepository> = {
       findById: jest.fn().mockResolvedValue(buildOrder()),
-      updateStatus: jest.fn().mockImplementation((id, status) => Promise.resolve(buildOrder({ id, status }))),
+      transitionStatus: jest.fn().mockImplementation((id, _from, status) => Promise.resolve(buildOrder({ id, status }))),
       ...overrides.orderRepository,
     };
     const paymentRepository: Partial<IPaymentRepository> = {

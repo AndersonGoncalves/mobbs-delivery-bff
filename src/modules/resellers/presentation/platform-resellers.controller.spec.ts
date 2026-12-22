@@ -152,6 +152,31 @@ describe('PlatformResellersController (specs/0189-painel-revenda)', () => {
   });
 
   // AC-9/REQ-16.
+  describe('specs/0361 REQ-19 — aprovação do autocadastro', () => {
+    it('a lista mostra a situação; cadastro antigo sem o campo aparece aprovado', async () => {
+      const { routes } = setup({ reseller: { listAll: jest.fn().mockResolvedValue([buildReseller({ approvalStatus: 'pendente' }), buildReseller({ id: 'r-2' })]) } });
+      const json = jest.fn();
+      await runChain(routes['GET /platform/resellers'], {}, { json });
+      expect(json.mock.calls[0][1].map((row: { approvalStatus: string }) => row.approvalStatus)).toEqual(['pendente', 'aprovado']);
+    });
+
+    it.each([['aprovar', 'aprovado'], ['recusar', 'recusado']])('%s grava a decisão com o e-mail do admin', async (decision, status) => {
+      const setApproval = jest.fn().mockResolvedValue(buildReseller({ approvalStatus: status as 'aprovado' }));
+      const { routes } = setup({ reseller: { setApproval } });
+      const json = jest.fn();
+      await runChain(routes['PATCH /platform/resellers/:id/approval'], { params: { id: 'reseller-1' }, body: { decision }, user: { uid: 'adm', email: 'admin@bs.com' } } as unknown as Partial<Request>, { json });
+      expect(setApproval).toHaveBeenCalledWith('reseller-1', status, 'admin@bs.com', expect.any(Date));
+      expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ approvalStatus: status }));
+    });
+
+    it('decisão inválida → 400; revendedor inexistente → 404', async () => {
+      const { routes } = setup({ reseller: { setApproval: jest.fn().mockResolvedValue(null) } });
+      const req = (decision: string) => ({ params: { id: 'x' }, body: { decision }, user: { uid: 'adm', email: 'admin@bs.com' } }) as unknown as Partial<Request>;
+      await expect(runChain(routes['PATCH /platform/resellers/:id/approval'], req('talvez'), { json: jest.fn() })).rejects.toMatchObject({ statusCode: 400 });
+      await expect(runChain(routes['PATCH /platform/resellers/:id/approval'], req('aprovar'), { json: jest.fn() })).rejects.toMatchObject({ statusCode: 404 });
+    });
+  });
+
   it('AC-9: PATCH /platform/resellers/:id/active inativa o revendedor', async () => {
     const { resellerRepository, routes } = setup();
     const json = jest.fn();

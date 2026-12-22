@@ -23,16 +23,14 @@ export class CustomerBalanceService {
   async creditCashback(customerId: string, restaurantId: string, amount: number, orderId: string): Promise<void> {
     const rounded = round2(amount);
     if (rounded <= 0) return;
-    await this.repository.incrementBalance(customerId, restaurantId, rounded);
-    await this.repository.addTransaction({ customerId, restaurantId, source: 'cashback_credit', amount: rounded, orderId });
+    await this.creditOnce({ customerId, restaurantId, source: 'cashback_credit', amount: rounded, orderId });
   }
 
   /** specs/0132-programa-fidelidade-app REQ-3 — recompensa de valor fixo ao completar a meta. */
   async creditLoyaltyReward(customerId: string, restaurantId: string, amount: number, orderId: string): Promise<void> {
     const rounded = round2(amount);
     if (rounded <= 0) return;
-    await this.repository.incrementBalance(customerId, restaurantId, rounded);
-    await this.repository.addTransaction({ customerId, restaurantId, source: 'loyalty_reward_credit', amount: rounded, orderId });
+    await this.creditOnce({ customerId, restaurantId, source: 'loyalty_reward_credit', amount: rounded, orderId });
   }
 
   /** specs/0132-programa-fidelidade-app REQ-2 — devolve o novo contador. */
@@ -72,7 +70,12 @@ export class CustomerBalanceService {
 
       const updated = await this.repository.tryDebit(customerId, restaurantId, applied);
       if (updated) {
-        await this.repository.addTransaction({ customerId, restaurantId, source: 'redemption_debit', amount: applied, orderId });
+        const recorded = await this.repository.addTransaction({ customerId, restaurantId, source: 'redemption_debit', amount: applied, orderId });
+        // specs/0361 REQ-15 — este pedido já tinha um resgate registrado: desfaz o débito duplicado.
+        if (!recorded) {
+          await this.repository.incrementBalance(customerId, restaurantId, applied);
+          return 0;
+        }
         return applied;
       }
       // Perdeu a corrida (saldo mudou entre a leitura e a escrita) — tenta de novo com o saldo atual.
@@ -84,8 +87,19 @@ export class CustomerBalanceService {
   async refundRedemption(customerId: string, restaurantId: string, amount: number, orderId: string): Promise<void> {
     const rounded = round2(amount);
     if (rounded <= 0) return;
-    await this.repository.incrementBalance(customerId, restaurantId, rounded);
-    await this.repository.addTransaction({ customerId, restaurantId, source: 'redemption_refund', amount: rounded, orderId });
+    await this.creditOnce({ customerId, restaurantId, source: 'redemption_refund', amount: rounded, orderId });
+  }
+
+  /**
+   * specs/0361 REQ-15 — registra o movimento ANTES de somar ao saldo: o índice único `(orderId, source)`
+   * faz só a primeira chamada passar; as repetidas (cancelamento/entrega em paralelo, reenvio) não
+   * creditam de novo. Se o processo cair entre as duas escritas, fica o movimento sem o crédito
+   * (erro a favor da loja, visível no histórico) — nunca crédito em dobro.
+   */
+  private async creditOnce(input: { customerId: string; restaurantId: string; source: 'cashback_credit' | 'loyalty_reward_credit' | 'redemption_refund'; amount: number; orderId: string }): Promise<void> {
+    const created = await this.repository.addTransaction(input);
+    if (!created) return;
+    await this.repository.incrementBalance(input.customerId, input.restaurantId, input.amount);
   }
 
   /** REQ-8 (0131) / REQ-6 (0132). */

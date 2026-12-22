@@ -1,4 +1,4 @@
-import { isLinkedToRestaurant } from '../../customers/domain/customer-restaurant-link';
+import { customerNameForRestaurant, hasOrderPlacedByCustomer, isLinkedToRestaurant } from '../../customers/domain/customer-restaurant-link';
 import type { Request, Response, Server } from 'restify';
 import { NotFoundError } from 'restify-errors';
 
@@ -48,11 +48,12 @@ export class CustomerBlockingController extends BaseRouter {
       // entre restaurantes": `customer` vem de uma busca GLOBAL, sem nenhuma relação exigida com
       // este restaurante — sem a guarda abaixo, bastava digitar qualquer telefone pra descobrir o
       // nome real de alguém que nunca pediu aqui, sob o pretexto de bloquear o número.
-      const hasRelationship = !!customer && (
-        isLinkedToRestaurant(customer, req.restaurantId!)
-        || (await this.orderRepository.findManyByCustomerAndRestaurant(customer.id, req.restaurantId!)).length > 0
-      );
-      const blocked = await this.blockedCustomerRepository.block(req.restaurantId!, normalizedPhone, hasRelationship ? customer?.name : undefined);
+      const ordersHere = customer ? await this.orderRepository.findManyByCustomerAndRestaurant(customer.id, req.restaurantId!) : [];
+      const hasRelationship = !!customer && (isLinkedToRestaurant(customer, req.restaurantId!) || ordersHere.length > 0);
+      // specs/0361 REQ-13 — sem pedido feito pelo próprio cliente nem cadastro desta loja: o nome que
+      // esta loja digitou, nunca o do cadastro.
+      const name = hasRelationship ? customerNameForRestaurant(customer!, req.restaurantId!, hasOrderPlacedByCustomer(ordersHere)) : undefined;
+      const blocked = await this.blockedCustomerRepository.block(req.restaurantId!, normalizedPhone, name);
       res.json(201, blocked);
     });
 

@@ -85,7 +85,7 @@ describe('MercadoPagoWebhookController (specs/0170-integracao-mercado-pago)', ()
   } = {}) {
     const orderRepository: Partial<IOrderRepository> = {
       findById: jest.fn().mockResolvedValue(buildOrder()),
-      updateStatus: jest.fn().mockImplementation((id, status) => Promise.resolve(buildOrder({ id, status }))),
+      transitionStatus: jest.fn().mockImplementation((id, _from, status) => Promise.resolve(buildOrder({ id, status }))),
       ...overrides.orderRepository,
     };
     const paymentRepository: Partial<IPaymentRepository> = {
@@ -279,7 +279,7 @@ describe('MercadoPagoWebhookController (specs/0170-integracao-mercado-pago)', ()
     expect(send).toHaveBeenCalledWith(200);
     expect(markAsRefusedIfPending).toHaveBeenCalledWith('o-1');
     expect(paymentRepository.markAsApprovedIfPending).not.toHaveBeenCalled();
-    expect(orderRepository.updateStatus).not.toHaveBeenCalled();
+    expect(orderRepository.transitionStatus).not.toHaveBeenCalled();
   });
 
   it('AC-A19: pagamento pendente (pending) não marca recusado', async () => {
@@ -416,7 +416,7 @@ describe('MercadoPagoWebhookController (specs/0170-integracao-mercado-pago)', ()
       await routes['POST /webhooks/mercadopago'].at(-1)!(buildReq('ORD01ABC', { type: 'order' }), { json: jest.fn(), send: jest.fn() });
 
       expect(paymentRepository.markAsApprovedIfPending).toHaveBeenCalledWith('o-1');
-      expect(orderRepository.updateStatus).toHaveBeenCalledWith('o-1', 'confirmado', 'r-1');
+      expect(orderRepository.transitionStatus).toHaveBeenCalledWith('o-1', 'aguardandoConfirmacao', 'confirmado', 'r-1');
     });
 
     // specs/0337 AC-2 — balcão do PDV aguardando o Pix: o aviso de pago fecha a venda.
@@ -429,7 +429,7 @@ describe('MercadoPagoWebhookController (specs/0170-integracao-mercado-pago)', ()
       const order = buildOrder({ paymentMethod: 'pix', source: 'operador-web', ...orderOverrides });
       const closeCounterOrderPaidByPix = jest.fn().mockResolvedValue({ ...order, status: 'entregue' });
       const { routes } = setup({
-        orderRepository: { findById: jest.fn().mockResolvedValue(order), updateStatus: jest.fn().mockImplementation((id, status) => Promise.resolve({ ...order, id, status })) },
+        orderRepository: { findById: jest.fn().mockResolvedValue(order), transitionStatus: jest.fn().mockImplementation((id, _from, status) => Promise.resolve({ ...order, id, status })) },
         paymentRepository: {
           findByOrderId: jest.fn().mockResolvedValue(pixPayment()),
           markAsApprovedIfPending: jest.fn().mockResolvedValue(pixPayment({ status: 'aprovado' })),
@@ -515,7 +515,7 @@ describe('MercadoPagoWebhookController (specs/0170-integracao-mercado-pago)', ()
       await routes['POST /webhooks/mercadopago'].at(-1)!(buildReq('ORD01ABC', { type: 'order' }), { json, send: jest.fn() });
 
       expect(paymentRepository.markAsApproved).not.toHaveBeenCalled();
-      expect(orderRepository.updateStatus).not.toHaveBeenCalled();
+      expect(orderRepository.transitionStatus).not.toHaveBeenCalled();
       expect(sendPaymentConfirmedMessage).not.toHaveBeenCalled();
       expect(json).toHaveBeenCalledWith(200, expect.anything());
     });
@@ -594,7 +594,7 @@ describe('MercadoPagoWebhookController (specs/0170-integracao-mercado-pago)', ()
         expect(paymentRepository.markAsRefunded).toHaveBeenCalledWith('o-1');
         expect(paymentRepository.markAsApproved).not.toHaveBeenCalled();
         expect(paymentRepository.markAsApprovedIfPending).not.toHaveBeenCalled();
-        expect(orderRepository.updateStatus).not.toHaveBeenCalled();
+        expect(orderRepository.transitionStatus).not.toHaveBeenCalled();
         expect(sendPaymentConfirmedMessage).not.toHaveBeenCalled();
         expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ status: 'cancelado', payment: { method: 'pix', status: 'estornado' } }));
       });
@@ -672,7 +672,7 @@ describe('MercadoPagoWebhookController (specs/0170-integracao-mercado-pago)', ()
         expect(paymentRepository.markAsRefunded).toHaveBeenCalledWith('o-1');
         expect(paymentRepository.markAsApproved).not.toHaveBeenCalled();
         expect(paymentRepository.markAsApprovedIfPending).not.toHaveBeenCalled();
-        expect(orderRepository.updateStatus).not.toHaveBeenCalled();
+        expect(orderRepository.transitionStatus).not.toHaveBeenCalled();
         expect(sendPaymentConfirmedMessage).not.toHaveBeenCalled();
         expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ status: 'cancelado', payment: { method: 'creditCardOnline', status: 'estornado' } }));
       });
@@ -712,7 +712,7 @@ describe('MercadoPagoWebhookController (specs/0170-integracao-mercado-pago)', ()
         restaurantRepository: { findAllByMercadoPagoUserId: jest.fn().mockResolvedValue([lojaA, lojaB]), findById: jest.fn().mockResolvedValue(lojaB) },
         orderRepository: {
           findById: jest.fn().mockResolvedValue(buildOrder({ restaurantId: 'r-2' })),
-          updateStatus: jest.fn().mockImplementation((id, status) => Promise.resolve(buildOrder({ id, status, restaurantId: 'r-2' }))),
+          transitionStatus: jest.fn().mockImplementation((id, _from, status) => Promise.resolve(buildOrder({ id, status, restaurantId: 'r-2' }))),
         },
       });
       const json = jest.fn();

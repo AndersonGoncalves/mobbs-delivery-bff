@@ -66,3 +66,30 @@ describe('RestaurantOperatorMongooseRepository.updateLastLocation', () => {
     jest.useRealTimers();
   });
 });
+
+// specs/0361 REQ-1 — o cadastro de loja grava a conta que criou a loja; o convite não grava nada.
+describe('RestaurantOperatorMongooseRepository.create (createdByUid)', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  function mockCreate() {
+    return jest.spyOn(RestaurantOperatorModel, 'create').mockImplementation((async (input: Record<string, unknown>) => ({
+      toObject: () => ({ _id: 'op-1', isActive: true, createdAt: new Date(), ...input }),
+    })) as never);
+  }
+
+  it('grava e devolve createdByUid quando informado', async () => {
+    const create = mockCreate();
+    const result = await new RestaurantOperatorMongooseRepository().create('r-1', 'dono@x.com', 'dono', 'Dono', undefined, undefined, 'uid-dono');
+
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ createdByUid: 'uid-dono' }));
+    expect(result.createdByUid).toBe('uid-dono');
+  });
+
+  it('convite (sem uid) não grava o campo', async () => {
+    const create = mockCreate();
+    const result = await new RestaurantOperatorMongooseRepository().create('r-1', 'convidado@x.com', 'gerente', 'Convidado');
+
+    expect(create.mock.calls[0][0]).not.toHaveProperty('createdByUid');
+    expect(result).not.toHaveProperty('createdByUid');
+  });
+});

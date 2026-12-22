@@ -81,6 +81,7 @@ export class KeetaWebhookController extends BaseRouter {
     const customer = await this.customerRepository.createStandalone(
       orderInfo.recipientInfo?.name || 'Cliente Keeta',
       orderInfo.recipientInfo?.phone,
+      restaurant.id,
     );
     const input = mapKeetaOrderToNewOrderInput(orderInfo, restaurant.id, customer.id);
     await this.orderRepository.create(input);

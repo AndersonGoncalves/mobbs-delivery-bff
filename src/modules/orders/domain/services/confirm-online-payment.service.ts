@@ -67,8 +67,14 @@ export class ConfirmOnlinePaymentService {
     if (order.status === 'aguardandoConfirmacao') {
       // `options.manual` evita a consulta ao restaurante quando nem precisa dela (curto-circuito).
       const shouldAdvance = options.manual || !!(await this.restaurantRepository.findById(order.restaurantId))?.autoConfirmPaymentMethods?.includes(order.paymentMethod);
-      if (shouldAdvance) {
-        updatedOrder = await this.orderRepository.updateStatus(order.id, 'confirmado', order.restaurantId);
+      // specs/0361 REQ-14 — atômico: confirmação manual + webhook ao mesmo tempo → só uma avança e
+      // lança no caixa; a outra devolve o pedido como está, sem efeitos.
+      const advanced = shouldAdvance
+        ? await this.orderRepository.transitionStatus(order.id, 'aguardandoConfirmacao', 'confirmado', order.restaurantId)
+        : null;
+      if (!advanced && shouldAdvance) updatedOrder = (await this.orderRepository.findById(order.id)) ?? order;
+      if (advanced) {
+        updatedOrder = advanced;
         void this.whatsAppNotificationService.sendOrderStatusUpdate(updatedOrder).catch((error) => {
           console.error(`[whatsapp] erro inesperado enviando confirmação automática do pedido ${updatedOrder.id}:`, error);
         });

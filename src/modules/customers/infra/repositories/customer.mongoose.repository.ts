@@ -18,6 +18,8 @@ interface CustomerLeanDocument {
   deletedAt?: Date;
   createdByRestaurantId?: string;
   linkedRestaurantIds?: string[];
+  // `.lean()` devolve objeto comum; `.toObject()` de um documento recém-criado devolve `Map`.
+  linkedRestaurantNames?: Record<string, string> | Map<string, string>;
 }
 
 function toEntity(doc: CustomerLeanDocument): ICustomer {
@@ -34,6 +36,7 @@ function toEntity(doc: CustomerLeanDocument): ICustomer {
     deletedAt: doc.deletedAt?.toISOString(),
     createdByRestaurantId: doc.createdByRestaurantId,
     linkedRestaurantIds: doc.linkedRestaurantIds,
+    linkedRestaurantNames: doc.linkedRestaurantNames instanceof Map ? Object.fromEntries(doc.linkedRestaurantNames) : doc.linkedRestaurantNames,
   };
 }
 
@@ -75,13 +78,16 @@ export class CustomerMongooseRepository implements ICustomerRepository {
   }
 
   /** specs/0155-app-totem-autoatendimento REQ-16a — ver `ICustomerRepository.createStandalone`. */
-  async createStandalone(name: string, phone?: string): Promise<ICustomer> {
+  async createStandalone(name: string, phone?: string, restaurantId?: string): Promise<ICustomer> {
     const id = `totem_${randomUUID()}`;
     const doc = await CustomerModel.create({
       _id: id,
       name,
       email: `${id}@totem.mobbs-delivery.local`,
       phone,
+      // specs/0361 REQ-13 — loja em cujo atendimento o avulso nasceu (é dela; outra loja que lance
+      // uma venda com o mesmo telefone não passa a ver nem editar o cadastro).
+      ...(restaurantId ? { createdByRestaurantId: restaurantId } : {}),
     });
     return toEntity(doc.toObject() as CustomerLeanDocument);
   }
@@ -93,9 +99,10 @@ export class CustomerMongooseRepository implements ICustomerRepository {
       // specs/0229 REQ-6 (opção A) — só vincula; nunca troca quem criou o cadastro (antes isso
       // dava a qualquer restaurante o direito de editar um cliente do app só por digitar o telefone).
       if (existing.createdByRestaurantId === restaurantId) return toEntity(existing);
+      // specs/0361 REQ-13 — guarda o nome que ESTE restaurante digitou: é o que ele passa a ver.
       const updated = await CustomerModel.findByIdAndUpdate(
         existing._id,
-        { $addToSet: { linkedRestaurantIds: restaurantId } },
+        { $addToSet: { linkedRestaurantIds: restaurantId }, $set: { [`linkedRestaurantNames.${restaurantId}`]: name } },
         { new: true },
       ).lean<CustomerLeanDocument>();
       return toEntity(updated as CustomerLeanDocument);
@@ -161,7 +168,7 @@ export class CustomerMongooseRepository implements ICustomerRepository {
   async anonymize(id: string): Promise<void> {
     await CustomerModel.findByIdAndUpdate(id, {
       $set: { name: 'Cliente removido', email: `${id}@removido.mobbs-delivery.local`, deletedAt: new Date() },
-      $unset: { phone: '', document: '', photoUrl: '' },
+      $unset: { phone: '', document: '', photoUrl: '', linkedRestaurantNames: '' },
     });
   }
 }

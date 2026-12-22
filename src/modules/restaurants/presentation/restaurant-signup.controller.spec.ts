@@ -11,7 +11,7 @@ import { IResellerRepository } from '../../resellers/domain/repositories/reselle
 import { IResellerClientRepository } from '../../resellers/domain/repositories/reseller-client.repository.interface';
 import { RestaurantSignupController } from './restaurant-signup.controller';
 
-type FakeRequest = Partial<Pick<Request, 'body'>> & { user?: { email?: string }; query?: Record<string, string> };
+type FakeRequest = Partial<Pick<Request, 'body'>> & { user?: { uid?: string; email?: string }; query?: Record<string, string> };
 type FakeResponse = Pick<Response, 'json'>;
 type RouteHandler = (req: FakeRequest, res: FakeResponse) => Promise<void>;
 
@@ -206,13 +206,27 @@ describe('RestaurantSignupController', () => {
     expect(resellerClientRepository.create).not.toHaveBeenCalled();
   });
 
+  // specs/0361 REQ-19/REQ-24 — o link do revendedor só vincula depois que o cadastro dele foi aprovado.
+  it.each(['pendente', 'recusado'])('specs/0361: ?revenda= de revendedor %s não cria vínculo', async (approvalStatus) => {
+    const { resellerRepository, resellerClientRepository, routes } = setup();
+    resellerRepository.findByCode = jest.fn().mockResolvedValue({ id: 'reseller-1', isActive: true, approvalStatus });
+
+    await runAuthenticatedChain(
+      routes['POST /restaurants/signup'],
+      { body: { name: 'Pizzaria do João', ownerName: 'João da Silva', whatsapp: '11999999999', businessType: 'pizzaria' }, query: { revenda: 'ABC123' }, user: { email: 'joao@exemplo.com' } },
+      { json: jest.fn() },
+    );
+
+    expect(resellerClientRepository.create).not.toHaveBeenCalled();
+  });
+
   it('AC-2: cria o restaurante e o operador dono, devolvendo restaurantId e slug', async () => {
     const { restaurantRepository, operatorRepository, routes } = setup();
     const json = jest.fn();
 
     await runAuthenticatedChain(
       routes['POST /restaurants/signup'],
-      { body: { name: 'Pizzaria do João', ownerName: 'João da Silva', whatsapp: '11999999999', businessType: 'pizzaria' }, user: { email: 'joao@exemplo.com' } },
+      { body: { name: 'Pizzaria do João', ownerName: 'João da Silva', whatsapp: '11999999999', businessType: 'pizzaria' }, user: { uid: 'uid-joao', email: 'joao@exemplo.com' } },
       { json },
     );
 
@@ -221,7 +235,8 @@ describe('RestaurantSignupController', () => {
       // frente antes de chegar aqui (validado no zod schema, `signupSchema`).
       expect.objectContaining({ name: 'Pizzaria do João', slug: 'pizzaria-do-joao', phone: '5511999999999', category: 'pizzaria' }),
     );
-    expect(operatorRepository.create).toHaveBeenCalledWith('r-1', 'joao@exemplo.com', 'dono', 'João da Silva');
+    // specs/0361 REQ-1 (AC-1) — o operador dono guarda a conta que criou a loja (`createdByUid`).
+    expect(operatorRepository.create).toHaveBeenCalledWith('r-1', 'joao@exemplo.com', 'dono', 'João da Silva', undefined, undefined, 'uid-joao');
     expect(json).toHaveBeenCalledWith(201, { restaurantId: 'r-1', slug: 'pizzaria-do-joao' });
   });
 
@@ -476,7 +491,7 @@ describe('RestaurantSignupController', () => {
     );
 
     expect(json).toHaveBeenCalledWith(201, expect.objectContaining({ slug: 'pizzaria-do-joao' }));
-    expect(operatorRepository.create).toHaveBeenCalledWith('r-1', 'joao@exemplo.com', 'dono', '');
+    expect(operatorRepository.create).toHaveBeenCalledWith('r-1', 'joao@exemplo.com', 'dono', '', undefined, undefined, undefined);
   });
 
   it('rejeita com 400 quando businessType não é um dos tipos aceitos', async () => {

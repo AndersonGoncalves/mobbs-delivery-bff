@@ -5,6 +5,7 @@ import { IRestaurantOperator, OperatorRole } from '../../modules/restaurant-oper
 import { IRestaurantOperatorRepository } from '../../modules/restaurant-operators/domain/repositories/restaurant-operator.repository.interface';
 import { IRestaurant } from '../../modules/restaurants/domain/entities/restaurant.entity';
 import { assertRestaurantNotBlocked } from './billing-blocked.error';
+import { assertEmailTrustedOrOwner, assertGoogleLogin, isEmailTrusted } from './email-verification';
 import { OperatorRemovedError } from './operator-removed.error';
 import {
   buildResellerSupportOperator,
@@ -59,6 +60,8 @@ export function buildRestaurantOperatorMiddleware(
       throw new ForbiddenError('Conta sem e-mail associado');
     }
     if (support && isSupportEmail(email, support.emails)) {
+      // specs/0361 REQ-2 — o suporte só entra com login Google (antes de olhar o restaurante escolhido).
+      assertGoogleLogin(req.user);
       // REQ-7 — só o suporte usa o cabeçalho; o restaurante precisa existir. REQ-5 — sem checar cobrança.
       const header = req.headers[SUPPORT_RESTAURANT_HEADER];
       const restaurantId = (Array.isArray(header) ? header[0] : header)?.trim();
@@ -75,6 +78,8 @@ export function buildRestaurantOperatorMiddleware(
     if (resellerSupport && requestedRestaurantId) {
       const access = await resellerSupport.resolve(email, requestedRestaurantId);
       if (access) {
+        // specs/0361 REQ-1 — senha sem e-mail confirmado: só a conta que cadastrou a revenda.
+        assertEmailTrustedOrOwner(req.user, access.signupUid);
         if (restaurantRepository) {
           const restaurant = await restaurantRepository.findById(requestedRestaurantId);
           if (restaurant) assertRestaurantNotBlocked(restaurant);
@@ -87,19 +92,27 @@ export function buildRestaurantOperatorMiddleware(
     if (!operator) {
       // specs/0309 REQ-21 — revendedor (sem loja própria) sem restaurante escolhido, ou com um sem vínculo ativo:
       // a retaguarda volta para a escolha "Seus clientes".
-      if (resellerSupport && (await resellerSupport.listRestaurantIds(email)).length > 0) throw new SupportRestaurantRequiredError();
+      if (resellerSupport && (await resellerSupport.listRestaurantIds(email, untrustedUid(req))).length > 0) throw new SupportRestaurantRequiredError();
       // specs/0249 S52 — já teve vínculo (removido/desativado) -> erro próprio, com `code: 'operator_removed'`;
       // e-mail que nunca foi operador segue com o 403 genérico de sempre.
       const previous = await repository.findByEmail(email);
       if (previous) throw new OperatorRemovedError();
       throw new ForbiddenError('E-mail sem acesso a nenhuma retaguarda');
     }
+    // specs/0361 REQ-1 — senha com e-mail não confirmado só entra na loja que a própria conta cadastrou
+    // (`createdByUid`); operador convidado precisa confirmar o e-mail (403 `EMAIL_NOT_VERIFIED`).
+    assertEmailTrustedOrOwner(req.user, operator.createdByUid);
     if (restaurantRepository) {
       const restaurant = await restaurantRepository.findById(operator.restaurantId);
       if (restaurant) assertRestaurantNotBlocked(restaurant);
     }
     applyOperator(req, operator);
   };
+}
+
+/** specs/0361 REQ-1 — uid da conta quando o e-mail dela não é confiável (senha sem confirmar); senão `undefined`. */
+function untrustedUid(req: Request): string | undefined {
+  return isEmailTrusted(req.user) ? undefined : req.user?.uid;
 }
 
 function applyOperator(req: Request, operator: IRestaurantOperator): void {

@@ -309,7 +309,7 @@ function buildController(overrides: {
     overrides.pendingPixCanceller,
   ).initializeRoutes(application);
 
-  return { routes, operatorDraftRepository, orderRepository, restaurantRepository, customerRepository, blockedCustomerRepository, fiscalEmissionService, cashRegisterService, tableRepository };
+  return { routes, operatorDraftRepository, orderRepository, restaurantRepository, customerRepository, blockedCustomerRepository, fiscalEmissionService, cashRegisterService, tableRepository, addressRepository };
 }
 
 describe('OperatorDraftsController (specs/0174-pdv-extensao-chrome-lateral)', () => {
@@ -855,6 +855,32 @@ describe('OperatorDraftsController (specs/0174-pdv-extensao-chrome-lateral)', ()
       ).rejects.toMatchObject({ statusCode: 403 });
       expect(orderRepository.create).not.toHaveBeenCalled();
     });
+
+    // specs/0361 REQ-13 — venda no PDV com o telefone de um cliente de outra loja: usa o mesmo cadastro,
+    // mas não sobrescreve nome/CPF/e-mail dele; só cria o vínculo com o nome digitado.
+    it('venda com telefone de cliente de outra loja: vincula com o nome digitado e não mexe no cadastro', async () => {
+      const otherStoreCustomer = { id: 'c-outra', name: 'Nome Real', email: 'real@x.com', phone: '5511999999999', document: '11144477735', createdByRestaurantId: 'r-outra' };
+      const { routes, orderRepository, customerRepository } = buildController({
+        customerRepository: {
+          findByPhone: jest.fn().mockResolvedValue(otherStoreCustomer),
+          createByRestaurant: jest.fn().mockResolvedValue({ ...otherStoreCustomer, linkedRestaurantIds: ['r-1'], linkedRestaurantNames: { 'r-1': 'Ana' } }),
+          upsertProfile: jest.fn(),
+          updateContactByRestaurant: jest.fn(),
+        },
+      });
+      orderRepository.findManyByCustomerAndRestaurant = jest.fn().mockResolvedValue([]);
+      await runOperatorChain(
+        routes['PUT /restaurants/me/operator-drafts/:slot'],
+        financeiroReq('1', { revision: 0, modality: 'pickup', items: [buildItem()], paymentMethod: 'cash', customerName: 'Ana', customerPhone: '5511999999999' }),
+        { json: jest.fn() },
+      );
+      await runOperatorChain(routes['POST /restaurants/me/operator-drafts/:slot/finalize'], financeiroReq('1', { revision: 1, clientRequestId: 'r-0361' }), { json: jest.fn() });
+
+      expect(customerRepository.createByRestaurant).toHaveBeenCalledWith('r-1', 'Ana', '5511999999999');
+      expect(customerRepository.upsertProfile).not.toHaveBeenCalled();
+      expect(customerRepository.updateContactByRestaurant).not.toHaveBeenCalled();
+      expect(orderRepository.create).toHaveBeenCalledWith(expect.objectContaining({ customerId: 'c-outra', source: expect.stringMatching(/^operador-/) }));
+    });
   });
 
   // Pedido explícito do usuário (achado real) — mesmo bug do finalize acima, mas na busca por
@@ -975,12 +1001,14 @@ describe('OperatorDraftsController (specs/0174-pdv-extensao-chrome-lateral)', ()
 
     it('specs/0337 AC-3: "Cancelar venda" cancela o balcão aberto e a cobrança pendente', async () => {
       const { body, routes, orderRepository, pendingPixCanceller } = await finalizeCounter();
-      (orderRepository as { updateStatus?: jest.Mock }).updateStatus = jest.fn().mockResolvedValue({ ...body.order, status: 'cancelado' });
+      (orderRepository as { transitionStatus?: jest.Mock }).transitionStatus = jest.fn().mockResolvedValue({ ...body.order, status: 'cancelado' });
       const res = { json: jest.fn() };
 
       await runOperatorChain(routes['POST /restaurants/me/operator-drafts/counter-orders/:id/cancel'], { ...baseReq, params: { id: body.order.id }, body: {} }, res);
 
-      expect(orderRepository.updateStatus).toHaveBeenCalledWith(body.order.id, 'cancelado', 'op-1', 'Cliente desistiu do Pix no balcão');
+      // specs/0361 REQ-14 — [id, status atual, 'cancelado', operador, motivo].
+      const [id, , to, by, reason] = (orderRepository.transitionStatus as jest.Mock).mock.calls[0];
+      expect([id, to, by, reason]).toEqual([body.order.id, 'cancelado', 'op-1', 'Cliente desistiu do Pix no balcão']);
       expect(pendingPixCanceller.cancel).toHaveBeenCalledWith(expect.objectContaining({ id: body.order.id }));
       expect((res.json as jest.Mock).mock.calls[0][1].status).toBe('cancelado');
     });
@@ -1107,6 +1135,90 @@ describe('OperatorDraftsController (specs/0174-pdv-extensao-chrome-lateral)', ()
     });
   });
 
+  // specs/0361 REQ-13 — vincular (digitar o telefone no cadastro rápido) não dá acesso aos dados do cadastro.
+  describe('specs/0361 REQ-13 — busca por telefone de cliente só vinculado', () => {
+    const linkedCustomer = {
+      id: 'c-app',
+      name: 'Nome Real do App',
+      phone: '5511999999999',
+      linkedRestaurantIds: ['r-1'],
+      linkedRestaurantNames: { 'r-1': 'Nome digitado aqui' },
+    };
+
+    it('GET: devolve o nome que a loja digitou e nenhum endereço do cadastro', async () => {
+      const { routes, orderRepository, addressRepository } = buildController({
+        customerRepository: { findByPhone: jest.fn().mockResolvedValue(linkedCustomer) },
+      });
+      orderRepository.findManyByCustomerAndRestaurant = jest.fn().mockResolvedValue([]);
+      const res = { json: jest.fn() };
+
+      await runOperatorChain(routes['GET /restaurants/me/operator-drafts/customers'], { ...baseReq, query: { phone: '5511999999999' } }, res);
+
+      expect(res.json).toHaveBeenCalledWith(200, expect.objectContaining({ customer: expect.objectContaining({ id: 'c-app', name: 'Nome digitado aqui' }), addresses: [] }));
+      expect(JSON.stringify(res.json.mock.calls[0][1])).not.toContain('Nome Real do App');
+      expect(addressRepository.listByCustomer).not.toHaveBeenCalled();
+    });
+
+    it('POST (cadastro rápido de novo): devolve o nome digitado antes, nunca o do cadastro', async () => {
+      const { routes, orderRepository } = buildController({
+        customerRepository: { findByPhone: jest.fn().mockResolvedValue(linkedCustomer) },
+      });
+      orderRepository.findManyByCustomerAndRestaurant = jest.fn().mockResolvedValue([]);
+      const res = { json: jest.fn() };
+
+      await runOperatorChain(
+        routes['POST /restaurants/me/operator-drafts/customers'],
+        { ...baseReq, body: { name: 'Outro nome', phone: '5511999999999' } },
+        res,
+      );
+
+      expect(res.json).toHaveBeenCalledWith(200, expect.objectContaining({ id: 'c-app', name: 'Nome digitado aqui' }));
+    });
+
+    it('GET: cliente só vinculado que depois pediu aqui volta a mostrar o nome e os endereços do cadastro', async () => {
+      const { routes, orderRepository, addressRepository } = buildController({
+        customerRepository: { findByPhone: jest.fn().mockResolvedValue(linkedCustomer) },
+      });
+      orderRepository.findManyByCustomerAndRestaurant = jest.fn().mockResolvedValue([{ id: 'o-1' }]);
+      const res = { json: jest.fn() };
+
+      await runOperatorChain(routes['GET /restaurants/me/operator-drafts/customers'], { ...baseReq, query: { phone: '5511999999999' } }, res);
+
+      expect(res.json).toHaveBeenCalledWith(200, expect.objectContaining({ customer: expect.objectContaining({ name: 'Nome Real do App' }) }));
+      expect(addressRepository.listByCustomer).toHaveBeenCalledWith('c-app');
+    });
+  });
+
+  describe('specs/0361 REQ-13 — venda lançada pela loja não libera os dados do cadastro', () => {
+    const otherStoreCustomer = { id: 'c-outra', name: 'Nome Real', phone: '5511999999999', createdByRestaurantId: 'r-outra', linkedRestaurantNames: { 'r-1': 'Ana' } };
+
+    it('GET: só com venda no PDV aqui, mostra o nome digitado e nenhum endereço', async () => {
+      const { routes, orderRepository, addressRepository } = buildController({
+        customerRepository: { findByPhone: jest.fn().mockResolvedValue(otherStoreCustomer) },
+      });
+      orderRepository.findManyByCustomerAndRestaurant = jest.fn().mockResolvedValue([{ id: 'o-1', source: 'operador-web', operatorId: 'op-1', orderType: 'delivery' }]);
+      const res = { json: jest.fn() };
+
+      await runOperatorChain(routes['GET /restaurants/me/operator-drafts/customers'], { ...baseReq, query: { phone: '5511999999999' } }, res);
+
+      expect(res.json).toHaveBeenCalledWith(200, expect.objectContaining({ customer: expect.objectContaining({ name: 'Ana' }), addresses: [] }));
+      expect(addressRepository.listByCustomer).not.toHaveBeenCalled();
+    });
+
+    it('GET: com pedido feito pelo próprio cliente no app, mostra o nome e os endereços do cadastro', async () => {
+      const { routes, orderRepository, addressRepository } = buildController({
+        customerRepository: { findByPhone: jest.fn().mockResolvedValue(otherStoreCustomer) },
+      });
+      orderRepository.findManyByCustomerAndRestaurant = jest.fn().mockResolvedValue([{ id: 'o-app', orderType: 'delivery' }]);
+      const res = { json: jest.fn() };
+
+      await runOperatorChain(routes['GET /restaurants/me/operator-drafts/customers'], { ...baseReq, query: { phone: '5511999999999' } }, res);
+
+      expect(res.json).toHaveBeenCalledWith(200, expect.objectContaining({ customer: expect.objectContaining({ name: 'Nome Real' }) }));
+      expect(addressRepository.listByCustomer).toHaveBeenCalledWith('c-outra');
+    });
+  });
+
   describe('POST .../operator-drafts/customers (cadastro rápido)', () => {
     it('telefone desconhecido: cria um cliente avulso novo', async () => {
       const { routes, customerRepository } = buildController();
@@ -1118,7 +1230,7 @@ describe('OperatorDraftsController (specs/0174-pdv-extensao-chrome-lateral)', ()
         res,
       );
 
-      expect(customerRepository.createStandalone).toHaveBeenCalledWith('Ana', '5511999999999');
+      expect(customerRepository.createStandalone).toHaveBeenCalledWith('Ana', '5511999999999', 'r-1');
       expect(res.json).toHaveBeenCalledWith(201, { id: 'c-1', name: 'Cliente', phone: '5511999999999' });
     });
 

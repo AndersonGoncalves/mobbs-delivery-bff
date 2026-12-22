@@ -80,6 +80,9 @@ export interface IOrderRepository {
    * controller (`OrdersController`); este método só aplica a mudança e empilha em
    * `statusHistory`. `reason` (specs/0008-acompanhamento-vendas REQ-3) só é usado quando
    * `status === 'cancelado'` pela retaguarda.
+   *
+   * @deprecated specs/0361 REQ-14 — não usar em mudança de status: grava sem conferir o status anterior
+   * (duas requisições simultâneas repetiam cashback/caixa/estorno). Use `transitionStatus`.
    */
   updateStatus(id: string, status: OrderStatus, changedBy?: string, reason?: string): Promise<IOrder>;
 

@@ -6,6 +6,7 @@ import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middl
 import { requireOperatorRole } from '../../../shared/http/require-operator-role.middleware';
 import { ICustomerRepository } from '../../customers/domain/repositories/customer.repository.interface';
 import { IOrder } from '../../orders/domain/entities/order.entity';
+import { customerForOrderView } from '../../customers/domain/customer-restaurant-link';
 import { IOrderRepository } from '../../orders/domain/repositories/order.repository.interface';
 import { IPaymentRepository } from '../../orders/domain/repositories/payment.repository.interface';
 import { IRestaurantRepository } from '../../restaurants/domain/repositories/restaurant.repository.interface';
@@ -76,7 +77,7 @@ export class AutoPrintController extends BaseRouter {
 
       const pending = await Promise.all(
         orders.map(async (order) => {
-          const customer = await this.customerRepository.findById(order.customerId);
+          const customer = await this.customerForPrint(order);
           return { orderId: order.id, lines: buildReceiptLines(order, restaurant!, customer, await this.paymentStatusOf(order)) };
         }),
       );
@@ -143,7 +144,7 @@ export class AutoPrintController extends BaseRouter {
       // papel impresso, não altera o documento fiscal oficial.
       const pending = await Promise.all(
         orders.map(async (order) => {
-          const customer = await this.customerRepository.findById(order.customerId);
+          const customer = await this.customerForPrint(order);
           return { orderId: order.id, lines: buildFiscalReceiptLines(order, restaurant!, customer) };
         }),
       );
@@ -201,12 +202,18 @@ export class AutoPrintController extends BaseRouter {
       }
 
       const restaurant = await this.restaurantRepository.findById(req.restaurantId!);
-      const customer = await this.customerRepository.findById(order.customerId);
+      const customer = await this.customerForPrint(order);
       res.json(200, { lines: buildReceiptLines(order, restaurant!, customer, await this.paymentStatusOf(order)) });
     });
   }
 
   /** specs/0249 S69 — só delivery/retirada usam (mesa/balcão já imprime "Pago (forma): R$"). */
+  /** specs/0361 REQ-13 — venda lançada pela loja com telefone de cadastro que não é dela: só o nome digitado. */
+  private async customerForPrint(order: IOrder) {
+    const customer = await this.customerRepository.findById(order.customerId);
+    return customer ? customerForOrderView(customer, order) : customer;
+  }
+
   private async paymentStatusOf(order: IOrder): Promise<ReceiptPaymentStatus> {
     if (order.orderType === 'table' || !this.paymentRepository) return undefined;
     return (await this.paymentRepository.findByOrderId(order.id))?.status;

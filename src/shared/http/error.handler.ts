@@ -52,6 +52,21 @@ export const handleError = (
     case 'OperatorRemovedError':
       defineToJSON(err, { message: err.message, code: 'operator_removed' });
       break;
+    // specs/0361 REQ-1 — senha com e-mail não confirmado num acesso que a conta não criou: tela "Confirme seu e-mail".
+    case 'EmailNotVerifiedError':
+      defineToJSON(err, { message: err.message, code: 'EMAIL_NOT_VERIFIED' });
+      break;
+    // specs/0361 REQ-2 — admin e suporte só com login Google.
+    case 'GoogleLoginRequiredError':
+      defineToJSON(err, { message: err.message, code: 'GOOGLE_LOGIN_REQUIRED' });
+      break;
+    // specs/0361 REQ-19 — revendedor ainda não aprovado (ou recusado) pelo admin.
+    case 'ResellerPendingError':
+      defineToJSON(err, { message: err.message, code: 'reseller_pending' });
+      break;
+    case 'ResellerRejectedError':
+      defineToJSON(err, { message: err.message, code: 'reseller_rejected' });
+      break;
     // specs/0254 REQ-7 — suporte sem restaurante escolhido: a retaguarda abre a escolha.
     case 'SupportRestaurantRequiredError':
       defineToJSON(err, { message: err.message, code: 'support_restaurant_required' });

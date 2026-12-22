@@ -12,6 +12,7 @@ import type { IResellerSupportAgreementRepository } from '../domain/repositories
 import { ResellerSupportService } from '../domain/services/reseller-support.service';
 import type { IResellerCommission } from '../domain/entities/reseller-commission.entity';
 import { ResellerController } from './reseller.controller';
+import { handleError } from '../../../shared/http/error.handler';
 
 type RouteHandler = (req: Request, res: Response) => Promise<void>;
 
@@ -130,6 +131,8 @@ describe('ResellerController (specs/0189-painel-revenda)', () => {
       // a data do aceite do contrato (`contractAcceptedAt`), não o booleano recebido.
       expect(resellerRepository.create).toHaveBeenCalledWith(expect.objectContaining({
         name: 'Nova Revendedora', email: 'nova@revenda.com', phone: '11988887777', contractAcceptedAt: expect.any(Date),
+        // specs/0361 REQ-1 — a conta que cadastrou a revenda entra nela mesmo antes de confirmar o e-mail.
+        signupUid: 'u-1',
       }));
       expect(json).toHaveBeenCalledWith(201, expect.objectContaining({
         email: 'nova@revenda.com',
@@ -258,50 +261,66 @@ describe('ResellerController (specs/0189-painel-revenda)', () => {
     expect(prospectRepository.update).toHaveBeenCalledWith('prospect-1', 'reseller-1', { establishmentName: 'Novo nome' });
   });
 
-  // AC-5.
-  it('AC-5: PATCH .../convert marca o prospect como convertido e cria o cliente efetivado com origem "manual"', async () => {
-    const { prospectRepository, clientRepository, routes } = setup({
-      client: { create: jest.fn().mockResolvedValue(buildClient({ origin: 'manual' })) },
-    });
-    const json = jest.fn();
-
-    await runChain(
-      routes['PATCH /reseller/me/prospects/:id/convert'],
-      { resellerId: 'reseller-1', params: { id: 'prospect-1' }, body: { restaurantId: 'r-1' } },
-      { json },
-    );
-
-    expect(prospectRepository.markConverted).toHaveBeenCalledWith('prospect-1', 'reseller-1', 'r-1');
-    expect(clientRepository.create).toHaveBeenCalledWith({ resellerId: 'reseller-1', restaurantId: 'r-1', origin: 'manual' });
-    expect(json).toHaveBeenCalledWith(200, expect.objectContaining({
-      prospect: expect.objectContaining({ status: 'convertido' }),
-      client: expect.objectContaining({ origin: 'manual' }),
-    }));
-  });
-
-  // plan.md decisão 3 — restaurante já reclamado por outro revendedor: 409, nada é criado.
-  it('plan.md decisão 3: converter pra um restaurante já cliente de outro revendedor falha com 409, sem criar nada', async () => {
-    const { prospectRepository, clientRepository, routes } = setup({
-      client: { findByRestaurantId: jest.fn().mockResolvedValue(buildClient({ resellerId: 'outro-revendedor' })) },
-    });
+  // specs/0361 REQ-22/AC-18 — a conversão por escolha de loja deixou de existir.
+  it('specs/0361 AC-18: PATCH .../convert com restaurantId responde 410 e não cria vínculo nem converte', async () => {
+    const { prospectRepository, clientRepository, routes } = setup();
 
     await expect(runChain(
       routes['PATCH /reseller/me/prospects/:id/convert'],
       { resellerId: 'reseller-1', params: { id: 'prospect-1' }, body: { restaurantId: 'r-1' } },
       { json: jest.fn() },
-    )).rejects.toThrow();
+    )).rejects.toMatchObject({ statusCode: 410 });
     expect(prospectRepository.markConverted).not.toHaveBeenCalled();
     expect(clientRepository.create).not.toHaveBeenCalled();
   });
 
-  // REQ-8 — restaurante já reclamado não aparece na lista de conversão.
-  it('REQ-8: GET .../convertible-restaurants exclui restaurantes já reclamados por qualquer revendedor', async () => {
-    const { routes } = setup({ client: { listClaimedRestaurantIds: jest.fn().mockResolvedValue(new Set(['r-1'])) } });
-    const json = jest.fn();
+  it('specs/0361 AC-18: a lista de lojas sem revendedor não existe mais (404 do roteador)', () => {
+    const { routes } = setup();
+    expect(routes['GET /reseller/me/convertible-restaurants']).toBeUndefined();
+    expect(Object.keys(routes).some((route) => route.includes('convertible'))).toBe(false);
+  });
 
-    await runChain(routes['GET /reseller/me/convertible-restaurants'], { resellerId: 'reseller-1', query: {} }, { json });
+  describe('specs/0361 REQ-19 — revendedor pendente de aprovação', () => {
+    // Aqui roda a chain a partir do 3º handler: inclui a guarda de aprovação.
+    it('AC-16: pendente → 403 reseller_pending em /reseller/me/*; GET /reseller/me continua 200 com approvalStatus', async () => {
+      const { routes } = setup({ reseller: { findById: jest.fn().mockResolvedValue(buildReseller({ approvalStatus: 'pendente' })) } });
 
-    expect(json).toHaveBeenCalledWith(200, [{ id: 'r-2', name: 'Hamburgueria do Zé' }]);
+      for (const route of ['GET /reseller/me/prospects', 'GET /reseller/me/clients', 'GET /reseller/me/commissions', 'POST /reseller/me/prospects', 'PATCH /reseller/me/bank-data', 'GET /reseller/me/support-agreements']) {
+        const error = await runChain(routes[route], { resellerId: 'reseller-1', params: {}, query: {}, body: { establishmentName: 'X', pixKey: 'x' } }, { json: jest.fn() })
+          .then(() => null, (caught: unknown) => caught);
+        expect(error).toMatchObject({ statusCode: 403, name: 'ResellerPendingError' });
+        handleError({ method: 'GET', getPath: () => '/x' } as unknown as Request, {} as never, error as never, () => undefined);
+        expect(JSON.parse(JSON.stringify(error))).toEqual({ message: 'Seu cadastro de revendedor está em análise pela BsDelivery', code: 'reseller_pending' });
+      }
+
+      const json = jest.fn();
+      await runChain(routes['GET /reseller/me'], { resellerId: 'reseller-1' }, { json });
+      expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ approvalStatus: 'pendente' }));
+    });
+
+    it('AC-16: aprovado (ou cadastro antigo sem o campo) → 200', async () => {
+      for (const reseller of [buildReseller({ approvalStatus: 'aprovado' }), buildReseller()]) {
+        const { routes } = setup({ reseller: { findById: jest.fn().mockResolvedValue(reseller) } });
+        const json = jest.fn();
+        await runChain(routes['GET /reseller/me/prospects'], { resellerId: 'reseller-1' }, { json });
+        expect(json).toHaveBeenCalledWith(200, []);
+      }
+    });
+
+    it('recusado → 403 reseller_rejected', async () => {
+      const { routes } = setup({ reseller: { findById: jest.fn().mockResolvedValue(buildReseller({ approvalStatus: 'recusado' })) } });
+      await expect(runChain(routes['GET /reseller/me/clients'], { resellerId: 'reseller-1' }, { json: jest.fn() }))
+        .rejects.toMatchObject({ statusCode: 403, name: 'ResellerRejectedError' });
+    });
+
+    it('o autocadastro nasce pendente', async () => {
+      const { resellerRepository, routes } = setup();
+      await routes['POST /reseller/signup'][1](
+        { user: { uid: 'uid-1', email: 'nova@revenda.com' }, body: { name: 'Nova', phone: '11988887777', contractAccepted: true } } as unknown as Request,
+        { json: jest.fn() } as unknown as Response,
+      );
+      expect(resellerRepository.create).toHaveBeenCalledWith(expect.objectContaining({ approvalStatus: 'pendente' }));
+    });
   });
 
   // REQ-7 — lista de clientes efetivados com o nome do restaurante resolvido.
