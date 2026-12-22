@@ -349,6 +349,22 @@ const restaurantSchema = new Schema(
       enum: ['delivery', 'pickup'],
       default: ['delivery', 'pickup'],
     },
+    // specs/0360 REQ-1 — pedidos agendados. Ausente = desligado (`normalizeScheduledOrders`).
+    scheduledOrders: {
+      type: new Schema(
+        {
+          enabled: { type: Boolean, default: false },
+          mode: { type: String, enum: ['optional', 'required'], default: 'optional' },
+          minAdvanceMinutes: { type: Number, default: 60 },
+          maxDaysAhead: { type: Number, default: 7 },
+          slotIntervalMinutes: { type: Number, enum: [15, 30, 60], default: 30 },
+          allowWhenClosed: { type: Boolean, default: true },
+          printTiming: { type: String, enum: ['onConfirm', 'onDay', 'beforeTime'], default: 'beforeTime' },
+          printMinutesBefore: { type: Number, enum: [30, 60, 120, 180], default: 60 },
+        },
+        { _id: false },
+      ),
+    },
     // specs/0062-confirmar-pedido-whatsapp-restaurante.
     notifyRestaurantOnNewOrder: { type: Boolean, required: true, default: true },
     newOrderRestaurantWhatsAppTemplate: { type: String },

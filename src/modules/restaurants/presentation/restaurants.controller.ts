@@ -11,7 +11,8 @@ import { requireOperatorRole } from '../../../shared/http/require-operator-role.
 import { changedOwnerOnlyFields } from '../domain/owner-only-restaurant-fields';
 import { pendingOpeningMessage, pendingOpeningSteps } from '../domain/opening-confirmation';
 import { diffFields, recordAudit } from '../../audit-log/domain/audit-recorder';
-import { RESTAURANT_AUDIT_FIELDS, diffBusinessHours } from './restaurant-audit-fields';
+import { RESTAURANT_AUDIT_FIELDS, diffBusinessHours, diffScheduledOrders } from './restaurant-audit-fields';
+import { buildSchedulingSlots, isSchedulingEnabled } from '../domain/scheduled-orders';
 import { IRestaurantRepository } from '../domain/repositories/restaurant.repository.interface';
 import { toOperatorRestaurant, toPublicRestaurant } from './restaurant-serializers';
 import {
@@ -77,6 +78,17 @@ export class RestaurantsController extends BaseRouter {
       res.json(200, { feeCents: resolveNeighborhoodFeeCents(restaurant!, String(req.query.neighborhood ?? '')) ?? null });
     });
 
+    // specs/0360 REQ-5 — pública (como `/delivery-fee`): horários que o cliente pode escolher, calculados no fuso da
+    // loja (o app usaria a hora do aparelho). Agendamento desligado = lista vazia.
+    application.get('/restaurants/:id/scheduling-slots', async (req: Request, res: Response) => {
+      const restaurant = this.render(await this.restaurantRepository.findById(req.params.id));
+      if (isRestaurantBlocked(restaurant) || !isSchedulingEnabled(restaurant)) {
+        res.json(200, { days: [] });
+        return;
+      }
+      res.json(200, { days: buildSchedulingSlots(restaurant) });
+    });
+
     const authenticated: AsyncHandler[] = [firebaseAuthMiddleware, this.restaurantOperatorMiddleware];
     // specs/0162-topbar-busca-breadcrumb REQ-5 — revoga, só pra este botão, a exceção
     // "somente Dono" da specs/0161: dono, gerente e financeiro ("Caixa") podem abrir/fechar o
@@ -124,7 +136,12 @@ export class RestaurantsController extends BaseRouter {
       }
       const restaurant = await this.restaurantRepository.updateProfile(req.restaurantId!, patch);
       // specs/0241 — cada campo alterado (antes → depois); salvar sem mudar nada não gera registro (REQ-5).
-      const changes = diffFields(current as unknown as Record<string, unknown>, patch as Record<string, unknown>, RESTAURANT_AUDIT_FIELDS);
+      const { scheduledOrders: scheduledOrdersPatch, ...plainPatch } = patch;
+      const changes = [
+        ...diffFields(current as unknown as Record<string, unknown>, plainPatch as Record<string, unknown>, RESTAURANT_AUDIT_FIELDS),
+        // specs/0360 REQ-3 — campo a campo, não o objeto inteiro.
+        ...(scheduledOrdersPatch ? diffScheduledOrders(current?.scheduledOrders, scheduledOrdersPatch) : []),
+      ];
       recordAudit(req, {
         area: 'configuracoes',
         action: 'restaurant.settings_updated',

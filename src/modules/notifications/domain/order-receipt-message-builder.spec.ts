@@ -211,3 +211,23 @@ describe('buildOrderReceiptMessage — template editável (specs/0069)', () => {
     expect(message).not.toContain('Observação');
   });
 });
+
+describe('specs/0360 REQ-24 — pedido agendado no recibo', () => {
+  it('AC-13: linha "Agendado para" abaixo do número do pedido, mesmo em template antigo', () => {
+    const message = buildOrderReceiptMessage(buildInput({ order: buildOrder({ scheduledFor: '2026-12-23T15:00:00.000Z' }) }));
+    const lines = message.split('\n');
+    const index = lines.findIndex((line) => line.includes('*Pedido #'));
+    expect(lines[index + 1]).toBe('📅 *Agendado para 23/12 às 12:00*');
+    expect(message).not.toContain('Previsão:');
+  });
+
+  it('template com {agendamento} usa o lugar escolhido pela loja', () => {
+    const message = buildOrderReceiptMessage(
+      buildInput({
+        order: buildOrder({ scheduledFor: '2026-12-23T15:00:00.000Z' }),
+        restaurant: { slug: 'loja', orderReceiptWhatsAppTemplate: 'Pedido #{numeroPedido}\n{agendamento}' },
+      }),
+    );
+    expect(message.split('\n')[1]).toBe('Agendado para 23/12 às 12:00');
+  });
+});

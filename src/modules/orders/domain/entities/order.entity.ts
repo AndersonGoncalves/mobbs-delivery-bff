@@ -159,6 +159,13 @@ export interface IOrder {
   /** specs/0339 REQ-2 — quando a cozinha tocou "Pronto" no KDS numa venda de balcão (o status não muda: a venda
    * já está fechada). Ausente = ainda não preparada. */
   kitchenReadyAt?: string;
+  /** specs/0360 REQ-11 — pedido agendado: início da janela escolhida pelo cliente (ISO). Ausente = "o quanto antes". */
+  scheduledFor?: string;
+  /** specs/0360 REQ-22 — a partir de quando o cupom automático sai (gravado ao confirmar um agendado). Ausente = como
+   * hoje (imprime ao confirmar). */
+  printReleaseAt?: string;
+  /** specs/0360 REQ-23 — a partir de quando o pedido aparece no KDS (e no painel de senhas). Ausente = como hoje. */
+  kitchenReleaseAt?: string;
   /**
    * Achado crítico da auditoria pré-produção (31/10/2026) — "Fechar comanda ainda não
    * implementado no app ... vale desenhar a idempotência certa desde o início, não repetir o

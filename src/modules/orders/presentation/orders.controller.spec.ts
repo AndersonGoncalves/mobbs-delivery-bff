@@ -1,3 +1,4 @@
+import { IScheduledOrdersSettings } from '../../restaurants/domain/entities/restaurant.entity';
 import type { Request, Response, Server } from 'restify';
 
 import { IProductRepository } from '../../catalog/domain/repositories/product.repository.interface';
@@ -115,6 +116,7 @@ async function runOperatorChain(handlers: RouteHandler[], req: FakeRequest, res:
 function buildRestaurant(
   overrides: Partial<{
     isActive: boolean;
+    scheduledOrders: IScheduledOrdersSettings;
     stockControlEnabled: boolean;
     orderTypes: ('delivery' | 'pickup')[];
     deliveryFeeCents: number;
@@ -5384,6 +5386,76 @@ describe('OrdersController', () => {
         reason: 'cliente desistiu',
         target: { type: 'order', id: 'o-1', label: 'Pedido #45' },
       }));
+    });
+  });
+
+  describe('specs/0360 pedido agendado', () => {
+    const scheduling = { enabled: true, mode: 'optional' as const, minAdvanceMinutes: 0, maxDaysAhead: 30, slotIntervalMinutes: 30, allowWhenClosed: true, printTiming: 'beforeTime' as const, printMinutesBefore: 60 };
+    // Próximo início de janela de 30 min, daqui a ~2 dias (o restaurante de teste abre 00:00–23:59 todo dia).
+    const futureSlot = () => {
+      const slot = new Date(Date.now() + 2 * 24 * 3_600_000);
+      slot.setUTCMinutes(slot.getUTCMinutes() < 30 ? 30 : 60, 0, 0);
+      return slot.toISOString();
+    };
+
+    it('AC-7: agendado nasce aguardando confirmação mesmo com a forma em autoConfirmPaymentMethods', async () => {
+      const { orderRepository, routes } = setup({
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ autoConfirmPaymentMethods: ['cash'], scheduledOrders: scheduling })) },
+      });
+      const scheduledFor = futureSlot();
+      await runAuthenticatedChain(routes['POST /orders'], { body: buildValidBody({ paymentMethod: 'cash', scheduledFor }), user: { uid: 'customer-1' } }, { json: jest.fn() });
+      expect(orderRepository.create).toHaveBeenCalledWith(expect.objectContaining({ initialStatus: undefined, scheduledFor: new Date(scheduledFor) }));
+    });
+
+    it('AC-5: loja fechada aceita o agendado quando aceita agendar fechada', async () => {
+      const { orderRepository, routes } = setup({
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ isActive: false, scheduledOrders: scheduling })) },
+      });
+      await runAuthenticatedChain(routes['POST /orders'], { body: buildValidBody({ scheduledFor: futureSlot() }), user: { uid: 'customer-1' } }, { json: jest.fn() });
+      expect(orderRepository.create).toHaveBeenCalled();
+    });
+
+    it('AC-6: horário fora da lista → 400, sem criar o pedido', async () => {
+      const { orderRepository, routes } = setup({
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ scheduledOrders: scheduling })) },
+      });
+      const offGrid = new Date(new Date(futureSlot()).getTime() + 10 * 60_000).toISOString();
+      await expect(
+        runAuthenticatedChain(routes['POST /orders'], { body: buildValidBody({ scheduledFor: offGrid }), user: { uid: 'customer-1' } }, { json: jest.fn() }),
+      ).rejects.toMatchObject({ statusCode: 400, message: 'Esse horário não está mais disponível. Escolha outro.' });
+      expect(orderRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('AC-11: confirmar um agendado grava quando o cupom sai e quando aparece no KDS', async () => {
+      const scheduledFor = futureSlot();
+      const setScheduledRelease = jest.fn().mockImplementation(async (_id, release) => ({ ...buildOrder({ status: 'confirmado', scheduledFor }), printReleaseAt: release.printReleaseAt.toISOString() }));
+      const { routes } = setup({
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ scheduledOrders: scheduling })) },
+        orderRepository: {
+          findById: jest.fn().mockResolvedValue(buildOrder({ status: 'aguardandoConfirmacao', scheduledFor })),
+          transitionStatus: jest.fn().mockResolvedValue(buildOrder({ status: 'confirmado', scheduledFor })),
+          setScheduledRelease,
+        },
+      });
+      const json = jest.fn();
+      await runOperatorChain(routes['PATCH /restaurants/me/orders/:id/status'], { restaurantId: 'r-1', params: { id: 'o-1' }, body: { status: 'confirmado' } }, { json });
+      const expected = new Date(new Date(scheduledFor).getTime() - 60 * 60_000);
+      expect(setScheduledRelease).toHaveBeenCalledWith('o-1', { printReleaseAt: expected, kitchenReleaseAt: expected });
+      expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ printReleaseAt: expected.toISOString() }));
+    });
+
+    it('AC-11: KDS não mostra agendado antes da liberação', async () => {
+      const confirmed = [{ status: 'confirmado' as const, changedAt: new Date().toISOString() }];
+      const orders = [
+        buildOrder({ id: 'o-agora', status: 'confirmado', statusHistory: confirmed }),
+        buildOrder({ id: 'o-amanha', status: 'confirmado', statusHistory: confirmed, scheduledFor: futureSlot(), kitchenReleaseAt: new Date(Date.now() + 3_600_000).toISOString() }),
+        buildOrder({ id: 'o-liberado', status: 'confirmado', statusHistory: confirmed, scheduledFor: futureSlot(), kitchenReleaseAt: new Date(Date.now() - 60_000).toISOString() }),
+      ];
+      const { routes } = setup({ orderRepository: { findActiveByRestaurant: jest.fn().mockResolvedValue(orders) } });
+      const json = jest.fn();
+      await runOperatorChain(routes['GET /restaurants/me/kitchen/orders'], { restaurantId: 'r-1' }, { json });
+      expect(json.mock.calls[0][1].map((order: { id: string }) => order.id).sort()).toEqual(['o-agora', 'o-liberado']);
+      expect(json.mock.calls[0][1].find((order: { id: string }) => order.id === 'o-liberado')).toHaveProperty('scheduledFor');
     });
   });
 });

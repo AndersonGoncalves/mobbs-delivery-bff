@@ -260,6 +260,10 @@ const orderSchema = new Schema(
     tableClosedAt: { type: String },
     // specs/0339 REQ-2 — ver IOrder.kitchenReadyAt.
     kitchenReadyAt: { type: String },
+    // specs/0360 — ver IOrder.scheduledFor/printReleaseAt/kitchenReleaseAt.
+    scheduledFor: { type: Date },
+    printReleaseAt: { type: Date },
+    kitchenReleaseAt: { type: Date },
     // Achado crítico da auditoria pré-produção (31/10/2026) — idempotência de "fechar comanda"
     // (ver `order.entity.ts`, `TableOrderService.closeOrder`).
     tableCloseClientRequestId: { type: String },
@@ -341,6 +345,8 @@ orderSchema.index({ restaurantId: 1, fiscalPrintStatus: 1, 'fiscal.status': 1 })
 // `{restaurantId, createdAt: {$gte, $lt/$lte}}`) não tinha nenhum índice cobrindo o próprio
 // filtro — varria o histórico inteiro do restaurante antes de aplicar o intervalo.
 orderSchema.index({ restaurantId: 1, createdAt: 1 });
+// specs/0360 — coluna "Agendados", resumo de produção e contagem de agendados pendentes.
+orderSchema.index({ restaurantId: 1, scheduledFor: 1 }, { partialFilterExpression: { scheduledFor: { $type: 'date' } } });
 
 // specs/0307 — o webhook da Lalamove resolve o pedido pelo id da Lalamove (atual ou anterior).
 orderSchema.index({ 'lalamoveDelivery.orderId': 1 });

@@ -25,14 +25,16 @@ export function autoPrintOfflineAfterMs(intervalSeconds: number): number {
 }
 
 /** Referência da fila: confirmação (delivery/retirada) ou fechamento da mesa — mesma de `findPendingAutoPrint`. */
-function queuedSince(order: Pick<IOrder, 'orderType' | 'statusHistory' | 'tableClosedAt'>): number | null {
+function queuedSince(order: Pick<IOrder, 'orderType' | 'statusHistory' | 'tableClosedAt'> & Partial<Pick<IOrder, 'printReleaseAt'>>): number | null {
   if (order.orderType === 'table') return order.tableClosedAt ? new Date(order.tableClosedAt).getTime() : null;
+  // specs/0360 REQ-22 — agendado entra na fila na liberação do cupom.
+  if (order.printReleaseAt) return new Date(order.printReleaseAt).getTime();
   const confirmed = order.statusHistory.find((entry) => entry.status === 'confirmado');
   return confirmed ? new Date(confirmed.changedAt).getTime() : null;
 }
 
 export function countLatePendingOrders(
-  pendingOrders: Pick<IOrder, 'orderType' | 'statusHistory' | 'tableClosedAt'>[],
+  pendingOrders: (Pick<IOrder, 'orderType' | 'statusHistory' | 'tableClosedAt'> & Partial<Pick<IOrder, 'printReleaseAt'>>)[],
   now: Date,
 ): number {
   const cutoff = now.getTime() - AUTO_PRINT_LATE_AFTER_MS;

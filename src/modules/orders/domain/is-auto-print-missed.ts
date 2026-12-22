@@ -10,7 +10,7 @@ import { IOrder } from './entities/order.entity';
  * padrão de `isFiscalPrintMissed` (também compartilhado entre os dois).
  */
 export function isAutoPrintMissed(
-  order: Pick<IOrder, 'orderType' | 'status' | 'autoPrintStatus' | 'statusHistory' | 'tableClosedAt'>,
+  order: Pick<IOrder, 'orderType' | 'status' | 'autoPrintStatus' | 'statusHistory' | 'tableClosedAt'> & Partial<Pick<IOrder, 'printReleaseAt'>>,
   maxAgeMinutes: number,
 ): boolean {
   if (order.autoPrintStatus === 'printed') return false;
@@ -23,6 +23,8 @@ export function isAutoPrintMissed(
   }
 
   if (order.orderType !== 'delivery' && order.orderType !== 'pickup') return false;
+  // specs/0360 REQ-22 — agendado conta a partir da liberação do cupom (antes dela, não está atrasado).
+  if (order.printReleaseAt) return new Date(order.printReleaseAt).getTime() < cutoff;
   const confirmedEntry = order.statusHistory.find((entry) => entry.status === 'confirmado');
   return confirmedEntry !== undefined && new Date(confirmedEntry.changedAt).getTime() < cutoff;
 }

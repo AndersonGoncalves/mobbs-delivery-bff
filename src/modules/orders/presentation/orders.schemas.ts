@@ -72,6 +72,8 @@ export const createOrderSchema = z
     // pedido (app manda o próprio saldo lido, pra "usar tudo"). Nunca confia nesse valor: o
     // controller sempre revalida contra o saldo real e o total do pedido (REQ-7).
     cashbackAmount: z.coerce.number().positive().optional(),
+    // specs/0360 REQ-11 — início da janela escolhida (ISO). Conferido contra os horários oferecidos no controller.
+    scheduledFor: optionalString(z.string().datetime({ offset: true })),
   })
   .superRefine((data, ctx) => {
     if (data.orderType === 'delivery' && !data.deliveryAddress) {

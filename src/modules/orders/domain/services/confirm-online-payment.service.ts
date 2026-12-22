@@ -1,3 +1,4 @@
+import { releaseScheduledOrder } from '../scheduled-order-release';
 import { IOrder, IPayment } from '../entities/order.entity';
 import { IOrderRepository } from '../repositories/order.repository.interface';
 import { IPaymentRepository } from '../repositories/payment.repository.interface';
@@ -66,7 +67,10 @@ export class ConfirmOnlinePaymentService {
     let updatedOrder = order;
     if (order.status === 'aguardandoConfirmacao') {
       // `options.manual` evita a consulta ao restaurante quando nem precisa dela (curto-circuito).
-      const shouldAdvance = options.manual || !!(await this.restaurantRepository.findById(order.restaurantId))?.autoConfirmPaymentMethods?.includes(order.paymentMethod);
+      // specs/0360 REQ-14 — agendado nunca confirma sozinho pelo pagamento (só a loja confirma).
+      const shouldAdvance =
+        options.manual ||
+        (!order.scheduledFor && !!(await this.restaurantRepository.findById(order.restaurantId))?.autoConfirmPaymentMethods?.includes(order.paymentMethod));
       // specs/0361 REQ-14 — atômico: confirmação manual + webhook ao mesmo tempo → só uma avança e
       // lança no caixa; a outra devolve o pedido como está, sem efeitos.
       const advanced = shouldAdvance
@@ -74,7 +78,7 @@ export class ConfirmOnlinePaymentService {
         : null;
       if (!advanced && shouldAdvance) updatedOrder = (await this.orderRepository.findById(order.id)) ?? order;
       if (advanced) {
-        updatedOrder = advanced;
+        updatedOrder = await releaseScheduledOrder(advanced, this.restaurantRepository, this.orderRepository);
         void this.whatsAppNotificationService.sendOrderStatusUpdate(updatedOrder).catch((error) => {
           console.error(`[whatsapp] erro inesperado enviando confirmação automática do pedido ${updatedOrder.id}:`, error);
         });

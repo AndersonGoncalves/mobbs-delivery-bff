@@ -38,6 +38,9 @@ interface OrderLeanDocument {
   tablePayments?: IOrder['tablePayments'];
   tableClosedAt?: string;
   kitchenReadyAt?: string;
+  scheduledFor?: Date;
+  printReleaseAt?: Date;
+  kitchenReleaseAt?: Date;
   tableCloseClientRequestId?: string;
   tableMergedIntoOrderId?: string;
   notes?: string;
@@ -94,6 +97,9 @@ function toEntity(doc: OrderLeanDocument): IOrder {
     tablePayments: doc.tablePayments ?? [],
     tableClosedAt: doc.tableClosedAt,
     kitchenReadyAt: doc.kitchenReadyAt,
+    scheduledFor: doc.scheduledFor?.toISOString(),
+    printReleaseAt: doc.printReleaseAt?.toISOString(),
+    kitchenReleaseAt: doc.kitchenReleaseAt?.toISOString(),
     tableCloseClientRequestId: doc.tableCloseClientRequestId,
     tableMergedIntoOrderId: doc.tableMergedIntoOrderId,
     notes: doc.notes,
@@ -177,6 +183,7 @@ export class OrderMongooseRepository implements IOrderRepository {
       cashbackUsed: input.cashbackUsed,
       paymentMethod: input.paymentMethod,
       cashChangeFor: input.cashChangeFor,
+      scheduledFor: input.scheduledFor,
       tableId: input.tableId,
       tableName: input.tableName,
       tableWaiter: input.tableWaiter,
@@ -494,6 +501,22 @@ export class OrderMongooseRepository implements IOrderRepository {
     return docs.map(toEntity);
   }
 
+  async setScheduledRelease(id: string, release: { printReleaseAt: Date; kitchenReleaseAt: Date }): Promise<IOrder | null> {
+    const doc = await OrderModel.findByIdAndUpdate(id, { $set: release }, { new: true }).lean<OrderLeanDocument>();
+    return doc ? toEntity(doc) : null;
+  }
+
+  async countPendingScheduled(restaurantId: string): Promise<number> {
+    return OrderModel.countDocuments({ restaurantId, scheduledFor: { $type: 'date' }, status: { $nin: ['entregue', 'cancelado'] } });
+  }
+
+  async findScheduledBetween(restaurantId: string, from: Date, to: Date): Promise<IOrder[]> {
+    const docs = await OrderModel.find({ restaurantId, scheduledFor: { $gte: from, $lt: to }, status: { $ne: 'cancelado' } })
+      .sort({ scheduledFor: 1, orderNumber: 1 })
+      .lean<OrderLeanDocument[]>();
+    return docs.map(toEntity);
+  }
+
   // specs/0339 REQ-1 — vendas de balcão (mesa sem `tableId`) fechadas desde `closedSince` e ainda sem "Pronto".
   async findRecentClosedCounterOrders(restaurantId: string, closedSince: string): Promise<IOrder[]> {
     const docs = await OrderModel.find({
@@ -541,6 +564,15 @@ export class OrderMongooseRepository implements IOrderRepository {
           orderType: { $in: ['delivery', 'pickup'] },
           status: { $ne: 'cancelado' },
           statusHistory: { $elemMatch: { status: 'confirmado', changedAt: { $gte: cutoff } } },
+          // specs/0360 REQ-22 — agendado com liberação gravada segue a regra abaixo, não a da confirmação.
+          printReleaseAt: { $in: [null] },
+        },
+        // specs/0360 REQ-22 — agendado: imprime a partir da liberação ("ou quando a impressora ligar", por isso a janela
+        // é de um dia e não `maxAgeMinutes`), enquanto o pedido não saiu nem foi concluído.
+        {
+          orderType: { $in: ['delivery', 'pickup'] },
+          status: { $in: ['confirmado', 'emPreparo'] },
+          printReleaseAt: { $lte: new Date(), $gte: new Date(Date.now() - 24 * 60 * 60_000) },
         },
         {
           orderType: 'table',
