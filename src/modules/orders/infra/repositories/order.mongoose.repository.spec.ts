@@ -64,6 +64,13 @@ describe('OrderMongooseRepository.findPendingAutoPrint', () => {
           orderType: { $in: ['delivery', 'pickup'] },
           status: { $ne: 'cancelado' },
           statusHistory: { $elemMatch: { status: 'confirmado', changedAt: { $gte: new Date(NOW.getTime() - 5 * 60_000) } } },
+          printReleaseAt: { $in: [null] },
+        },
+        // specs/0360 REQ-22 — agendado: a partir da liberação, por até um dia.
+        {
+          orderType: { $in: ['delivery', 'pickup'] },
+          status: { $in: ['confirmado', 'emPreparo'] },
+          printReleaseAt: { $lte: NOW, $gte: new Date(NOW.getTime() - 24 * 60 * 60_000) },
         },
         {
           orderType: 'table',

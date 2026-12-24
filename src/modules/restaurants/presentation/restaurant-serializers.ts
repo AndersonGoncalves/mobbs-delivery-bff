@@ -1,4 +1,5 @@
 import { IRestaurant } from '../domain/entities/restaurant.entity';
+import { isSchedulingEnabled } from '../domain/scheduled-orders';
 
 /**
  * Achado real (pedido explícito do usuário, auditoria de segurança nesta sessão) — os handlers
@@ -68,6 +69,11 @@ export function toPublicRestaurant(restaurant: IRestaurant) {
     showCartSuggestions: restaurant.showCartSuggestions,
     acceptedPaymentMethods: restaurant.acceptedPaymentMethods,
     orderTypes: restaurant.orderTypes,
+    // specs/0360 REQ-6/REQ-8 — só o que o checkout precisa (os horários vêm de `GET /restaurants/:id/scheduling-slots`);
+    // "quando imprimir" é assunto da loja e fica de fora.
+    scheduledOrders: isSchedulingEnabled(restaurant)
+      ? { enabled: true, mode: restaurant.scheduledOrders!.mode, allowWhenClosed: restaurant.scheduledOrders!.allowWhenClosed, slotIntervalMinutes: restaurant.scheduledOrders!.slotIntervalMinutes }
+      : { enabled: false },
     notifyRestaurantOnNewOrder: restaurant.notifyRestaurantOnNewOrder,
   };
 }

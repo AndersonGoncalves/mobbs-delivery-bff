@@ -1,6 +1,7 @@
 import { randomBytes } from 'crypto';
 import { escapeRegex } from '../../../../shared/utils/escape-regex';
 import { buildDefaultShareMessage } from '../../domain/default-share-message';
+import { normalizeScheduledOrders } from '../../domain/scheduled-orders';
 import { OrderType, PaymentMethod } from '../../../orders/domain/entities/order.entity';
 import {
   CashRegisterMode,
@@ -16,6 +17,7 @@ import {
   IRestaurantBanner,
   IRestaurantOpeningConfirmation,
   IRestaurantSignupInfo,
+  IScheduledOrdersSettings,
   PixKeyType,
   IFoodSyncStatus,
   IIntegrationHealth,
@@ -103,6 +105,7 @@ interface RestaurantLeanDocument {
   acceptedPaymentMethods?: PaymentMethod[];
   autoConfirmPaymentMethods?: PaymentMethod[];
   orderTypes?: OrderType[];
+  scheduledOrders?: Partial<IScheduledOrdersSettings>;
   notifyRestaurantOnNewOrder?: boolean;
   newOrderRestaurantWhatsAppTemplate?: string;
   notifyCustomerOnOrderConfirmed?: boolean;
@@ -256,6 +259,8 @@ function toEntity(doc: RestaurantLeanDocument): IRestaurant {
     acceptedPaymentMethods: doc.acceptedPaymentMethods ?? ALL_PAYMENT_METHODS,
     autoConfirmPaymentMethods: doc.autoConfirmPaymentMethods ?? [],
     orderTypes: doc.orderTypes?.length ? doc.orderTypes : ['delivery', 'pickup'],
+    // specs/0360 REQ-1 — ausente continua ausente (= desligado); presente ganha os padrões dos campos novos.
+    scheduledOrders: doc.scheduledOrders ? normalizeScheduledOrders(doc.scheduledOrders) : undefined,
     notifyRestaurantOnNewOrder: doc.notifyRestaurantOnNewOrder ?? true,
     newOrderRestaurantWhatsAppTemplate: doc.newOrderRestaurantWhatsAppTemplate,
     notifyCustomerOnOrderConfirmed: doc.notifyCustomerOnOrderConfirmed ?? true,

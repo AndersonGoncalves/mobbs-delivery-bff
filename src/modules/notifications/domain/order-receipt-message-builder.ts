@@ -1,5 +1,5 @@
 import { IOrder } from '../../orders/domain/entities/order.entity';
-import { buildMessagePlaceholders } from './message-placeholders';
+import { buildMessagePlaceholders, withScheduledLine } from './message-placeholders';
 import { renderTemplate, resolveTemplate } from './whatsapp-message-helpers';
 
 export interface OrderReceiptRestaurantInput {
@@ -75,5 +75,6 @@ export function buildOrderReceiptMessage(input: OrderReceiptInput): string {
     pixCodeSentSeparately: true,
   });
 
-  return renderTemplate(resolveTemplate(restaurant.orderReceiptWhatsAppTemplate, DEFAULT_ORDER_RECEIPT_TEMPLATE), values);
+  const template = resolveTemplate(restaurant.orderReceiptWhatsAppTemplate, DEFAULT_ORDER_RECEIPT_TEMPLATE);
+  return withScheduledLine(renderTemplate(template, values), template, order);
 }

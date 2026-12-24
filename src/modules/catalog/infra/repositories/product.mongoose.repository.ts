@@ -10,6 +10,7 @@ import { escapeRegex } from '../../../../shared/utils/escape-regex';
 import { AdditionalGroupTemplateModel } from '../../../additional-group-templates/infra/models/additional-group-template.mongoose.model';
 import { IPromotion } from '../../../promotions/domain/entities/promotion.entity';
 import { computePromotionalPrice, isPromotionCurrentlyActive } from '../../../promotions/domain/promotion-pricing';
+import { ProductReadOptions } from '../../domain/repositories/product.repository.interface';
 import { IPromotionRepository } from '../../../promotions/domain/repositories/promotion.repository.interface';
 import { ProductModel } from '../models/product.mongoose.model';
 import { RawMaterialModel } from '../../../raw-materials/infra/models/raw-material.mongoose.model';
@@ -376,9 +377,13 @@ async function resolveLinkedProducts(docs: ProductLeanDocument[], promotionsByPr
  * `resolveLinkedProducts` (REQ-8: mesma promoção desconta o `priceDelta` de opções vinculadas a
  * esse produto).
  */
-async function resolvePromotions(docs: ProductLeanDocument[], promotionRepository: IPromotionRepository): Promise<Map<string, IPromotion>> {
+async function resolvePromotions(
+  docs: ProductLeanDocument[],
+  promotionRepository: IPromotionRepository,
+  // specs/0365 REQ-10 — pedido agendado: preço da promoção no horário agendado, não agora.
+  now: Date = new Date(),
+): Promise<Map<string, IPromotion>> {
   const restaurantIds = new Set(docs.map((doc) => doc.restaurantId));
-  const now = new Date();
   const promotionsByProductId = new Map<string, IPromotion>();
 
   for (const restaurantId of restaurantIds) {
@@ -436,10 +441,10 @@ export function splitClearedFiscalCodes<T extends Partial<Record<(typeof CLEARAB
 export class ProductMongooseRepository implements IProductRepository {
   constructor(private readonly promotionRepository: IPromotionRepository) {}
 
-  async findById(id: string): Promise<IProduct | null> {
+  async findById(id: string, options?: ProductReadOptions): Promise<IProduct | null> {
     const doc = await ProductModel.findById(id).lean<ProductLeanDocument>();
     if (!doc) return null;
-    const promotionsByProductId = await resolvePromotions([doc], this.promotionRepository);
+    const promotionsByProductId = await resolvePromotions([doc], this.promotionRepository, options?.pricingAt);
     await resolveTemplates([doc]);
     await resolveLinkedProducts([doc], promotionsByProductId);
     await resolveLinkedRawMaterials([doc]);

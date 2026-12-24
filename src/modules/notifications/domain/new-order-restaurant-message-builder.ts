@@ -1,5 +1,5 @@
 import { IOrder } from '../../orders/domain/entities/order.entity';
-import { buildMessagePlaceholders } from './message-placeholders';
+import { buildMessagePlaceholders, withScheduledLine } from './message-placeholders';
 import { renderTemplate, resolveTemplate } from './whatsapp-message-helpers';
 
 export interface NewOrderRestaurantMessageInput {
@@ -45,7 +45,7 @@ export function buildNewOrderRestaurantMessage(input: NewOrderRestaurantMessageI
 
   const resolved = resolveTemplate(template, DEFAULT_NEW_ORDER_RESTAURANT_TEMPLATE);
   const placeholders = buildMessagePlaceholders({ order, customerName, customerPhone, restaurantSlug, pixCode });
-  const text = renderTemplate(resolved, placeholders);
+  const text = withScheduledLine(renderTemplate(resolved, placeholders), resolved, order);
   // Template salvo antes da linha de troco existir não tem {trocoPara}: o troco não pode sumir do pedido enviado.
   if (!order.cashChangeFor || resolved.includes('{trocoPara}')) return text;
   return `${text}\nTroco para: ${placeholders.trocoPara}`;

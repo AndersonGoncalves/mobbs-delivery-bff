@@ -166,8 +166,16 @@ describe('CatalogController', () => {
 
     await runAuthenticatedChain(routes['GET /restaurants/:id/menu-categories'], { params: { id: 'r-1' } }, { json });
 
-    expect(menuCategoryRepository.listByRestaurant).toHaveBeenCalledWith('r-1');
+    expect(menuCategoryRepository.listByRestaurant).toHaveBeenCalledWith('r-1', { pricingAt: undefined });
     expect(json).toHaveBeenCalledWith(200, [expect.objectContaining({ id: 'c-1' })]);
+  });
+
+  it('specs/0365 REQ-10: ?at= repassa o instante do dia escolhido para o preço de promoção', async () => {
+    const { menuCategoryRepository, routes } = setup();
+    const at = new Date(Date.now() + 24 * 60 * 60_000).toISOString();
+    await runAuthenticatedChain(routes['GET /restaurants/:id/menu-categories'], { params: { id: 'r-1' }, query: { at } }, { json: jest.fn() });
+
+    expect(menuCategoryRepository.listByRestaurant).toHaveBeenCalledWith('r-1', { pricingAt: new Date(at) });
   });
 
   it('specs/0108 AC-7: registra entrada e movimento para produto rastreado', async () => {

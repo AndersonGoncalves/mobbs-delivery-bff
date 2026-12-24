@@ -187,6 +187,19 @@ export const restaurantProfileSchema = z
     autoConfirmPaymentMethods: z.array(paymentMethodSchema),
     // specs/0083-modalidade-entrega-retirada-restaurante REQ-2/REQ-3 — pelo menos uma modalidade.
     orderTypes: z.array(z.enum(['delivery', 'pickup'])).min(1, 'Escolha pelo menos uma modalidade (entrega ou retirada)'),
+    // specs/0360 REQ-1/REQ-22 — pedidos agendados (objeto inteiro a cada salvar).
+    scheduledOrders: z
+      .object({
+        enabled: z.boolean(),
+        mode: z.enum(['optional', 'required']),
+        minAdvanceMinutes: z.number().int().min(0).max(7 * 24 * 60),
+        maxDaysAhead: z.number().int().min(0).max(30),
+        slotIntervalMinutes: z.number().int().refine((value) => [15, 30, 60].includes(value), 'Intervalo deve ser 15, 30 ou 60 minutos'),
+        allowWhenClosed: z.boolean(),
+        printTiming: z.enum(['onConfirm', 'onDay', 'beforeTime']),
+        printMinutesBefore: z.number().int().refine((value) => [30, 60, 120, 180].includes(value), 'Antecedência da impressão deve ser 30, 60, 120 ou 180 minutos'),
+      })
+      .strict(),
     // specs/0062-confirmar-pedido-whatsapp-restaurante.
     notifyRestaurantOnNewOrder: z.boolean(),
     newOrderRestaurantWhatsAppTemplate: z.string(),

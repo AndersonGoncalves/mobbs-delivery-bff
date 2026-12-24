@@ -45,6 +45,8 @@ export interface NewOrderInput {
   cashbackUsed?: number;
   /** specs/0080-troco-pagamento-dinheiro-checkout REQ-2 — ver `IOrder.cashChangeFor`. */
   cashChangeFor?: number;
+  /** specs/0360 REQ-11 — ver `IOrder.scheduledFor`. */
+  scheduledFor?: Date;
   initialStatus?: OrderStatus;
   /** specs/0337 REQ-1 — cria o `Payment` também num pedido `table` (balcão com Pix do Mercado Pago aguardando o
    * pagamento); sem isso, mesa/balcão não têm `Payment` (os pagamentos ficam em `tablePayments`). */
@@ -135,6 +137,12 @@ export interface IOrderRepository {
 
   /** specs/0339 REQ-2 — grava `kitchenReadyAt` (idempotente). */
   markKitchenReady(id: string, restaurantId: string, readyAt: string): Promise<void>;
+  /** specs/0360 REQ-22/REQ-23 — grava quando o cupom sai e quando o pedido aparece no KDS (ao confirmar um agendado). */
+  setScheduledRelease(id: string, release: { printReleaseAt: Date; kitchenReleaseAt: Date }): Promise<IOrder | null>;
+  /** specs/0360 REQ-19/REQ-20 — agendados ainda em andamento (nem entregues nem cancelados). */
+  countPendingScheduled(restaurantId: string): Promise<number>;
+  /** specs/0360 REQ-27 — agendados (não cancelados) com `scheduledFor` em [from, to). */
+  findScheduledBetween(restaurantId: string, from: Date, to: Date): Promise<IOrder[]>;
 
   /**
    * specs/0137-papeis-garcom-motoboy REQ-3 — mesmo filtro de `findActiveByRestaurant`, restrito

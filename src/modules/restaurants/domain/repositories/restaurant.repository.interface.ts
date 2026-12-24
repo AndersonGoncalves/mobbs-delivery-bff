@@ -45,6 +45,7 @@ export type RestaurantProfileUpdate = Partial<
     | 'acceptedPaymentMethods'
     | 'autoConfirmPaymentMethods'
     | 'orderTypes'
+    | 'scheduledOrders'
     | 'welcomeMessage'
     | 'welcomeCardColor'
     | 'notifyRestaurantOnNewOrder'

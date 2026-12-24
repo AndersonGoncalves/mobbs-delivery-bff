@@ -83,7 +83,7 @@ function toProductLight(doc: ProductLightLeanDocument, promotionPercentageByProd
 export class MenuCategoryMongooseRepository implements IMenuCategoryRepository {
   constructor(private readonly promotionRepository: IPromotionRepository) {}
 
-  async listByRestaurant(restaurantId: string): Promise<IMenuCategoryWithProducts[]> {
+  async listByRestaurant(restaurantId: string, options?: { pricingAt?: Date }): Promise<IMenuCategoryWithProducts[]> {
     const [categories, products, activePromotions] = await Promise.all([
       MenuCategoryModel.find({ restaurantId })
         .sort({ sortOrder: 1 })
@@ -105,7 +105,7 @@ export class MenuCategoryMongooseRepository implements IMenuCategoryRepository {
     // antes de calcular `hasPricedAdditionals` em `toProductLight`.
     await resolveAdditionalGroupsForReading(products);
 
-    const now = new Date();
+    const now = options?.pricingAt ?? new Date();
     const promotionPercentageByProductId = new Map<string, number>();
     for (const promotion of activePromotions) {
       if (!isPromotionCurrentlyActive(promotion, now)) continue;

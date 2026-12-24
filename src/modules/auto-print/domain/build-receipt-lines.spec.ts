@@ -246,3 +246,16 @@ describe('buildReceiptLines — specs/0249 S69 (pago online ou a cobrar)', () =>
   });
 });
 
+
+describe('specs/0360 REQ-22 — pedido agendado', () => {
+  it('AC-11: traz "AGENDADO PARA" logo abaixo do horário do pedido', () => {
+    const texts = buildReceiptLines(buildOrder({ scheduledFor: '2026-12-23T15:00:00.000Z' }), buildRestaurant(), buildCustomer()).map((line) => line.text);
+    const index = texts.findIndex((text) => text.startsWith('Horario:'));
+    expect(texts[index + 1]).toBe('AGENDADO PARA: 23/12 12:00');
+  });
+
+  it('pedido "para agora" não tem a linha', () => {
+    const texts = buildReceiptLines(buildOrder(), buildRestaurant(), buildCustomer()).map((line) => line.text);
+    expect(texts.some((text) => text.startsWith('AGENDADO'))).toBe(false);
+  });
+});

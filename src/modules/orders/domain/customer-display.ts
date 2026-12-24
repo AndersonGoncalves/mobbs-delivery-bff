@@ -63,7 +63,9 @@ export function toCustomerDisplayOrders(
       confirmedAt,
     };
     if (order.status === 'confirmado' || order.status === 'emPreparo') {
-      const since = confirmedAt ?? order.createdAt;
+      // specs/0360 REQ-23 — agendado entra no painel junto com a cozinha (liberação gravada na confirmação).
+      if (order.kitchenReleaseAt && new Date(order.kitchenReleaseAt).getTime() > now.getTime()) continue;
+      const since = order.kitchenReleaseAt ?? confirmedAt ?? order.createdAt;
       if (isWithin(since, CUSTOMER_DISPLAY_PREPARING_MAX_AGE_MS, now)) preparing.push({ ...base, column: 'preparing' });
     } else if (order.status === 'saiuParaEntrega') {
       const readyAt = lastChangeTo(order, 'saiuParaEntrega');

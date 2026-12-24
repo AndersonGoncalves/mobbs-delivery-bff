@@ -3,6 +3,7 @@ import { IOrder, IOrderItemSelection, PaymentMethod, PaymentStatus } from '../..
 import { IRestaurant } from '../../restaurants/domain/entities/restaurant.entity';
 import { formatBrasiliaDateTime } from '../../../shared/utils/brasilia-date-time';
 import { stripAccents } from '../../../shared/utils/strip-accents';
+import { formatScheduledFor } from '../../restaurants/domain/scheduled-orders';
 
 export interface ReceiptLine {
   text: string;
@@ -126,6 +127,8 @@ export function buildReceiptLines(
   lines.push({ text: '' });
   lines.push({ text: `ID PEDIDO: ${order.orderNumber}` });
   lines.push({ text: `Horario: ${formatOrderDateTime(order.createdAt)}` });
+  // specs/0360 REQ-22 — mesmo texto de `OrderPrintArea.tsx` (web).
+  if (order.scheduledFor) lines.push({ text: `AGENDADO PARA: ${formatScheduledFor(order.scheduledFor)}`, bold: true });
   lines.push({ text: `Tipo: ${ORDER_TYPE_LABELS[order.orderType]}` });
   lines.push({ text: '', divider: true });
 

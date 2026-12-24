@@ -273,6 +273,12 @@ export const HELP_VIDEOS: Record<number, HelpArticleVideo> = {
     title: 'Onde peço ajuda, vejo o manual e mando sugestões?',
     url: `${VIDEO_BASE}/55-onde-peco-ajuda-vejo-o-manual-e-mando-sugestoes.mp4`,
   },
+  // specs/0365 T011 (22/12/2026) — pedidos agendados e cardápio do dia.
+  56: {
+    number: 56,
+    title: 'Como receber pedidos agendados e mostrar o cardápio do dia?',
+    url: `${VIDEO_BASE}/56-como-receber-pedidos-agendados-e-mostrar-o-cardapio-do-dia.mp4`,
+  },
 };
 
 /** Vídeos de um artigo, na ordem dada; número sem vídeo publicado é erro (o seed não roda pela metade). */

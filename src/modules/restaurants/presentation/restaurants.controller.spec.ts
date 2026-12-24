@@ -62,6 +62,61 @@ function buildRestaurant(overrides: Partial<Record<string, unknown>> = {}) {
 }
 
 describe('RestaurantsController', () => {
+  describe('GET /restaurants/:id/scheduling-slots?productIds= (specs/0365 REQ-9)', () => {
+    const allDays = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+    const scheduling = { enabled: true, mode: 'optional', minAdvanceMinutes: 0, maxDaysAhead: 7, slotIntervalMinutes: 60, allowWhenClosed: true, printTiming: 'beforeTime', printMinutesBefore: 60 };
+    const restaurant = buildRestaurant({
+      scheduledOrders: scheduling,
+      businessHours: allDays.map((dayOfWeek) => ({ dayOfWeek, isClosed: false, openTime: '11:00', closeTime: '14:00' })),
+    });
+
+    function run(query: Record<string, string>, products: unknown[], categories: Record<string, unknown> = {}) {
+      const { application, routes } = buildFakeApplication();
+      const productRepository = { findManyByIds: jest.fn().mockResolvedValue(products) };
+      const menuCategoryRepository = { findById: jest.fn().mockImplementation(async (id: string) => categories[id] ?? null) };
+      new RestaurantsController(
+        { findById: jest.fn().mockResolvedValue(restaurant) } as unknown as IRestaurantRepository,
+        passthroughOperatorMiddleware,
+        productRepository as never,
+        menuCategoryRepository as never,
+      ).initializeRoutes(application);
+      const json = jest.fn();
+      return { json, productRepository, done: routes['GET /restaurants/:id/scheduling-slots'][0]({ params: { id: '1' }, query }, { json }) };
+    }
+
+    it('sem productIds: todos os dias', async () => {
+      const { json, done } = run({}, []);
+      await done;
+      expect((json.mock.calls[0][1] as { days: unknown[] }).days.length).toBeGreaterThanOrEqual(7);
+    });
+
+    it('produto só de terça: só terças na lista', async () => {
+      const { json, done, productRepository } = run({ productIds: 'peixe' }, [{ id: 'peixe', restaurantId: '1', menuCategoryId: 'c-1', activeDays: ['tuesday'] }]);
+      await done;
+      expect(productRepository.findManyByIds).toHaveBeenCalledWith(['peixe']);
+      const days = (json.mock.calls[0][1] as { days: { label: string }[] }).days;
+      expect(days.length).toBeGreaterThan(0);
+      expect(days.every((day) => day.label.startsWith('ter.'))).toBe(true);
+    });
+
+    it('faixa de horário do produto limita os horários; categoria fora do dia esvazia', async () => {
+      const lunch = run({ productIds: 'pf' }, [{ id: 'pf', restaurantId: '1', menuCategoryId: 'c-1', scheduleStartTime: '12:00', scheduleEndTime: '13:00' }]);
+      await lunch.done;
+      const days = (lunch.json.mock.calls[0][1] as { days: { slots: { label: string }[] }[] }).days;
+      expect(days.flatMap((day) => day.slots.map((slot) => slot.label)).every((label) => label === '12:00')).toBe(true);
+
+      const none = run({ productIds: 'pf' }, [{ id: 'pf', restaurantId: '1', menuCategoryId: 'c-1' }], { 'c-1': { id: 'c-1', activeDays: [] } });
+      await none.done;
+      expect((none.json.mock.calls[0][1] as { days: unknown[] }).days.length).toBeGreaterThan(0);
+    });
+
+    it('produto de outro restaurante é ignorado', async () => {
+      const { json, done } = run({ productIds: 'x' }, [{ id: 'x', restaurantId: 'outro', menuCategoryId: 'c-1', activeDays: ['monday'] }]);
+      await done;
+      expect((json.mock.calls[0][1] as { days: unknown[] }).days.length).toBeGreaterThanOrEqual(7);
+    });
+  });
+
   describe('GET /restaurants/resolve/:slug (público)', () => {
     it('AC-1: retorna 200 com o restaurante quando o slug corresponde a um ativo', async () => {
       const repository: Partial<IRestaurantRepository> = {

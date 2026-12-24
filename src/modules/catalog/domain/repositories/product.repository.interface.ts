@@ -61,9 +61,14 @@ export interface IProductListFilters {
   menu?: 'delivery' | 'salao';
 }
 
+/** specs/0365 REQ-10 — `pricingAt`: preço de promoção nesse instante (pedido agendado); ausente = agora. */
+export interface ProductReadOptions {
+  pricingAt?: Date;
+}
+
 export interface IProductRepository {
   /** REQ-3: produto completo (com `additionalGroups`) — `null` se o `id` não existir. */
-  findById(id: string): Promise<IProduct | null>;
+  findById(id: string, options?: ProductReadOptions): Promise<IProduct | null>;
 
   /**
    * Achado crítico de auditoria pré-produção (31/10/2026) — "reserva de estoque no checkout:

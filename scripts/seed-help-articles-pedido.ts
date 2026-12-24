@@ -72,7 +72,7 @@ const ARTICLES = [
   articleV2({
     id: `help-retaguarda-${MODULE_KEY}-pedidos-app`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
     itemOrder: 2, itemLabel: 'Pedidos do app', linkTo: '/orders', title: 'Pedidos do app',
-    slug: 'pedidos-do-app', videos: helpVideos(21, 23, 24, 25),
+    slug: 'pedidos-do-app', videos: helpVideos(21, 23, 24, 25, 56),
     para: 'É onde chegam os pedidos de delivery e de retirada feitos pelo cliente no app. Você acompanha cada pedido num quadro, do momento em que ele chega até a entrega, e também vê o mapa do dia, os entregues e os cancelados.',
     quem: ['Dono, gerente e financeiro.', 'O motoboy não vê esta tela: ele usa Pedido > Minhas entregas.'],
     passos: [
@@ -82,6 +82,9 @@ const ARTICLES = [
       { t: 'Num delivery em preparo, escolha no campo "Motoboy" quem vai levar o pedido e só depois toque em "Saiu para entrega". O pedido aparece para o motoboy em Minhas entregas, com o endereço e o valor a cobrar.', img: 'pedidos-app-motoboy' },
       { t: 'Pedido em Pix que ainda está "AGUARDANDO PIX": confira o dinheiro na conta e toque em "Pix recebido". O pedido fica pago e já vai para Confirmado.' },
       { t: 'Para cancelar, toque no ícone vermelho de cancelar, no alto do cartão, escreva o "Motivo do cancelamento" e confirme em "Cancelar pedido". O motivo é obrigatório e aparece depois na aba Cancelados. "Voltar" fecha sem cancelar.', img: 'pedidos-app-cancelar' },
+      // specs/0365 T011 — pedidos agendados (coluna "Agendados" e "Resumo de produção").
+      { t: 'Pedido agendado chega com a etiqueta "Agendado" e o dia e a hora marcados (ex.: "Agendado · seg. 28/12 12:00"). Depois de confirmado, ele fica na coluna "Agendados", à esquerda do quadro, até a hora de preparar. A setinha abre e recolhe a coluna.' },
+      { t: 'Em "Resumo de produção", no alto da coluna "Agendados", escolha o "Dia": aparecem os itens somados (quantas marmitas de cada preparar) e os pedidos por horário. "Imprimir" imprime o resumo.' },
       { t: 'A aba "Mapa" mostra os pedidos do dia no mapa, cada um com a cor da sua etapa (a legenda fica no alto). Toque num marcador para ver os detalhes daquele pedido.', img: 'pedidos-app-mapa' },
       { t: 'A aba "Entregues" lista os pedidos finalizados no período escolhido em "De" e "Até" (começa no dia de hoje), com o total do período e os totais por forma de pagamento e por canal. A impressora no alto da lista imprime os pedidos entregues.', img: 'pedidos-app-entregues' },
       { t: 'Em "Detalhes" de um pedido entregue você vê o cliente, os itens, o total e a forma de pagamento. O botão "Pedido" imprime o pedido de novo.', img: 'pedidos-app-detalhes' },

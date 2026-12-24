@@ -1,6 +1,7 @@
 import { AuditFieldSpec } from '../../audit-log/domain/audit-recorder';
 import { IAuditChange } from '../../audit-log/domain/entities/audit-event.entity';
-import { IBusinessHours } from '../domain/entities/restaurant.entity';
+import { IBusinessHours, IScheduledOrdersSettings } from '../domain/entities/restaurant.entity';
+import { normalizeScheduledOrders } from '../domain/scheduled-orders';
 
 /**
  * specs/0241 — rótulos em português dos campos do restaurante para o registro de atividades ("antes → depois").
@@ -89,4 +90,36 @@ export function diffBusinessHours(
       return from === to ? null : { field: `businessHours.${day.dayOfWeek}`, label: `Horário de ${DAY_LABELS[day.dayOfWeek] ?? day.dayOfWeek}`, from, to };
     })
     .filter((change): change is IAuditChange => change !== null);
+}
+
+const SCHEDULED_ORDERS_LABELS: Record<keyof IScheduledOrdersSettings, string> = {
+  enabled: 'Pedidos agendados',
+  mode: 'Pedidos agendados: como funciona',
+  minAdvanceMinutes: 'Pedidos agendados: antecedência mínima (min)',
+  maxDaysAhead: 'Pedidos agendados: dias à frente',
+  slotIntervalMinutes: 'Pedidos agendados: intervalo entre horários (min)',
+  allowWhenClosed: 'Pedidos agendados: aceitar com a loja fechada',
+  printTiming: 'Pedidos agendados: quando imprimir',
+  printMinutesBefore: 'Pedidos agendados: imprimir quanto tempo antes (min)',
+};
+
+const SCHEDULED_ORDERS_VALUES: Partial<Record<keyof IScheduledOrdersSettings, Record<string, string>>> = {
+  enabled: { true: 'Ligado', false: 'Desligado' },
+  allowWhenClosed: { true: 'Sim', false: 'Não' },
+  mode: { optional: 'O cliente escolhe: o quanto antes ou agendado', required: 'Só pedidos agendados' },
+  printTiming: { onConfirm: 'Na hora em que eu confirmar', onDay: 'No dia do pedido', beforeTime: 'Um tempo antes do horário' },
+};
+
+/** specs/0360 REQ-3 — cada campo de "Pedidos agendados" que mudou, com rótulo próprio (não o objeto em JSON). */
+export function diffScheduledOrders(
+  before: Partial<IScheduledOrdersSettings> | undefined,
+  after: IScheduledOrdersSettings,
+): IAuditChange[] {
+  const previous = normalizeScheduledOrders(before);
+  return (Object.keys(SCHEDULED_ORDERS_LABELS) as (keyof IScheduledOrdersSettings)[])
+    .filter((field) => previous[field] !== after[field])
+    .map((field) => {
+      const describe = (value: unknown) => SCHEDULED_ORDERS_VALUES[field]?.[String(value)] ?? String(value);
+      return { field: `scheduledOrders.${field}`, label: SCHEDULED_ORDERS_LABELS[field], from: describe(previous[field]), to: describe(after[field]) };
+    });
 }

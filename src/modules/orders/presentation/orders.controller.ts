@@ -20,7 +20,6 @@ import { buildNewOrderRestaurantMessage, DEFAULT_NEW_ORDER_RESTAURANT_TEMPLATE }
 import { IWhatsAppNotificationService } from '../../notifications/domain/services/i-whatsapp-notification.service';
 import { IStockMovementRepository } from '../../raw-materials/domain/repositories/stock-movement.repository.interface';
 import { IRawMaterialRepository } from '../../raw-materials/domain/repositories/raw-material.repository.interface';
-import { isRestaurantOpenNow } from '../../restaurants/domain/is-restaurant-open-now';
 import { formatAuditValue, recordAudit } from '../../audit-log/domain/audit-recorder';
 import { environment } from '../../../shared/config/environment';
 import { IRestaurant } from '../../restaurants/domain/entities/restaurant.entity';
@@ -51,12 +50,17 @@ import { toCustomerDisplayOrders } from '../domain/customer-display';
 import { buildOrderPixCode } from '../domain/build-order-pix-code';
 import { computeOrderPricing } from '../domain/compute-order-pricing';
 import { resolveInitialOrderStatus } from '../domain/resolve-initial-order-status';
+import { assertScheduledOrder } from '../domain/assert-scheduled-order';
+import { isKitchenReleased, releaseScheduledOrder } from '../domain/scheduled-order-release';
+import { buildScheduledProductionSummary } from '../domain/scheduled-production-summary';
+import { addDaysToDateKey, localDateKey, localDateTimeToInstant } from '../../restaurants/domain/scheduled-orders';
 import { isPaidBeforeDelivery } from '../domain/is-paid-before-delivery';
 import { assertRequiredSelections } from '../domain/assert-required-selections';
 import { resolveOrderItemFromCatalog } from '../domain/resolve-order-item-linked-products';
 import { assertCashChangeCoversTotal } from '../domain/assert-cash-change';
 import { assertDeliveryCityServed } from '../domain/assert-delivery-city';
-import { assertOrderItemsAvailable } from '../domain/unavailable-order-items';
+import { assertOrderItemsAvailable, assertOrderItemsOnSaleAt } from '../domain/unavailable-order-items';
+import { IMenuCategoryRepository } from '../../catalog/domain/repositories/menu-category.repository.interface';
 import { findOrderItemPriceMismatches } from '../domain/validate-order-item-price';
 import { IOrderRepository } from '../domain/repositories/order.repository.interface';
 import { IRestaurantTableRepository } from '../../table-service/domain/repositories/table.repository.interface';
@@ -190,6 +194,8 @@ export class OrdersController extends BaseRouter {
     // nota emitida (antes impossível — a nota só emitia em "entregue", terminal/não cancelável).
     // Usado só pra cancelar a nota automaticamente nesse caso (`cancelFiscalDocumentIfEmitted`).
     private readonly fiscalConfigRepository?: IFiscalConfigRepository,
+    // specs/0365 REQ-8 — dias da semana da categoria na conferência do pedido (opcional só pelos testes antigos).
+    private readonly menuCategoryRepository?: IMenuCategoryRepository,
   ) {
     super();
     if (rawMaterialRepository) {
@@ -231,9 +237,8 @@ export class OrdersController extends BaseRouter {
       // só no client achar que a loja está aberta: a tela de checkout pode ter sido aberta antes
       // do restaurante fechar (manualmente ou por horário). Revalida aqui, mesma regra de
       // Restaurant.isOpenAt() no app (isActive tem prioridade sobre businessHours).
-      if (!isRestaurantOpenNow(restaurant)) {
-        throw new ConflictError('Restaurante fechado no momento');
-      }
+      // specs/0360 REQ-11/REQ-12 — pedido agendado passa com a loja fechada quando ela aceita agendar assim.
+      const scheduledFor = assertScheduledOrder(restaurant, payload.scheduledFor);
 
       // specs/0083-modalidade-entrega-retirada-restaurante REQ-5 — defesa em profundidade: o app já
       // só oferece as modalidades permitidas, mas nunca confia só no client.
@@ -297,7 +302,8 @@ export class OrdersController extends BaseRouter {
       // Resolve os vínculos atuais. O corpo enviado pelo cliente nunca fornece ids de estoque; só nomes
       // de grupo/opção são casados com o catálogo. Antes do cupom: um item recusado (preço, produto
       // indisponível) não pode gastar um uso do cupom.
-      const resolvedItems = await this.resolveItemsLinkedProducts(payload.items, restaurant);
+      // specs/0365 REQ-8/REQ-10 — dia/horário de venda e promoção pelo horário agendado (sem agendamento, agora).
+      const resolvedItems = await this.resolveItemsLinkedProducts(payload.items, restaurant, scheduledFor ?? new Date());
 
       // specs/0022-cupons-desconto REQ-2/REQ-4 — primeiro consumidor real de `Order.discount`
       // (antes hardcoded em `0`). **Nunca confia no desconto calculado pelo app**: revalida tudo
@@ -345,7 +351,8 @@ export class OrdersController extends BaseRouter {
       // mesmo motivo: também só confirma depois do pagamento aprovado (webhook).
       // specs/0155-app-totem-autoatendimento (plan.md, ADR) — regra extraída pra
       // `resolveInitialOrderStatus`, reaproveitada pelo `TotemController`.
-      const initialStatus = resolveInitialOrderStatus(payload.paymentMethod, restaurant);
+      // specs/0360 REQ-14 — agendado nunca é confirmado sozinho.
+      const initialStatus = scheduledFor ? undefined : resolveInitialOrderStatus(payload.paymentMethod, restaurant);
 
       let order: IOrder;
       try {
@@ -367,6 +374,7 @@ export class OrdersController extends BaseRouter {
         paymentMethod: payload.paymentMethod,
         cardBrand: payload.cardBrand,
         cashChangeFor: payload.cashChangeFor,
+        scheduledFor,
         initialStatus,
       });
       } catch (error) {
@@ -572,6 +580,22 @@ export class OrdersController extends BaseRouter {
     // `operatorAuthenticated` de `/orders/map` (dono/gerente/financeiro, quem vê o mapa). A
     // decisão de "desatualizado" (REQ-5) fica pro cliente comparar `updatedAt` com o próprio
     // relógio, não depende do servidor.
+    // specs/0360 REQ-19/REQ-20 — agendados ainda em andamento (aviso ao desligar o agendamento).
+    application.get('/restaurants/me/orders/scheduled-pending-count', ...operatorAuthenticated, async (req: Request, res: Response) => {
+      res.json(200, { count: await this.orderRepository.countPendingScheduled(req.restaurantId!) });
+    });
+
+    // specs/0360 REQ-26/REQ-27/REQ-28 — resumo de produção dos agendados de um dia (só leitura: não muda nenhum pedido).
+    application.get('/restaurants/me/orders/scheduled-summary', ...operatorAuthenticated, async (req: Request, res: Response) => {
+      const date = typeof req.query?.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date)
+        ? req.query.date
+        : addDaysToDateKey(localDateKey(new Date()), 1);
+      const from = localDateTimeToInstant(date, 0);
+      const to = localDateTimeToInstant(addDaysToDateKey(date, 1), 0);
+      const orders = await this.attachCustomers(await this.orderRepository.findScheduledBetween(req.restaurantId!, from, to));
+      res.json(200, buildScheduledProductionSummary(date, orders));
+    });
+
     application.get('/restaurants/me/orders/motoboy-locations', ...operatorAuthenticated, async (req: Request, res: Response) => {
       const motoboyIds = await this.orderRepository.findDistinctMotoboyIdsByStatus(req.restaurantId!, 'saiuParaEntrega');
       const motoboys = await this.restaurantOperatorRepository.findManyByIds(motoboyIds);
@@ -650,7 +674,9 @@ export class OrdersController extends BaseRouter {
         this.productRepository.listByRestaurant(req.restaurantId!),
       ]);
       const stationByProductId = new Map(products.map((product) => [product.id, product.kitchenStation]));
-      let kitchenOrders = orders.filter((order) => order.status === 'confirmado' || order.status === 'emPreparo');
+      // specs/0360 REQ-23 — agendado só aparece na cozinha a partir da liberação gravada na confirmação.
+      const now = new Date();
+      let kitchenOrders = orders.filter((order) => (order.status === 'confirmado' || order.status === 'emPreparo') && isKitchenReleased(order, now));
       // specs/0339 REQ-4 — só o KDS novo pede o balcão; o antigo (APK instalado) continua recebendo a lista de antes.
       const includeCounter = req.query?.includeCounter === '1' || req.query?.includeCounter === 'true';
       if (includeCounter) kitchenOrders = await this.withKitchenCounterOrders(req.restaurantId!, kitchenOrders);
@@ -746,8 +772,10 @@ export class OrdersController extends BaseRouter {
 
         // specs/0361 REQ-14 — atômico: dois "entregue" simultâneos → um vence, o outro 409 sem efeitos
         // (caixa, estoque, faturamento, avisos).
-        const updated = await this.orderRepository.transitionStatus(order.id, order.status, status, req.restaurantId);
-        if (!updated) throw new ConflictError('O pedido mudou de situação. Atualize a tela.');
+        const transitioned = await this.orderRepository.transitionStatus(order.id, order.status, status, req.restaurantId);
+        if (!transitioned) throw new ConflictError('O pedido mudou de situação. Atualize a tela.');
+        // specs/0360 REQ-22/REQ-23 — agendado confirmado: grava quando o cupom sai e quando aparece no KDS.
+        const updated = status === 'confirmado' ? await releaseScheduledOrder(transitioned, this.restaurantRepository, this.orderRepository) : transitioned;
         // specs/0241 — quem mudou o status (ex.: "quem marcou como entregue?").
         recordAudit(req, {
           area: 'pedidos',
@@ -1173,14 +1201,18 @@ export class OrdersController extends BaseRouter {
   // restaurante — que deixaria um `productId` de outro restaurante ser tratado como "real" tanto
   // pra resolução de estoque quanto pra esta validação de preço.
   // specs/0354 — também confere os adicionais obrigatórios e devolve nome/adicionais do catálogo.
-  private async resolveItemsLinkedProducts(items: IOrderItem[], restaurant: IRestaurant): Promise<IOrderItem[]> {
+  private async resolveItemsLinkedProducts(items: IOrderItem[], restaurant: IRestaurant, orderInstant: Date): Promise<IOrderItem[]> {
     const productIds = [...new Set(items.map((item) => item.productId))];
-    const products = await Promise.all(productIds.map((id) => this.productRepository.findById(id)));
+    const products = await Promise.all(productIds.map((id) => this.productRepository.findById(id, { pricingAt: orderInstant })));
     const productsById = new Map(
       products.filter((product) => product !== null && product.restaurantId === restaurant.id).map((product) => [product.id, product]),
     );
 
     assertOrderItemsAvailable(items, productsById, 'delivery');
+    const categoryIds = [...new Set([...productsById.values()].map((product) => product.menuCategoryId).filter(Boolean))];
+    const categories = this.menuCategoryRepository ? await Promise.all(categoryIds.map((id) => this.menuCategoryRepository!.findById(id))) : [];
+    const categoryActiveDaysById = new Map(categories.filter((category) => category !== null).map((category) => [category.id, category.activeDays]));
+    assertOrderItemsOnSaleAt(items, productsById, categoryActiveDaysById, orderInstant);
 
     const mismatches = findOrderItemPriceMismatches(items, productsById);
     if (mismatches.length > 0) {
@@ -2000,7 +2032,9 @@ export class OrdersController extends BaseRouter {
       orderType: order.orderType,
       status: order.status,
       statusHistory: order.statusHistory,
-      confirmedAt: order.statusHistory.find((history) => history.status === 'confirmado')?.changedAt,
+      // specs/0360 REQ-23 — agendado entra na fila da cozinha na liberação, não na confirmação (pode ter sido ontem).
+      confirmedAt: order.kitchenReleaseAt ?? order.statusHistory.find((history) => history.status === 'confirmado')?.changedAt,
+      ...(order.scheduledFor ? { scheduledFor: order.scheduledFor } : {}),
       items: order.items.map((item) => ({
         id: item.id,
         productId: item.productId,
@@ -2094,6 +2128,8 @@ export class OrdersController extends BaseRouter {
       total: order.total,
       createdAt: order.createdAt,
       estimatedDeliveryAt: order.estimatedDeliveryAt,
+      // specs/0360 REQ-10.
+      scheduledFor: order.scheduledFor,
       // Pedido explícito do usuário (follow-up) — a página pública de acompanhamento passa a
       // mostrar itens/fotos/observação iguais ao detalhe autenticado; observação do pedido não
       // identifica o cliente, segura de expor aqui (diferente de `deliveryAddress`, que continua

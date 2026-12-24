@@ -303,6 +303,8 @@ const resellerCommissionObligationObserver = new ResellerCommissionObligationObs
 // (versão leve do cardápio por categoria), além do PromotionsController (CRUD da retaguarda).
 const promotionRepository = new PromotionMongooseRepository();
 const productRepository = new ProductMongooseRepository(promotionRepository);
+// specs/0365 — pedido e horários do agendamento conferem os dias da categoria.
+const menuCategoryRepository = new MenuCategoryMongooseRepository(promotionRepository);
 const customerRepository = new CustomerMongooseRepository();
 const blockedCustomerRepository = new BlockedCustomerMongooseRepository();
 // specs/0112 — chave Pix do cliente, compartilhada entre o cliente, o painel e a exclusão de conta.
@@ -646,6 +648,7 @@ const ordersController = new OrdersController(
   fiscalEmissionService,
   platformConfigRepository,
   fiscalConfigRepository,
+  menuCategoryRepository,
 );
 
 // specs/0241 — registro de atividades (quem fez o quê), gravado pelas rotas via `recordAudit`.
@@ -679,7 +682,7 @@ server
     ),
     // specs/0105-modulo-ajuda-retaguarda — manual de ajuda da retaguarda.
     new HelpArticleController(new HelpArticleMongooseRepository(), restaurantOperatorMiddleware),
-    new RestaurantsController(restaurantRepository, restaurantOperatorMiddleware),
+    new RestaurantsController(restaurantRepository, restaurantOperatorMiddleware, productRepository, menuCategoryRepository),
     // specs/0241 REQ-7 — relatório "Atividades" (só o dono).
     new AuditLogController(auditEventRepository, restaurantOperatorMiddleware),
     new RestaurantSignupController(

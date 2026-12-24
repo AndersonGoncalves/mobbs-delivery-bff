@@ -331,6 +331,8 @@ export interface IRestaurant {
   /** specs/0083-modalidade-entrega-retirada-restaurante REQ-1 — modalidades que este restaurante
    * aceita (`delivery`/`pickup`, pelo menos uma). Default: ambas (documento antigo = "ambos"). */
   orderTypes: OrderType[];
+  /** specs/0360 REQ-1 — pedidos agendados (cliente escolhe data e horário). Ausente = desligado. */
+  scheduledOrders?: IScheduledOrdersSettings;
   /** specs/0062-confirmar-pedido-whatsapp-restaurante — liga/desliga o botão "WhatsApp" (já
    * existente, `ContactRestaurantActions`) buscando e pré-preenchendo a mensagem do pedido, na
    * tela de detalhe do pedido do app cliente. Desligado = o mesmo botão continua abrindo o chat
@@ -562,6 +564,27 @@ export interface IRestaurant {
   instagramAccountId?: string;
   instagramPageId?: string;
   instagramUsername?: string;
+}
+
+/** specs/0360 REQ-1 — `optional`: o cliente escolhe "o quanto antes" ou agendar; `required`: só agendados. */
+export type ScheduledOrdersMode = 'optional' | 'required';
+/** specs/0360 REQ-22 — quando o cupom sai (e o pedido aparece no KDS). */
+export type ScheduledOrdersPrintTiming = 'onConfirm' | 'onDay' | 'beforeTime';
+
+export interface IScheduledOrdersSettings {
+  enabled: boolean;
+  mode: ScheduledOrdersMode;
+  /** Antecedência mínima (min): o primeiro horário oferecido é agora + antecedência. */
+  minAdvanceMinutes: number;
+  /** Até quantos dias à frente (0 = só hoje). */
+  maxDaysAhead: number;
+  /** 15, 30 ou 60. */
+  slotIntervalMinutes: number;
+  /** Fora do horário o cliente ainda agenda para quando a loja estiver aberta. */
+  allowWhenClosed: boolean;
+  printTiming: ScheduledOrdersPrintTiming;
+  /** 30, 60, 120 ou 180 — só com `printTiming === 'beforeTime'`. */
+  printMinutesBefore: number;
 }
 
 export type CashRegisterMode = 'manual' | 'automatic';
