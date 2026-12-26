@@ -213,6 +213,16 @@ describe('LandingContentController - 0183', () => {
     expect(saved.clients[0].linkUrl).toBe('https://bsdelivery.com.br/domino');
   });
 
+  // specs/0369 T045 — título e descrição opcionais: a etapa só precisa do link do YouTube.
+  it('PUT salva etapa de Como funciona só com o link do YouTube', async () => {
+    const { run, contentRepository } = setup();
+    await run('PUT /platform/landing-content', {
+      body: { ...validContent, howItWorks: [{ mediaType: 'youtube', mediaUrl: 'https://youtu.be/dQw4w9WgXcQ' }] },
+    });
+    const saved = contentRepository.update.mock.calls[0][0];
+    expect(saved.howItWorks[0]).toMatchObject({ title: '', description: '', mediaUrl: 'https://youtu.be/dQw4w9WgXcQ' });
+  });
+
   it.each([
     ['YouTube inválido', { howItWorks: [{ title: 'x', mediaType: 'youtube', mediaUrl: 'https://example.com/v' }] }],
     ['imagem sem https', { howItWorks: [{ title: 'x', mediaType: 'image', mediaUrl: 'http://a.com/a.png' }] }],
