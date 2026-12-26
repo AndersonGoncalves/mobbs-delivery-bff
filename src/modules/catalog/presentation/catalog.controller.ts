@@ -23,7 +23,9 @@ import { resolveOriginalImageUrl } from '../../restaurants/domain/default-produc
 import { IStockMovementRepository } from '../../raw-materials/domain/repositories/stock-movement.repository.interface';
 import { stockAdjustmentSchema } from '../../raw-materials/presentation/raw-material.schemas';
 import { paginationQuerySchema, resolvePagination } from '../../../shared/http/pagination';
+import { describeImport, importCatalog } from '../domain/import-catalog';
 import {
+  importCatalogSchema,
   listProductsQuerySchema,
   menuCategoryNameSchema,
   menuCategoryUpdateSchema,
@@ -341,6 +343,21 @@ export class CatalogController extends BaseRouter {
         res.json(200, categories);
       },
     );
+
+    // specs/0371 — importação do cardápio por planilha (dono/gerente). `dryRun: true` só devolve a prévia; sem `dryRun` e
+    // sem erros, grava. Com erro, nada é gravado (REQ-5) e a resposta traz a lista de erros por aba e linha.
+    application.post('/restaurants/me/catalog-import', ...authenticated, async (req: Request, res: Response) => {
+      const payload = parseBody(importCatalogSchema, req.body);
+      const summary = await importCatalog(req.restaurantId!, payload, {
+        menuCategoryRepository: this.menuCategoryRepository,
+        productRepository: this.productRepository,
+        additionalGroupTemplateRepository: this.additionalGroupTemplateRepository,
+      });
+      if (summary.applied) {
+        recordAudit(req, { area: 'cardapio', action: 'catalog.imported', description: describeImport(summary) });
+      }
+      res.json(200, summary);
+    });
 
     // REQ-2 (retaguarda): produtos completos (com `additionalGroups`) do restaurante do operador.
     // specs/0026-selecao-clonar-excluir-busca-web REQ-7 — `name`/`isAvailable` filtram no servidor.

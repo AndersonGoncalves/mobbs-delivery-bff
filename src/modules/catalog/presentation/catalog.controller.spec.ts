@@ -1800,4 +1800,56 @@ describe('CatalogController', () => {
       expect(auditCreate).not.toHaveBeenCalled();
     });
   });
+
+  // specs/0371 — importação do cardápio por planilha.
+  describe('specs/0371: POST /restaurants/me/catalog-import', () => {
+    const operator = { restaurantId: 'r-1', operatorId: 'op-1', operatorRole: 'gerente', operatorName: 'Gerente Teste' };
+    const templates = { listByRestaurant: jest.fn().mockResolvedValue([]), create: jest.fn().mockResolvedValue({ id: 't-1' }) };
+    const auditCreate = jest.fn().mockResolvedValue(undefined);
+    beforeEach(() => {
+      auditCreate.mockClear();
+      configureAuditRecorder({ create: auditCreate, list: jest.fn() });
+    });
+    afterEach(() => configureAuditRecorder(null));
+
+    it('AC-1: só dono e gerente importam', async () => {
+      const { routes } = setup({ additionalGroupTemplateRepository: templates });
+      for (const role of ['garcom', 'financeiro', 'motoboy'] as const) {
+        await expect(routes['POST /restaurants/me/catalog-import'][2]({ operatorRole: role }, { json: jest.fn() })).rejects.toMatchObject({ statusCode: 403 });
+      }
+      await expect(routes['POST /restaurants/me/catalog-import'][2]({ operatorRole: 'dono' }, { json: jest.fn() })).resolves.toBeUndefined();
+    });
+
+    it('prévia (dryRun) devolve o resumo sem gravar nem registrar no histórico', async () => {
+      const { routes, productRepository } = setup({ additionalGroupTemplateRepository: templates });
+      const response = { json: jest.fn() };
+      await runOperatorChain(routes['POST /restaurants/me/catalog-import'], {
+        ...operator, body: { dryRun: true, products: [{ row: 2, category: 'Lanches', name: 'X-Tudo', price: '35,00' }], additionals: [] },
+      } as FakeRequest, response);
+
+      expect(response.json).toHaveBeenCalledWith(200, expect.objectContaining({ applied: false, errors: [], products: { created: 1, updated: 0 } }));
+      expect(productRepository.create).not.toHaveBeenCalled();
+      expect(auditCreate).not.toHaveBeenCalled();
+    });
+
+    it('importação sem erros grava e registra no histórico', async () => {
+      const { routes, productRepository } = setup({ additionalGroupTemplateRepository: templates });
+      const response = { json: jest.fn() };
+      await runOperatorChain(routes['POST /restaurants/me/catalog-import'], {
+        ...operator, body: { dryRun: false, products: [{ row: 2, category: 'Lanches', name: 'X-Tudo', price: 35 }] },
+      } as FakeRequest, response);
+
+      expect(productRepository.create).toHaveBeenCalledWith('r-1', expect.objectContaining({ menuCategoryId: 'c-1', name: 'X-Tudo', price: 35 }));
+      expect(response.json).toHaveBeenCalledWith(200, expect.objectContaining({ applied: true }));
+      expect(auditCreate).toHaveBeenCalledWith(expect.objectContaining({ area: 'cardapio', action: 'catalog.imported' }));
+    });
+
+    it('AC-6: corpo inválido enviado direto à API é recusado com 400', async () => {
+      const { routes, productRepository } = setup({ additionalGroupTemplateRepository: templates });
+      await expect(runOperatorChain(routes['POST /restaurants/me/catalog-import'], {
+        ...operator, body: { dryRun: false, products: 'tudo' },
+      } as FakeRequest, { json: jest.fn() })).rejects.toMatchObject({ statusCode: 400 });
+      expect(productRepository.create).not.toHaveBeenCalled();
+    });
+  });
 });
