@@ -279,6 +279,12 @@ export const HELP_VIDEOS: Record<number, HelpArticleVideo> = {
     title: 'Como receber pedidos agendados e mostrar o cardápio do dia?',
     url: `${VIDEO_BASE}/56-como-receber-pedidos-agendados-e-mostrar-o-cardapio-do-dia.mp4`,
   },
+  // specs/0371 (26/12/2026) — importar o cardápio por planilha.
+  57: {
+    number: 57,
+    title: 'Como importar o cardápio por uma planilha?',
+    url: `${VIDEO_BASE}/57-como-importar-o-cardapio-por-uma-planilha.mp4`,
+  },
 };
 
 /** Vídeos de um artigo, na ordem dada; número sem vídeo publicado é erro (o seed não roda pela metade). */
