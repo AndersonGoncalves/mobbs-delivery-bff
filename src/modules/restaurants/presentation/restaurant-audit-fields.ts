@@ -57,6 +57,7 @@ export const RESTAURANT_AUDIT_FIELDS: Record<string, AuditFieldSpec> = {
   cashRegisterDefaultOpeningBalance: { label: 'Fundo de troco da abertura automática', format: 'money' },
   customerBlockingEnabled: 'Bloqueio de clientes',
   driveThruEnabled: 'Drive-Thru',
+  kanbanShowClosedColumns: 'Colunas Entregue e Cancelado no quadro de pedidos',
   autoPrintEnabled: 'Impressão automática',
   autoPrintIntervalSeconds: 'Impressão automática: intervalo (s)',
   autoPrintMaxAgeMinutes: 'Impressão automática: idade máxima (min)',

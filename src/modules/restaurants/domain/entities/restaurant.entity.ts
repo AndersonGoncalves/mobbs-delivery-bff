@@ -409,6 +409,8 @@ export interface IRestaurant {
   customerBlockingEnabled: boolean;
   /** specs/0262 REQ-1 — restaurante tem drive-thru (mostra o quadro "Drive-Thru" em Atendimento de mesas). Default desligado. */
   driveThruEnabled: boolean;
+  /** specs/0372 REQ-1/REQ-2 — mostra as colunas "Entregue" e "Cancelado" no quadro de Pedidos do app. Default desligado. */
+  kanbanShowClosedColumns: boolean;
   /** specs/0139-impressao-automatica-bridge REQ-5/REQ-6 — configuração do bridge local
    * (`mobbs-delivery-print`): liga/desliga, intervalo de consulta (segundos, 5-120, default 10) e
    * a chave de API que o bridge usa pra se autenticar (gerada sob demanda, nunca em branco depois

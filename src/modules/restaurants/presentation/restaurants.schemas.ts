@@ -159,6 +159,8 @@ export const restaurantProfileSchema = z
     customerBlockingEnabled: z.boolean(),
     // specs/0262 REQ-1 — chave "Tenho Drive-Thru" da tela Mesas.
     driveThruEnabled: z.boolean(),
+    // specs/0372 REQ-1 — colunas "Entregue" e "Cancelado" no quadro de pedidos.
+    kanbanShowClosedColumns: z.boolean(),
     // specs/0139-impressao-automatica-bridge REQ-5 — a chave de API (`autoPrintApiKey`) não entra
     // aqui de propósito, só é gerada/trocada pela rota dedicada de regenerar.
     autoPrintEnabled: z.boolean(),

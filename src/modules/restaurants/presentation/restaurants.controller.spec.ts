@@ -403,6 +403,21 @@ describe('RestaurantsController', () => {
       ).rejects.toMatchObject({ statusCode: 403 });
     });
 
+    // specs/0372 AC-4 — chave das colunas "Entregue" e "Cancelado" do quadro de pedidos.
+    it('specs/0372 AC-4: gerente salva kanbanShowClosedColumns; valor que não é booleano é recusado', async () => {
+      const { repository, routes } = setup();
+
+      await routes['PUT /restaurants/me'][2](
+        { restaurantId: '1', operatorRole: 'gerente', body: { kanbanShowClosedColumns: true } },
+        { json: jest.fn() },
+      );
+      expect(repository.updateProfile).toHaveBeenCalledWith('1', { kanbanShowClosedColumns: true });
+
+      await expect(
+        routes['PUT /restaurants/me'][2]({ restaurantId: '1', operatorRole: 'gerente', body: { kanbanShowClosedColumns: 'sim' } }, { json: jest.fn() }),
+      ).rejects.toBeDefined();
+    });
+
     // specs/0131 REQ-9/AC-8 (T022) — cashback e fidelidade só pelo dono (ou gerente com "Acesso total").
     describe('specs/0131 AC-8: cashback e fidelidade só pelo dono', () => {
       const cashbackBody = { cashbackPercent: 5, loyaltyGoalOrders: 10, loyaltyRewardValue: 20, loyaltyMinOrderValue: 0 };

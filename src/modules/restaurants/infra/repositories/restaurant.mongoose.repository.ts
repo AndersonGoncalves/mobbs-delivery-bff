@@ -133,6 +133,7 @@ interface RestaurantLeanDocument {
   cashRegisterDefaultOpeningBalance?: number;
   customerBlockingEnabled?: boolean;
   driveThruEnabled?: boolean;
+  kanbanShowClosedColumns?: boolean;
   autoPrintEnabled?: boolean;
   autoPrintIntervalSeconds?: number;
   autoPrintMaxAgeMinutes?: number;
@@ -288,6 +289,7 @@ function toEntity(doc: RestaurantLeanDocument): IRestaurant {
     cashRegisterDefaultOpeningBalance: doc.cashRegisterDefaultOpeningBalance ?? 0,
     customerBlockingEnabled: doc.customerBlockingEnabled ?? false,
     driveThruEnabled: doc.driveThruEnabled ?? false,
+    kanbanShowClosedColumns: doc.kanbanShowClosedColumns ?? false,
     autoPrintEnabled: doc.autoPrintEnabled ?? false,
     autoPrintIntervalSeconds: doc.autoPrintIntervalSeconds ?? 10,
     autoPrintMaxAgeMinutes: doc.autoPrintMaxAgeMinutes ?? 5,

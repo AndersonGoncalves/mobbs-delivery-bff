@@ -71,6 +71,7 @@ export type RestaurantProfileUpdate = Partial<
     | 'cashRegisterDefaultOpeningBalance'
     | 'customerBlockingEnabled'
     | 'driveThruEnabled'
+    | 'kanbanShowClosedColumns'
     | 'autoPrintEnabled'
     | 'autoPrintIntervalSeconds'
     | 'autoPrintMaxAgeMinutes'
