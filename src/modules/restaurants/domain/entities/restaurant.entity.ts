@@ -411,6 +411,9 @@ export interface IRestaurant {
   driveThruEnabled: boolean;
   /** specs/0372 REQ-1/REQ-2 — mostra as colunas "Entregue" e "Cancelado" no quadro de Pedidos do app. Default desligado. */
   kanbanShowClosedColumns: boolean;
+  /** specs/0373 REQ-22/REQ-23 — coluna "Aguardando confirmação" recolhe sozinha quando fica vazia e abre quando chega
+   * pedido. Default ligado. */
+  kanbanAutoCollapseAwaiting: boolean;
   /** specs/0139-impressao-automatica-bridge REQ-5/REQ-6 — configuração do bridge local
    * (`mobbs-delivery-print`): liga/desliga, intervalo de consulta (segundos, 5-120, default 10) e
    * a chave de API que o bridge usa pra se autenticar (gerada sob demanda, nunca em branco depois

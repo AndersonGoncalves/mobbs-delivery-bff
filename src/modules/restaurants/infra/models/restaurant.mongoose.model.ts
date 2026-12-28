@@ -213,6 +213,8 @@ const restaurantSchema = new Schema(
     driveThruEnabled: { type: Boolean, required: true, default: false },
     // specs/0372 REQ-2 — desligado por padrão: as colunas "Entregue" e "Cancelado" somem do quadro.
     kanbanShowClosedColumns: { type: Boolean, required: true, default: false },
+    // specs/0373 REQ-23 — ligado por padrão.
+    kanbanAutoCollapseAwaiting: { type: Boolean, required: true, default: true },
     // specs/0139-impressao-automatica-bridge REQ-5/REQ-6 — default desligado preserva o
     // comportamento atual (sem bridge nenhum) de todo restaurante já existente.
     autoPrintEnabled: { type: Boolean, required: true, default: false },

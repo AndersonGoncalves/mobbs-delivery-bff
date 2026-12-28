@@ -418,6 +418,21 @@ describe('RestaurantsController', () => {
       ).rejects.toBeDefined();
     });
 
+    // specs/0373 AC-23 — chave da coluna "Aguardando confirmação" automática.
+    it('specs/0373 AC-23: gerente salva kanbanAutoCollapseAwaiting; valor que não é booleano é recusado', async () => {
+      const { repository, routes } = setup();
+
+      await routes['PUT /restaurants/me'][2](
+        { restaurantId: '1', operatorRole: 'gerente', body: { kanbanAutoCollapseAwaiting: false } },
+        { json: jest.fn() },
+      );
+      expect(repository.updateProfile).toHaveBeenCalledWith('1', { kanbanAutoCollapseAwaiting: false });
+
+      await expect(
+        routes['PUT /restaurants/me'][2]({ restaurantId: '1', operatorRole: 'gerente', body: { kanbanAutoCollapseAwaiting: 'sim' } }, { json: jest.fn() }),
+      ).rejects.toBeDefined();
+    });
+
     // specs/0131 REQ-9/AC-8 (T022) — cashback e fidelidade só pelo dono (ou gerente com "Acesso total").
     describe('specs/0131 AC-8: cashback e fidelidade só pelo dono', () => {
       const cashbackBody = { cashbackPercent: 5, loyaltyGoalOrders: 10, loyaltyRewardValue: 20, loyaltyMinOrderValue: 0 };

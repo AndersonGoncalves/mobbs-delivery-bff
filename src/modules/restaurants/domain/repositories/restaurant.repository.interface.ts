@@ -72,6 +72,7 @@ export type RestaurantProfileUpdate = Partial<
     | 'customerBlockingEnabled'
     | 'driveThruEnabled'
     | 'kanbanShowClosedColumns'
+    | 'kanbanAutoCollapseAwaiting'
     | 'autoPrintEnabled'
     | 'autoPrintIntervalSeconds'
     | 'autoPrintMaxAgeMinutes'

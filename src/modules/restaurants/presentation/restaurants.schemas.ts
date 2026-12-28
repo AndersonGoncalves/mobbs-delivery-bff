@@ -161,6 +161,8 @@ export const restaurantProfileSchema = z
     driveThruEnabled: z.boolean(),
     // specs/0372 REQ-1 — colunas "Entregue" e "Cancelado" no quadro de pedidos.
     kanbanShowClosedColumns: z.boolean(),
+    // specs/0373 REQ-23 — coluna "Aguardando confirmação" recolhe vazia e abre quando chega pedido.
+    kanbanAutoCollapseAwaiting: z.boolean(),
     // specs/0139-impressao-automatica-bridge REQ-5 — a chave de API (`autoPrintApiKey`) não entra
     // aqui de propósito, só é gerada/trocada pela rota dedicada de regenerar.
     autoPrintEnabled: z.boolean(),
