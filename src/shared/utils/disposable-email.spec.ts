@@ -28,3 +28,7 @@ describe('isDisposableEmail (specs/0361 REQ-8)', () => {
     expect(emailDomain('sem-arroba')).toBe('');
   });
 });
+
+test('domínio do cadastro de teste de invasão de 27/12/2026 é recusado', () => {
+  expect(isDisposableEmail('qualquer@bwmyga.com')).toBe(true);
+});
