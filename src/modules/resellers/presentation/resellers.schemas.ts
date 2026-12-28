@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { accountCredentialsSchema } from '../../../shared/auth/account-credentials.schema';
 
 /** specs/0189-painel-revenda REQ-2. */
 export const createResellerSchema = z.object({
@@ -17,6 +18,9 @@ export const resellerSignupSchema = z.object({
   phone: z.string().trim().min(1),
   contractAccepted: z.literal(true),
 });
+
+/** specs/0378 REQ-2 — cadastro de revendedor que também cria a conta no Firebase (rota pública). */
+export const resellerSignupWithAccountSchema = resellerSignupSchema.merge(accountCredentialsSchema);
 
 export const setResellerActiveSchema = z.object({
   isActive: z.boolean(),

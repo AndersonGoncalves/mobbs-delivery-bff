@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { normalizePhoneNumber } from '../../../shared/utils/normalize-phone-number';
 import { isValidCnpj } from '../domain/cnpj-validator';
+import { accountCredentialsSchema } from '../../../shared/auth/account-credentials.schema';
 import { BUSINESS_TYPES } from '../domain/business-type';
 
 // specs/0047-ajustes-diversos-onboarding-estoque-pagamento REQ-10 — reaproveita o mesmo enum já
@@ -291,6 +292,9 @@ export const signupSchema = z.object({
   whatsapp: z.string().min(1).transform(normalizePhoneNumber),
   businessType: z.enum(BUSINESS_TYPES),
 });
+
+/** specs/0378 REQ-1 — cadastro de loja que também cria a conta no Firebase (rota pública). */
+export const signupWithAccountSchema = signupSchema.merge(accountCredentialsSchema);
 
 export const updateSlugSchema = z.object({
   slug: z

@@ -292,7 +292,7 @@ function toEntity(doc: RestaurantLeanDocument): IRestaurant {
     driveThruEnabled: doc.driveThruEnabled ?? false,
     kanbanShowClosedColumns: doc.kanbanShowClosedColumns ?? false,
     // specs/0373 REQ-23 — padrão ligado: loja já cadastrada (sem o campo) também tem a coluna automática.
-    kanbanAutoCollapseAwaiting: doc.kanbanAutoCollapseAwaiting ?? true,
+    kanbanAutoCollapseAwaiting: doc.kanbanAutoCollapseAwaiting ?? false,
     autoPrintEnabled: doc.autoPrintEnabled ?? false,
     autoPrintIntervalSeconds: doc.autoPrintIntervalSeconds ?? 10,
     autoPrintMaxAgeMinutes: doc.autoPrintMaxAgeMinutes ?? 5,
