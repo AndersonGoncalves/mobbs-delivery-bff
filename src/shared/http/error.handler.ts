@@ -10,10 +10,17 @@ interface RestifyHandledError extends Error {
   toJSON?: () => Record<string, unknown>;
 }
 
+/**
+ * `configurable`/`writable` (specs/0307 T022, 30/12/2026): o restify reaproveita o MESMO objeto de erro entre
+ * requisições (o `acceptParser` cria um `NotAcceptableError` só, na inicialização). Sem isso, o 2º erro igual
+ * lançava "Cannot redefine property: toJSON" aqui dentro — exceção não tratada, a API caía e reiniciava.
+ */
 function defineToJSON(err: RestifyHandledError, body: Record<string, unknown>): void {
   Object.defineProperty(err, 'toJSON', {
     value: () => ({ message: err.message, ...body }),
     enumerable: false,
+    configurable: true,
+    writable: true,
   });
 }
 

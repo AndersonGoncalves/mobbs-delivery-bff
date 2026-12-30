@@ -5,6 +5,7 @@ import { IWhatsAppConnectionService } from '../domain/services/i-whatsapp-connec
 import { toWhatsAppJidCandidates } from '../domain/whatsapp-jid';
 import { getBaileysVersion, loadBaileys } from './load-baileys';
 import { clearWhatsAppSession, useMongoAuthState } from './mongo-auth-state';
+import { saveCredsSafely } from './save-creds-safely';
 
 type BaileysModule = typeof import('@whiskeysockets/baileys');
 type WASocket = ReturnType<BaileysModule['makeWASocket']>;
@@ -151,7 +152,8 @@ export class WhatsAppConnectionService implements IWhatsAppConnectionService {
     const entry: SessionEntry = { socket, qr: null, connected: false, everConnected: false };
     this.sessions.set(restaurantId, entry);
 
-    socket.ev.on('creds.update', saveCreds);
+    // specs/0013 T022 — falha ao gravar no Mongo vira log, não derruba a API.
+    socket.ev.on('creds.update', saveCredsSafely(saveCreds, `restaurante ${restaurantId}`));
 
     // Achado crítico da auditoria pós-merge (31/10/2026) — "listener do WhatsApp com await fora
     // de try/catch": o handler global de exceção (main.ts, mesclado hoje) contém uma rejeição

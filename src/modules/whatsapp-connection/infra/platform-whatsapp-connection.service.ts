@@ -5,6 +5,7 @@ import { toWhatsAppJidCandidates } from '../domain/whatsapp-jid';
 import { getBaileysVersion, loadBaileys } from './load-baileys';
 import { clearWhatsAppSession, useMongoAuthState } from './mongo-auth-state';
 import { WhatsAppSessionModel } from './models/whatsapp-session.mongoose.model';
+import { saveCredsSafely } from './save-creds-safely';
 
 type BaileysModule = typeof import('@whiskeysockets/baileys');
 type WASocket = ReturnType<BaileysModule['makeWASocket']>;
@@ -155,7 +156,8 @@ export class PlatformWhatsAppConnectionService implements IPlatformWhatsAppConne
     const entry: SessionEntry = { socket, qr: null, connected: false, everConnected: false };
     this.entry = entry;
 
-    socket.ev.on('creds.update', saveCreds);
+    // specs/0013 T022 — falha ao gravar no Mongo vira log, não derruba a API.
+    socket.ev.on('creds.update', saveCredsSafely(saveCreds, 'da plataforma'));
 
     // Achado crítico da auditoria pós-merge (31/10/2026) — "listener do WhatsApp com await fora
     // de try/catch", mesmo achado de `WhatsAppConnectionService`: sem try/catch próprio, uma

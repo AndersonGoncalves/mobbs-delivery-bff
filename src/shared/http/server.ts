@@ -4,6 +4,7 @@ import { environment } from '../config/environment';
 import { MongooseConnection } from '../database/mongoose.connection';
 import type { BaseRouter } from '../router/base.router';
 import { BUILD_VERSION } from '../../buildInfo';
+import { acceptParserExceptWebhooks } from './accept-parser';
 import { BODY_PARSER_OPTIONS } from './body-parser-options';
 import { handleError } from './error.handler';
 import { registerActionErrorLog, registerSuccessLog, registerWebhookRequestLog } from './request-log';
@@ -25,7 +26,8 @@ export class Server {
       },
     });
 
-    this.application.use(restify.plugins.acceptParser(this.application.acceptable));
+    // specs/0307 T022 — webhooks não passam pelo `acceptParser` (ver `accept-parser.ts`).
+    this.application.use(acceptParserExceptWebhooks(this.application.acceptable));
     this.application.use(restify.plugins.queryParser());
     this.application.use(restify.plugins.bodyParser(BODY_PARSER_OPTIONS));
 
