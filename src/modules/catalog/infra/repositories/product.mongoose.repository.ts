@@ -85,6 +85,8 @@ function toEntity(doc: ProductLeanDocument): IProduct {
     cestCode: doc.cestCode,
     gtin: doc.gtin,
     unit: doc.unit ?? 'UN',
+    // specs/0379 — só presentes em produto vendido por peso.
+    ...(doc.soldByWeight ? { soldByWeight: true, ...(doc.minimumChargeKg ? { minimumChargeKg: doc.minimumChargeKg } : {}) } : {}),
     activeDays: doc.activeDays,
     isAlcoholic: doc.isAlcoholic ?? false,
     showInTableMenu: doc.showInTableMenu ?? true,

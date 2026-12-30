@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { orderItemLineTotal, roundCents } from '../../../orders/domain/line-total';
 import { BadRequestError, ConflictError, NotFoundError } from 'restify-errors';
 import { ICustomerRepository } from '../../../customers/domain/repositories/customer.repository.interface';
 import { IProductRepository } from '../../../catalog/domain/repositories/product.repository.interface';
@@ -46,7 +47,8 @@ export class OverpaymentRequiresConfirmationError extends Error {
 }
 
 function calculateTotals(order: IOrder, items: IOrderItem[], patch: Partial<IOrder> = {}) {
-  const subtotal = items.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
+  // specs/0379 REQ-7 — mesma soma de linhas arredondadas do pedido.
+  const subtotal = roundCents(items.reduce((sum, item) => sum + orderItemLineTotal(item), 0));
   const serviceChargePercent = patch.serviceChargePercent ?? order.serviceChargePercent ?? 0;
   const serviceChargeAmount = subtotal * serviceChargePercent / 100;
   const coverCharge = patch.coverCharge ?? order.coverCharge ?? 0;

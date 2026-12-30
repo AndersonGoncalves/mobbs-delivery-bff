@@ -1,4 +1,6 @@
 import { ICustomer } from '../../customers/domain/entities/customer.entity';
+import { countOrderItems, weighedItemDetailLines } from '../../orders/domain/format-order-item-quantity';
+import { orderItemLineTotal } from '../../orders/domain/line-total';
 import { IOrder, IOrderItemSelection, PaymentMethod, PaymentStatus } from '../../orders/domain/entities/order.entity';
 import { IRestaurant } from '../../restaurants/domain/entities/restaurant.entity';
 import { formatBrasiliaDateTime } from '../../../shared/utils/brasilia-date-time';
@@ -118,7 +120,7 @@ export function buildReceiptLines(
   customer: ICustomer | null,
   paymentStatus?: ReceiptPaymentStatus,
 ): ReceiptLine[] {
-  const itemCount = order.items.reduce((sum, item) => sum + item.quantity, 0);
+  const itemCount = countOrderItems(order.items);
   const lines: ReceiptLine[] = [];
 
   lines.push({ text: stripAccents(restaurant.name).toUpperCase(), bold: true });
@@ -146,7 +148,10 @@ export function buildReceiptLines(
 
   lines.push({ text: `ITENS (${itemCount})` });
   for (const item of order.items) {
-    lines.push({ text: `# ${item.quantity}x ${stripAccents(item.productName)} ${money(item.unitPrice * item.quantity)}` });
+    // specs/0379 REQ-8 — item por peso: nome + valor e, embaixo, "0,452 kg x R$59,90/kg".
+    const prefix = item.soldByWeight ? '' : `${item.quantity}x `;
+    lines.push({ text: `# ${prefix}${stripAccents(item.productName)} ${money(orderItemLineTotal(item))}` });
+    for (const detail of weighedItemDetailLines(item)) lines.push({ text: `  ${detail}` });
     if (item.selections && item.selections.length > 0) lines.push(...selectionLines(item.selections));
     if (item.notes) lines.push({ text: `  Obs.: ${stripAccents(item.notes)}` });
     lines.push({ text: '', divider: true });

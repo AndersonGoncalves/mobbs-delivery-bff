@@ -135,6 +135,10 @@ interface RestaurantLeanDocument {
   driveThruEnabled?: boolean;
   kanbanShowClosedColumns?: boolean;
   kanbanAutoCollapseAwaiting?: boolean;
+  selfServicePaymentFlow?: 'counter' | 'table';
+  scaleType?: 'connected' | 'label';
+  scaleLabelContent?: 'weight' | 'price';
+  scaleLabelProductCodeDigits?: number;
   autoPrintEnabled?: boolean;
   autoPrintIntervalSeconds?: number;
   autoPrintMaxAgeMinutes?: number;
@@ -293,6 +297,11 @@ function toEntity(doc: RestaurantLeanDocument): IRestaurant {
     kanbanShowClosedColumns: doc.kanbanShowClosedColumns ?? false,
     // specs/0373 REQ-23 — padrão ligado: loja já cadastrada (sem o campo) também tem a coluna automática.
     kanbanAutoCollapseAwaiting: doc.kanbanAutoCollapseAwaiting ?? false,
+    // specs/0379 — restaurante antigo sem os campos lê os padrões (paga no caixa, balança no computador).
+    selfServicePaymentFlow: doc.selfServicePaymentFlow ?? 'counter',
+    scaleType: doc.scaleType ?? 'connected',
+    scaleLabelContent: doc.scaleLabelContent ?? 'weight',
+    scaleLabelProductCodeDigits: doc.scaleLabelProductCodeDigits === 5 ? 5 : 4,
     autoPrintEnabled: doc.autoPrintEnabled ?? false,
     autoPrintIntervalSeconds: doc.autoPrintIntervalSeconds ?? 10,
     autoPrintMaxAgeMinutes: doc.autoPrintMaxAgeMinutes ?? 5,

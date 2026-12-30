@@ -173,6 +173,9 @@ const productSchemaShape = {
   cestCode: z.string().optional(),
   gtin: z.string().optional(),
   unit: z.enum(['UN', 'KG', 'L', 'CX', 'PC', 'M']).default('UN'),
+  // specs/0379 REQ-1/D8 — normalizado por `normalizeSoldByWeightProduct` (catalog/domain) antes de gravar.
+  soldByWeight: z.boolean().optional(),
+  minimumChargeKg: z.number().positive().max(50).nullable().optional(),
   activeDays: z.array(dayOfWeekSchema).optional(),
   isAlcoholic: z.boolean().default(false),
   // specs/0287 REQ-1 — cardápio do salão (QR Code, PDF e totem).

@@ -1,4 +1,6 @@
 import type { PendingMercadoPagoPixCanceller } from '../../orders/domain/services/pending-mercado-pago-pix-canceller';
+import { recordAudit } from '../../audit-log/domain/audit-recorder';
+import { formatKg } from '../../orders/domain/format-order-item-quantity';
 import {
   canSeeCustomerData,
   customerNameForRestaurant,
@@ -27,6 +29,7 @@ import { resolveInitialOrderStatus } from '../../orders/domain/resolve-initial-o
 import { findOrderItemPriceMismatches } from '../../orders/domain/validate-order-item-price';
 import { findInvalidSelectionGroup, selectionRuleMessage } from '../../orders/domain/find-invalid-selection-group';
 import { resolveOrderItemFromCatalog } from '../../orders/domain/resolve-order-item-linked-products';
+import { assertOrderItemQuantities } from '../../orders/domain/order-item-quantity';
 import { IProduct } from '../../catalog/domain/entities/product.entity';
 import { IOrder, IOrderItem, OrderType, PaymentMethod } from '../../orders/domain/entities/order.entity';
 import { IOrderRepository } from '../../orders/domain/repositories/order.repository.interface';
@@ -406,7 +409,7 @@ export class OperatorDraftsController extends BaseRouter {
 
     try {
       const orderType = MODALITY_TO_ORDER_TYPE[current.modality];
-      const { subtotal } = computeOrderPricing({ items: current.items, deliveryFee: 0, discount: 0, cashbackUsed: 0 });
+      const { subtotal } = computeOrderPricing({ items: orderItems, deliveryFee: 0, discount: 0, cashbackUsed: 0 });
       const deliveryFee = resolveDeliveryFee(restaurant, { orderType, deliveryNeighborhood: current.deliveryNeighborhood });
 
       let discount = 0;
@@ -423,7 +426,7 @@ export class OperatorDraftsController extends BaseRouter {
         couponCode = coupon!.code;
       }
 
-      const { total: totalBeforeAdjustment } = computeOrderPricing({ items: current.items, deliveryFee, discount, cashbackUsed: 0 });
+      const { total: totalBeforeAdjustment } = computeOrderPricing({ items: orderItems, deliveryFee, discount, cashbackUsed: 0 });
       const total = applyManualAdjustment(totalBeforeAdjustment, current.adjustment);
 
       // REQ-21/AC-14 — "R$ 40,00 é rejeitado" quando o total é R$ 45,00: troco informado nunca
@@ -471,6 +474,17 @@ export class OperatorDraftsController extends BaseRouter {
         initialStatus,
         trackPayment: counterAwaitsPix,
       });
+
+      // specs/0379 D3 — peso digitado à mão (balança desligada ou com defeito) fica no registro de atividades.
+      const manualWeights = order.items.filter((item) => item.soldByWeight && item.weightSource === 'manual');
+      if (manualWeights.length > 0) {
+        recordAudit(req, {
+          area: 'pedidos',
+          action: 'order.item.weight_manual',
+          description: `Digitou o peso à mão no pedido #${order.orderNumber}: ${manualWeights.map((item) => `${item.productName} ${formatKg(item.weighedKg ?? item.quantity)} kg`).join(', ')}`,
+          target: { type: 'order', id: order.id, label: `Pedido #${order.orderNumber}` },
+        });
+      }
 
       // specs/0249 S44 — ver `StockReservationService.labelOrderReservations`.
       if (restaurant.stockControlEnabled && this.stockReservationService) {
@@ -591,6 +605,8 @@ export class OperatorDraftsController extends BaseRouter {
       const description = mismatches.map((mismatch) => `${mismatch.productName} (enviado R$ ${mismatch.sentUnitPrice})`).join(', ');
       throw new BadRequestError(`Preço divergente do catálogo atual: ${description}`);
     }
+    // specs/0379 REQ-11 — PDV (web e extensão) é o único canal que vende por peso.
+    assertOrderItemQuantities(items, productsById, { allowWeighed: true });
 
     return items.map((item) => {
       const product = productsById.get(item.productId)!;

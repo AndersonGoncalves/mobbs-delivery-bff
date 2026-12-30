@@ -1,4 +1,5 @@
 import { hasPricedAdditionals } from '../domain/has-priced-additionals';
+import { normalizeSoldByWeightProduct } from '../domain/sold-by-weight-product';
 import { parsePricingAt } from '../../../shared/utils/parse-pricing-at';
 import type { Request, Response, Server } from 'restify';
 import { BadRequestError, ConflictError, NotFoundError } from 'restify-errors';
@@ -381,7 +382,7 @@ export class CatalogController extends BaseRouter {
     });
 
     application.post('/restaurants/me/products', ...authenticated, async (req: Request, res: Response) => {
-      const payload = parseBody(saveProductSchema, req.body);
+      const payload = normalizeSoldByWeightProduct(parseBody(saveProductSchema, req.body));
       await this.rejectForeignAdditionalReferences(req.restaurantId!, payload.additionalGroups);
       const product = await this.productRepository.create(req.restaurantId!, payload);
       recordAudit(req, {
@@ -392,7 +393,7 @@ export class CatalogController extends BaseRouter {
     });
 
     application.put('/restaurants/me/products/:id', ...authenticated, async (req: Request, res: Response) => {
-      const payload = parseBody(updateProductSchema, req.body);
+      const payload = normalizeSoldByWeightProduct(parseBody(updateProductSchema, req.body));
       const existing = await this.findOwnedProduct(req.params.id, req.restaurantId!);
       await this.rejectForeignAdditionalReferences(req.restaurantId!, payload.additionalGroups);
       const product = await this.productRepository.update(req.params.id, payload);

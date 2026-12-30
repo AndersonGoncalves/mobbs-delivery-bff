@@ -164,6 +164,11 @@ export const restaurantProfileSchema = z
     kanbanShowClosedColumns: z.boolean(),
     // specs/0373 REQ-23 — coluna "Aguardando confirmação" recolhe vazia e abre quando chega pedido.
     kanbanAutoCollapseAwaiting: z.boolean(),
+    // specs/0379 REQ-17/REQ-18/REQ-25 — opcionais: forms que não conhecem o self-service não mandam e fica como está.
+    selfServicePaymentFlow: z.enum(['counter', 'table']).optional(),
+    scaleType: z.enum(['connected', 'label']).optional(),
+    scaleLabelContent: z.enum(['weight', 'price']).optional(),
+    scaleLabelProductCodeDigits: z.union([z.literal(4), z.literal(5)]).optional(),
     // specs/0139-impressao-automatica-bridge REQ-5 — a chave de API (`autoPrintApiKey`) não entra
     // aqui de propósito, só é gerada/trocada pela rota dedicada de regenerar.
     autoPrintEnabled: z.boolean(),

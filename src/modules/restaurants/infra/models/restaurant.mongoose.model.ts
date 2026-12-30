@@ -215,6 +215,11 @@ const restaurantSchema = new Schema(
     kanbanShowClosedColumns: { type: Boolean, required: true, default: false },
     // specs/0373 REQ-23 — ligado por padrão.
     kanbanAutoCollapseAwaiting: { type: Boolean, required: true, default: false },
+    // specs/0379 REQ-17/REQ-18/REQ-25 — self-service por peso.
+    selfServicePaymentFlow: { type: String, enum: ['counter', 'table'], required: true, default: 'counter' },
+    scaleType: { type: String, enum: ['connected', 'label'], required: true, default: 'connected' },
+    scaleLabelContent: { type: String, enum: ['weight', 'price'], required: true, default: 'weight' },
+    scaleLabelProductCodeDigits: { type: Number, enum: [4, 5], required: true, default: 4 },
     // specs/0139-impressao-automatica-bridge REQ-5/REQ-6 — default desligado preserva o
     // comportamento atual (sem bridge nenhum) de todo restaurante já existente.
     autoPrintEnabled: { type: Boolean, required: true, default: false },

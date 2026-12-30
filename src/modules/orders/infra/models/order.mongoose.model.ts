@@ -30,6 +30,11 @@ const orderItemSchema = new Schema(
     selections: { type: [orderItemSelectionSchema], default: [] },
     unitPrice: { type: Number, required: true },
     notes: { type: String },
+    // specs/0379 REQ-12/D3/D8 — item vendido por peso (cópia do produto na venda).
+    soldByWeight: { type: Boolean },
+    unit: { type: String, enum: ['UN', 'KG', 'L', 'CX', 'PC', 'M'] },
+    weighedKg: { type: Number },
+    weightSource: { type: String, enum: ['scale', 'manual', 'label'] },
     stockReservations: {
       type: [{
         resourceType: { type: String, enum: ['product', 'rawMaterial'], required: true },

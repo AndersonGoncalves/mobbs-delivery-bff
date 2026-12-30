@@ -125,6 +125,22 @@ describe('buildReceiptLines (specs/0139-impressao-automatica-bridge)', () => {
   // Pedido explícito do usuário (16/11/2026) — achado real: linha tracejada fixa (32 traços)
   // ficava curta porque a largura real da impressora (default 48) é maior. `divider: true` deixa
   // a bridge desenhar a linha na largura certa via `drawLine()`, em vez do BFF adivinhar um número.
+  it('AC-9 (specs/0379): item por peso sai com o valor e a linha "0,452 kg x R$59,90/kg"; conta como 1 item', () => {
+    const order = buildOrder({
+      items: [
+        { id: 'i-1', productId: 'kg-1', productName: 'Refeição por quilo', quantity: 0.452, unitPrice: 59.9, soldByWeight: true, unit: 'KG' },
+        { id: 'i-2', productId: 'p-2', productName: 'Suco', quantity: 2, unitPrice: 6 },
+      ],
+      subtotal: 39.07,
+      total: 39.07,
+    });
+    const texts = buildReceiptLines(order, buildRestaurant(), buildCustomer()).map((line) => line.text);
+    expect(texts).toContain('# Refeicao por quilo R$27,07');
+    expect(texts).toContain('  0,452 kg x R$59,90/kg');
+    expect(texts).toContain('# 2x Suco R$12,00');
+    expect(texts).toContain('ITENS (3)');
+  });
+
   it('usa divider em vez de texto cru de traços nas linhas separadoras', () => {
     const lines = buildReceiptLines(buildOrder(), buildRestaurant(), buildCustomer());
 

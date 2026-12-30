@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { assertOrderItemQuantities } from '../../orders/domain/order-item-quantity';
 import type { Request, Response, Server } from 'restify';
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from 'restify-errors';
 
@@ -301,6 +302,8 @@ export class TotemController extends BaseRouter {
       const description = mismatches.map((mismatch) => `${mismatch.productName} (enviado R$ ${mismatch.sentUnitPrice})`).join(', ');
       throw new BadRequestError(`Preço divergente do catálogo atual: ${description}`);
     }
+    // specs/0379 REQ-11/D7 — app e totem não vendem por peso; quantidade inteira.
+    assertOrderItemQuantities(items, productsById, { allowWeighed: false });
 
     assertRequiredSelections(items, productsById, { stockControlEnabled: restaurant.stockControlEnabled ?? false, checkNested: false });
 

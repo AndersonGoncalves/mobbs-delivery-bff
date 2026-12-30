@@ -29,6 +29,9 @@ export type NewProductInput = {
   gtin?: string;
   /** default `'UN'` quando ausente (ver `toEntity`/schema Mongoose). */
   unit?: ProductCommercialUnit;
+  /** specs/0379 — ver comentários dos mesmos campos em `IProduct`. */
+  soldByWeight?: boolean;
+  minimumChargeKg?: number | null;
   activeDays?: DayOfWeek[];
   isAlcoholic?: boolean;
   /** specs/0287 REQ-1 — default `true` quando ausente. */

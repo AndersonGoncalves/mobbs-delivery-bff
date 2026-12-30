@@ -363,6 +363,23 @@ describe('FiscalEmissionService (specs/0091-integracao-fiscal-focusnfe)', () => 
       expect(input.items[0].gtin_tributavel).toBe('SEM GTIN');
     });
 
+    it('AC-8 (specs/0379): item por peso emite KG (cópia do pedido), quantidade 0.452 e valor_bruto 27.07', async () => {
+      MockedClient.prototype.emitNfce = jest.fn().mockResolvedValue({ ref: 'o-1', status: 'autorizado' });
+      const { service } = setup({
+        productRepository: { listByRestaurant: jest.fn().mockResolvedValue([buildProduct({ id: 'kg-1', unit: 'UN' })]) },
+      });
+
+      await service.emitForOrder(buildOrder({
+        items: [{ id: 'i-1', productId: 'kg-1', productName: 'Refeição por quilo', quantity: 0.452, unitPrice: 59.9, soldByWeight: true, unit: 'KG' }],
+        subtotal: 27.07,
+        deliveryFee: 0,
+        total: 27.07,
+      }));
+
+      const [, input] = MockedClient.prototype.emitNfce.mock.calls[0];
+      expect(input.items[0]).toMatchObject({ unidade_comercial: 'KG', quantidade_comercial: 0.452, valor_unitario_comercial: 59.9, valor_bruto: 27.07 });
+    });
+
     it('AC-9 (0207): produto com unidade "KG" emite unidade_comercial/unidade_tributavel como "KG"; taxa de entrega continua "UN"', async () => {
       MockedClient.prototype.emitNfce = jest.fn().mockResolvedValue({ ref: 'o-1', status: 'autorizado' });
       const { service } = setup({

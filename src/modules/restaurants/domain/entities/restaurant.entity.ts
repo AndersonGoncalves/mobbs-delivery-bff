@@ -414,6 +414,15 @@ export interface IRestaurant {
   /** specs/0373 REQ-22/REQ-23 — coluna "Aguardando confirmação" recolhe sozinha quando fica vazia e abre quando chega
    * pedido. Default desligado (a loja liga em Configurações › Geral). */
   kanbanAutoCollapseAwaiting: boolean;
+  /** specs/0379 REQ-17 — como o cliente paga o self-service: `'counter'` (padrão) pesa e paga no caixa (Balcão);
+   * `'table'` pesa, come e paga na saída (mesa ou comanda, etapa 2). */
+  selfServicePaymentFlow: 'counter' | 'table';
+  /** specs/0379 REQ-18 — `'connected'` (padrão) balança ligada no computador do caixa; `'label'` balança que imprime
+   * etiqueta com código de barras (etapa 3). Porta, protocolo e tara ficam em cada computador, não aqui. */
+  scaleType: 'connected' | 'label';
+  /** specs/0379 REQ-25 — o que a etiqueta da balança traz (peso ou valor) e quantos dígitos tem o código do produto. */
+  scaleLabelContent: 'weight' | 'price';
+  scaleLabelProductCodeDigits: 4 | 5;
   /** specs/0139-impressao-automatica-bridge REQ-5/REQ-6 — configuração do bridge local
    * (`mobbs-delivery-print`): liga/desliga, intervalo de consulta (segundos, 5-120, default 10) e
    * a chave de API que o bridge usa pra se autenticar (gerada sob demanda, nunca em branco depois

@@ -1,4 +1,6 @@
 import { computeRewardBase, hasRewardScope } from '../../customer-balance/domain/reward-scope';
+import { orderItemQuantityPrefix } from '../domain/format-order-item-quantity';
+import { assertOrderItemQuantities } from '../domain/order-item-quantity';
 import { isRestaurantBlocked } from '../../billing/domain/billing';
 import { randomUUID } from 'crypto';
 import { assertRestaurantNotBlocked } from '../../../shared/http/billing-blocked.error';
@@ -92,7 +94,7 @@ type AsyncHandler = (req: Request, res: Response) => Promise<void>;
  * ("1x Pizza Mussarela, 2x Kibe"), cortado em 256 caracteres. */
 export function describeOrderItemsForMercadoPago(order: Pick<IOrder, 'items'>): string {
   const MAX_LENGTH = 256;
-  const text = order.items.map((item) => `${item.quantity}x ${item.productName}`).join(', ');
+  const text = order.items.map((item) => `${orderItemQuantityPrefix(item)} ${item.productName}`).join(', ');
   return text.length <= MAX_LENGTH ? text : `${text.slice(0, MAX_LENGTH - 1)}…`;
 }
 
@@ -1219,6 +1221,8 @@ export class OrdersController extends BaseRouter {
       const description = mismatches.map((mismatch) => `${mismatch.productName} (enviado R$ ${mismatch.sentUnitPrice})`).join(', ');
       throw new BadRequestError(`Preço divergente do catálogo atual: ${description}`);
     }
+    // specs/0379 REQ-11/D7 — app e totem não vendem por peso; quantidade inteira.
+    assertOrderItemQuantities(items, productsById, { allowWeighed: false });
 
     assertRequiredSelections(items, productsById, { stockControlEnabled: restaurant.stockControlEnabled ?? false, checkNested: true });
 
