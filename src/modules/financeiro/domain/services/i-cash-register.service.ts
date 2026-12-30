@@ -1,3 +1,4 @@
+import type { CashRegisterCloseBlockersResponse } from '../cash-register-close-blockers';
 import { ICashMovementEntry, ICashRegisterSession } from '../entities/cash-register.entity';
 
 /**
@@ -113,6 +114,8 @@ export interface ICashRegisterService {
    * (`cashRegisterAutoCloseTime`) já passou. Chamada por um worker periódico, nunca por uma rota
    * HTTP (diferente de `ensureAutomaticSchedule`, que é reativa). */
   closeDueAutomaticSessions(now?: Date): Promise<void>;
+  /** specs/0380 REQ-3 — mesas, balcão e comandas abertos (qualquer data) e se a trava da loja está ligada. */
+  getCloseBlockers(restaurantId: string): Promise<CashRegisterCloseBlockersResponse>;
 
   /** REQ-9 — saldo da sessão (aberta ou fechada) separado por forma de pagamento. */
   getBalanceByPaymentMethod(sessionId: string): Promise<CashBalanceByPaymentMethod>;

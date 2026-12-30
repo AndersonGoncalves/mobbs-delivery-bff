@@ -403,6 +403,8 @@ export interface IRestaurant {
   /** specs/0342 REQ-1 — fundo de troco usado quando o caixa abre sozinho (abertura automática ou primeira venda do
    * dia). Ausente/0 = abre com R$ 0,00, como antes. */
   cashRegisterDefaultOpeningBalance?: number;
+  /** specs/0380 REQ-1 — "Não permitir fechar o caixa com mesa, balcão ou comanda aberta". Ausente = ligado (padrão). */
+  cashRegisterBlockOpenTables?: boolean;
   /** Pedido explícito do usuário — liga/desliga global do bloqueio de clientes por telefone
    * (`BlockedCustomer`, módulo `customer-blocking`); desligado (default) não bloqueia ninguém
    * mesmo com números cadastrados na lista — a lista e o liga/desliga são independentes. */

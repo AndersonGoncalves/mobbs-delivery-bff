@@ -26,6 +26,9 @@ const cashRegisterSessionSchema = new Schema(
     // specs/0342 REQ-3 — conferência do fundo de troco.
     openingConfirmedBy: { type: String },
     openingConfirmedAt: { type: Date },
+    // specs/0380 REQ-8/REQ-9 — fechamento automático adiado por mesa, balcão ou comanda aberta.
+    autoCloseBlockedAt: { type: Date },
+    autoCloseBlockedSummary: { type: String },
   },
   { _id: false, timestamps: false },
 );

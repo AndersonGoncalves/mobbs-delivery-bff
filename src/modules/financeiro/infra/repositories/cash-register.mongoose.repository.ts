@@ -35,6 +35,8 @@ interface SessionLeanDocument {
   reopenedAt?: Date;
   openingConfirmedBy?: string;
   openingConfirmedAt?: Date;
+  autoCloseBlockedAt?: Date;
+  autoCloseBlockedSummary?: string;
 }
 
 interface MovementLeanDocument {
@@ -69,6 +71,7 @@ function toSessionEntity(doc: SessionLeanDocument): ICashRegisterSession {
     reopenedAt: doc.reopenedAt?.toISOString(),
     openingConfirmedBy: doc.openingConfirmedBy,
     openingConfirmedAt: doc.openingConfirmedAt?.toISOString(),
+    ...(doc.autoCloseBlockedAt ? { autoCloseBlockedAt: doc.autoCloseBlockedAt.toISOString(), autoCloseBlockedSummary: doc.autoCloseBlockedSummary } : {}),
   };
 }
 
@@ -367,6 +370,15 @@ export class CashRegisterMongooseRepository implements ICashRegisterRepository {
     ).lean<SessionLeanDocument>();
     if (!doc) throw new ConflictError('O caixa já foi fechado — atualize a página');
     return toSessionEntity(doc);
+  }
+
+  /** specs/0380 REQ-9 — grava só na primeira vez por sessão (o filtro exige o campo ausente); `true` = gravou agora. */
+  async markAutoCloseBlocked(sessionId: string, summary: string, now: Date = new Date()): Promise<boolean> {
+    const result = await CashRegisterSessionModel.updateOne(
+      { _id: sessionId, status: 'aberto', autoCloseBlockedAt: { $exists: false } },
+      { $set: { autoCloseBlockedAt: now, autoCloseBlockedSummary: summary } },
+    );
+    return result.modifiedCount > 0;
   }
 
   /** specs/0118-controle-caixa-automatico-redes-sociais REQ-10. */

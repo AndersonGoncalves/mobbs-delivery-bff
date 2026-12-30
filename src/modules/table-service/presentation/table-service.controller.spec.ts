@@ -1514,9 +1514,10 @@ describe('TableServiceController', () => {
       expect(orderRepository.updateTableOrder).toHaveBeenLastCalledWith('o-c23', 'r-1', expect.objectContaining({ items: [expect.objectContaining({ id: 'w-1' }), expect.objectContaining({ id: 'w-2' })] }));
     });
 
-    it('AC-15/REQ-29: fechar a comanda libera o número', async () => {
-      const order = comandaOrder({ items: [{ id: 'w-1', productId: 'kg-1', productName: 'Refeição por quilo', quantity: 0.452, unitPrice: 59.9, soldByWeight: true }], subtotal: 27.07, total: 27.07 });
-      const { tableRepository, routes } = setup({
+    it('AC-15/REQ-23/REQ-29 (T045): fechar a comanda libera o número e emite a nota com a linha em kg', async () => {
+      const order = comandaOrder({ items: [{ id: 'w-1', productId: 'kg-1', productName: 'Refeição por quilo', quantity: 0.452, unitPrice: 59.9, soldByWeight: true, unit: 'KG' }], subtotal: 27.07, total: 27.07 });
+      const { tableRepository, fiscalEmissionService, routes } = setup({
+        fiscalEmissionService: {},
         orderRepository: { findById: jest.fn().mockResolvedValue(order), closeTableOrder: jest.fn().mockResolvedValue({ ...order, status: 'entregue' }) },
         tableRepository: { releaseComanda: jest.fn().mockResolvedValue(undefined) },
       });
@@ -1529,6 +1530,10 @@ describe('TableServiceController', () => {
 
       expect(tableRepository.releaseComanda).toHaveBeenCalledWith('r-1', 23, 'o-c23');
       expect(tableRepository.releaseFromOrder).not.toHaveBeenCalled();
+      // Mesma emissão fiscal da mesa (specs/0202): a NFC-e sai do item em KG (ver fiscal-emission.service.spec AC-8).
+      expect(fiscalEmissionService!.emitForOrder).toHaveBeenCalledWith(
+        expect.objectContaining({ comandaNumber: 23, items: [expect.objectContaining({ quantity: 0.452, unit: 'KG', soldByWeight: true })] }),
+      );
     });
 
     it('AC-21/REQ-30/REQ-31: mesa opcional da comanda; comanda fica fora do mapa de mesas e do balcão', async () => {

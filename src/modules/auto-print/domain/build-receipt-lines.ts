@@ -141,7 +141,11 @@ export function buildReceiptLines(
   if (order.orderType === 'delivery') {
     lines.push({ text: `Endereco: ${stripAccents(order.deliveryAddress ?? 'nao informado')}` });
   }
-  if (order.orderType === 'table') {
+  if (order.orderType === 'table' && order.comandaNumber !== undefined) {
+    // specs/0379 T045 — comanda do self-service: número do cartão e, se informada, a mesa onde o cliente sentou.
+    lines.push({ text: `Comanda: ${order.comandaNumber}` });
+    if (order.comandaTable) lines.push({ text: `Mesa: ${stripAccents(order.comandaTable)}` });
+  } else if (order.orderType === 'table') {
     lines.push({ text: order.tableName ? `Mesa: ${stripAccents(order.tableName)}` : 'Balcao' });
   }
   lines.push({ text: '' });

@@ -3,6 +3,7 @@ import { BadRequestError, ConflictError, NotFoundError } from 'restify-errors';
 
 import { SUPPORT_OPERATOR_ID, SUPPORT_OPERATOR_NAME } from '../../../shared/http/support-access';
 import { BaseRouter } from '../../../shared/router/base.router';
+import { CashRegisterHasOpenTablesError } from '../../../shared/http/cash-register-has-open-tables.error';
 import { parseBody } from '../../../shared/http/validate';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
 import { requireOperatorRole, requireOwnerRole } from '../../../shared/http/require-operator-role.middleware';
@@ -325,6 +326,12 @@ export class CashRegisterController extends BaseRouter {
       },
     );
 
+    // specs/0380 REQ-3 — o que impede fechar (o diálogo de fechamento consulta antes de confirmar).
+    application.get('/restaurants/me/cash-register/:id/close-blockers', ...authenticated, async (req: Request, res: Response) => {
+      await this.findOwnedSession(req.params.id, req.restaurantId!);
+      res.json(200, await this.cashRegisterService.getCloseBlockers(req.restaurantId!));
+    });
+
     // AC-7 — mostra a diferença entre o saldo calculado e o valor contado, registrando os dois.
     application.post(
       '/restaurants/me/cash-register/:id/close',
@@ -336,6 +343,9 @@ export class CashRegisterController extends BaseRouter {
         if (session.status !== 'aberto') {
           throw new BadRequestError('Sessão de caixa já está fechada');
         }
+        // specs/0380 REQ-4/REQ-10 — com a trava ligada, nenhum papel fecha com mesa, balcão ou comanda aberta.
+        const blockers = await this.cashRegisterService.getCloseBlockers(req.restaurantId!);
+        if (blockers.blockEnabled && blockers.total > 0) throw new CashRegisterHasOpenTablesError(blockers);
         await this.cashRegisterService.syncOpenSession(req.restaurantId!, session.id);
         const result = await this.cashRegisterRepository.close(session.id, countedValue, req.operatorId);
         // specs/0241 REQ-1 — fechamento manual, com o contado e a diferença (o automático não passa aqui).

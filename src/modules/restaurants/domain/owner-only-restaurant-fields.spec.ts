@@ -9,3 +9,11 @@ describe('changedOwnerOnlyFields — listas de produtos/categorias (specs/0290)'
     expect(changedOwnerOnlyFields({ cashbackCategoryIds: ['a', 'c'] }, { cashbackCategoryIds: ['a', 'b'] })).toEqual(['cashbackCategoryIds']);
   });
 });
+
+describe('changedOwnerOnlyFields — specs/0380 trava do fechamento do caixa (AC-2)', () => {
+  it('mudar a trava exige o dono; ausente vale ligada', () => {
+    expect(changedOwnerOnlyFields({ cashRegisterBlockOpenTables: false }, {})).toEqual(['cashRegisterBlockOpenTables']);
+    expect(changedOwnerOnlyFields({ cashRegisterBlockOpenTables: true }, {})).toEqual([]);
+    expect(changedOwnerOnlyFields({ cashRegisterBlockOpenTables: true }, { cashRegisterBlockOpenTables: false })).toEqual(['cashRegisterBlockOpenTables']);
+  });
+});

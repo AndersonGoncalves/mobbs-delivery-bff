@@ -55,6 +55,7 @@ export const RESTAURANT_AUDIT_FIELDS: Record<string, AuditFieldSpec> = {
   cashRegisterAutoCloseMode: { label: 'Fechamento do caixa', values: { manual: 'Fechar manualmente', automatic: 'Fechar automaticamente' } },
   cashRegisterAutoCloseTime: 'Horário de fechamento do caixa',
   cashRegisterDefaultOpeningBalance: { label: 'Fundo de troco da abertura automática', format: 'money' },
+  cashRegisterBlockOpenTables: 'Não permitir fechar o caixa com mesa, balcão ou comanda aberta',
   customerBlockingEnabled: 'Bloqueio de clientes',
   driveThruEnabled: 'Drive-Thru',
   kanbanShowClosedColumns: 'Colunas Entregue e Cancelado no quadro de pedidos',

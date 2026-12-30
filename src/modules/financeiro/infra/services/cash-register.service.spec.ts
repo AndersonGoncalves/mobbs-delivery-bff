@@ -67,6 +67,7 @@ describe('CashRegisterService (specs/0014-financeiro REQ-5, specs/0118-controle-
       findClosedSessionsBetween: jest.fn().mockResolvedValue([]),
       getCalculatedBalance: jest.fn().mockResolvedValue(100),
       getExpectedCash: jest.fn().mockResolvedValue(100),
+      markAutoCloseBlocked: jest.fn().mockResolvedValue(true),
       ...overrides.cashRegisterRepository,
     };
     const restaurantRepository: Partial<IRestaurantRepository> = {
@@ -77,6 +78,8 @@ describe('CashRegisterService (specs/0014-financeiro REQ-5, specs/0118-controle-
     const orderRepository: Partial<IOrderRepository> = {
       findReceivedSalesBetween: jest.fn().mockResolvedValue([]),
       findPaidBeforeDeliverySalesBetween: jest.fn().mockResolvedValue([]),
+      // specs/0380 — nenhuma mesa, balcão ou comanda aberta por padrão (fechamento automático como antes).
+      findActiveByRestaurant: jest.fn().mockResolvedValue([]),
       ...overrides.orderRepository,
     };
     const service = new CashRegisterService(
@@ -576,6 +579,88 @@ describe('CashRegisterService (specs/0014-financeiro REQ-5, specs/0118-controle-
       await service.closeDueAutomaticSessions(MONDAY_11PM_BRT);
 
       expect(cashRegisterRepository.close).toHaveBeenCalledWith('cr-1', 123.45, 'automatico', true);
+    });
+
+    // specs/0380 AC-11/AC-12/AC-13 — trava do fechamento com mesa, balcão ou comanda aberta.
+    describe('specs/0380 trava de mesas, balcão e comandas abertos', () => {
+      const openTable = { id: 'o-m4', orderNumber: 4, orderType: 'table', status: 'preparando', total: 50, createdAt: '2026-10-09T15:00:00.000Z', tableId: 't-4', tableName: '4' };
+      const openComanda = { id: 'o-c23', orderNumber: 7, orderType: 'table', status: 'recebido', total: 27.07, createdAt: '2026-10-12T15:00:00.000Z', tableName: 'Comanda 23', comandaNumber: 23 };
+      const due = (overrides: Record<string, unknown> = {}) => ({
+        listAll: jest.fn().mockResolvedValue([buildRestaurant({ cashRegisterAutoCloseMode: 'automatic', cashRegisterAutoCloseTime: '23:00', ...overrides })]),
+      });
+      const session = () => ({ findPendingSessions: jest.fn().mockResolvedValue([buildSession({ businessDate: TODAY, openedAt: MONDAY_8AM_OPENED })]) });
+
+      it('AC-11: com a trava (padrão) e uma mesa de 3 dias atrás + uma comanda abertas, não fecha e marca o motivo', async () => {
+        const { service, cashRegisterRepository } = setup({
+          restaurantRepository: due(),
+          cashRegisterRepository: session(),
+          orderRepository: { findActiveByRestaurant: jest.fn().mockResolvedValue([openTable, openComanda]) },
+        });
+        const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+        await service.closeDueAutomaticSessions(MONDAY_11PM_BRT);
+
+        expect(cashRegisterRepository.close).not.toHaveBeenCalled();
+        expect(cashRegisterRepository.markAutoCloseBlocked).toHaveBeenCalledWith('cr-1', '1 mesa aberta, 1 comanda aberta', MONDAY_11PM_BRT);
+        expect(warn).toHaveBeenCalledTimes(1);
+        warn.mockRestore();
+      });
+
+      it('AC-11: no ciclo seguinte, já marcado, não loga de novo; sem pendência, fecha', async () => {
+        const findActive = jest.fn().mockResolvedValueOnce([openTable]).mockResolvedValueOnce([]);
+        const { service, cashRegisterRepository } = setup({
+          restaurantRepository: due(),
+          cashRegisterRepository: { ...session(), markAutoCloseBlocked: jest.fn().mockResolvedValue(false) },
+          orderRepository: { findActiveByRestaurant: findActive },
+        });
+        const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+        await service.closeDueAutomaticSessions(MONDAY_11PM_BRT);
+        expect(cashRegisterRepository.close).not.toHaveBeenCalled();
+        expect(warn).not.toHaveBeenCalled();
+
+        await service.closeDueAutomaticSessions(MONDAY_11PM_BRT);
+        expect(cashRegisterRepository.close).toHaveBeenCalledWith('cr-1', 100, 'automatico', true);
+        warn.mockRestore();
+      });
+
+      it('AC-12: com a trava desligada, fecha mesmo com mesa aberta', async () => {
+        const { service, cashRegisterRepository, orderRepository } = setup({
+          restaurantRepository: due({ cashRegisterBlockOpenTables: false }),
+          cashRegisterRepository: session(),
+          orderRepository: { findActiveByRestaurant: jest.fn().mockResolvedValue([openTable]) },
+        });
+
+        await service.closeDueAutomaticSessions(MONDAY_11PM_BRT);
+
+        expect(cashRegisterRepository.close).toHaveBeenCalledWith('cr-1', 100, 'automatico', true);
+        expect(orderRepository.findActiveByRestaurant).not.toHaveBeenCalled();
+      });
+
+      it('AC-6: só delivery e retirada em andamento não seguram o fechamento automático', async () => {
+        const { service, cashRegisterRepository } = setup({
+          restaurantRepository: due(),
+          cashRegisterRepository: session(),
+          orderRepository: {
+            findActiveByRestaurant: jest.fn().mockResolvedValue([
+              { ...openTable, id: 'o-d', orderType: 'delivery', tableId: undefined },
+              { ...openTable, id: 'o-p', orderType: 'pickup', tableId: undefined },
+            ]),
+          },
+        });
+
+        await service.closeDueAutomaticSessions(MONDAY_11PM_BRT);
+
+        expect(cashRegisterRepository.close).toHaveBeenCalled();
+      });
+
+      it('getCloseBlockers devolve os grupos e a trava (ausente = ligada)', async () => {
+        const { service } = setup({ orderRepository: { findActiveByRestaurant: jest.fn().mockResolvedValue([openTable, openComanda]) } });
+
+        const blockers = await service.getCloseBlockers('r-1');
+
+        expect(blockers).toMatchObject({ blockEnabled: true, total: 2, mesas: { count: 1 }, balcao: { count: 0 }, comandas: { count: 1 } });
+      });
     });
 
     it('AC-3: restaurante elegível sem sessão aberta não faz nada, sem erro', async () => {

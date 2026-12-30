@@ -51,6 +51,7 @@ import { applyManualAdjustment } from '../domain/apply-manual-adjustment';
 import { IOperatorDraft, OperatorDraftModality } from '../domain/entities/operator-draft.entity';
 import { validateDraftForFinalize } from '../domain/validate-draft-for-finalize';
 import { ORDER_PIX_EXPIRATION_MINUTES, OrderPixChargeService } from '../../orders/domain/services/order-pix-charge.service';
+import { buildOrderPixCode } from '../../orders/domain/build-order-pix-code';
 import type { IPlatformConfigRepository } from '../../platform-config/domain/platform-config.repository.interface';
 import { IOperatorDraftRepository } from '../domain/repositories/operator-draft.repository.interface';
 import {
@@ -303,6 +304,21 @@ export class OperatorDraftsController extends BaseRouter {
     }
   }
 
+  /**
+   * specs/0337 REQ-8 — loja sem Mercado Pago, com chave Pix: copia e cola da chave manual com o valor do pedido (o mesmo
+   * BR Code do app e do WhatsApp). Não confirma sozinho (`manual: true`, sem validade). `undefined` sem chave ou se o
+   * código não puder ser montado — nunca derruba o finalize.
+   */
+  private manualPix(order: IOrder, restaurant: IRestaurant): { code: string; manual: true } | undefined {
+    try {
+      const code = buildOrderPixCode(restaurant, order);
+      return code ? { code, manual: true } : undefined;
+    } catch (error) {
+      console.error(`[operator-drafts] erro montando o Pix da chave manual do pedido ${order.id}:`, error);
+      return undefined;
+    }
+  }
+
   /** specs/0271 REQ-1 / specs/0337 REQ-1 — loja com Mercado Pago conectado e a integração ligada na plataforma. */
   private async canChargePix(restaurant: IRestaurant): Promise<boolean> {
     if (!this.orderPixChargeService || !restaurant.mercadoPagoAccessToken) return false;
@@ -453,6 +469,8 @@ export class OperatorDraftsController extends BaseRouter {
       const initialStatus = resolveInitialOrderStatus(current.paymentMethod!, restaurant);
       // specs/0337 REQ-1 — balcão com Pix e Mercado Pago: a venda espera o pagamento (precisa do `Payment` para o Pix).
       const counterAwaitsPix = current.modality === 'counter' && current.paymentMethod === 'pix' && (await this.canChargePix(restaurant));
+      // specs/0337 REQ-8 — sem Mercado Pago, com chave Pix: o balcão também espera ("Já recebi o pagamento" fecha).
+      const counterAwaitsManualPix = current.modality === 'counter' && current.paymentMethod === 'pix' && !counterAwaitsPix && !!restaurant.pixKey;
       const order = await this.orderRepository.create({
         id: orderId,
         idempotencyKey: payload.clientRequestId,
@@ -500,8 +518,11 @@ export class OperatorDraftsController extends BaseRouter {
       // specs/0337 REQ-1/REQ-6 — balcão com Pix do Mercado Pago fica aberto aguardando o pagamento (o aviso do Mercado
       // Pago fecha, REQ-3); se o Pix não saiu, cancela o `Payment` e fecha na hora, como antes.
       let finalOrder = order;
-      let pix: Awaited<ReturnType<OperatorDraftsController['tryChargePix']>>;
-      if (counterAwaitsPix) {
+      let pix: Awaited<ReturnType<OperatorDraftsController['tryChargePix']>> | ReturnType<OperatorDraftsController['manualPix']>;
+      if (counterAwaitsManualPix) {
+        pix = this.manualPix(order, restaurant);
+        if (!pix) finalOrder = await this.closeCounterOrder(order, operatorId, payload.clientRequestId);
+      } else if (counterAwaitsPix) {
         pix = await this.tryChargePix(order, restaurant);
         if (!pix || 'error' in pix) {
           // `closeOrder` cancela o `Payment` pendente e a cobrança que tenha ficado no Mercado Pago (specs/0337 REQ-5).
@@ -510,7 +531,8 @@ export class OperatorDraftsController extends BaseRouter {
         }
       } else {
         if (current.modality === 'counter') finalOrder = await this.closeCounterOrder(order, operatorId, payload.clientRequestId);
-        pix = current.modality === 'counter' ? undefined : await this.tryChargePix(order, restaurant);
+        // specs/0337 REQ-8 — delivery/retirada sem Mercado Pago: QR da chave manual (confirma pelo "Pix recebido").
+        pix = current.modality === 'counter' ? undefined : (await this.tryChargePix(order, restaurant)) ?? (order.paymentMethod === 'pix' && !(await this.canChargePix(restaurant)) ? this.manualPix(order, restaurant) : undefined);
       }
       await this.markEncomendaConverted(current, order);
 
@@ -552,12 +574,20 @@ export class OperatorDraftsController extends BaseRouter {
     console.warn(`[operator-drafts] finalização interrompida, pedido ${order.id} já criado — espaço liberado`);
     const clientRequestId = draft.claimedClientRequestId ?? order.id;
     // specs/0337 REQ-1 — balcão aguardando o Pix do Mercado Pago fica aberto: quem fecha é o aviso de pagamento.
-    const awaitingPix = !!this.pendingPixCanceller && (await this.pendingPixCanceller.hasPendingPix(order.id));
+    const awaitingPix = (!!this.pendingPixCanceller && (await this.pendingPixCanceller.hasPendingPix(order.id)))
+      || (draft.modality === 'counter' && (await this.awaitsManualPix(order)));
     if (draft.modality === 'counter' && !awaitingPix && order.status !== 'entregue' && order.status !== 'cancelado') {
       await this.closeCounterOrder(order, operatorId, clientRequestId);
     }
     await this.markEncomendaConverted(draft, order);
     return this.operatorDraftRepository.releaseClaim(restaurantId, operatorId, slot, { orderId: order.id, clientRequestId });
+  }
+
+  /** specs/0337 REQ-8 — balcão com Pix da chave manual fica aberto: quem fecha é o "Já recebi o pagamento". */
+  private async awaitsManualPix(order: IOrder): Promise<boolean> {
+    if (order.paymentMethod !== 'pix') return false;
+    const restaurant = await this.restaurantRepository.findById(order.restaurantId);
+    return !!restaurant?.pixKey && !(await this.canChargePix(restaurant));
   }
 
   /** specs/0250 REQ-8 — nunca falha a finalização: o pedido já existe; no pior caso a encomenda

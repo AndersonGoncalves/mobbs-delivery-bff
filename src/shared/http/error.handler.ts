@@ -78,6 +78,14 @@ export const handleError = (
     case 'SignupRejectedError':
       defineToJSON(err, { message: err.message, code: (err as RestifyHandledError & { signupCode?: string }).signupCode });
       break;
+    // specs/0380 REQ-4 — caixa com mesa, balcão ou comanda aberta: a web mostra a lista dentro do diálogo.
+    case 'CashRegisterHasOpenTablesError':
+      defineToJSON(err, {
+        message: err.message,
+        code: 'CASH_REGISTER_HAS_OPEN_TABLES',
+        blockers: (err as RestifyHandledError & { blockers?: unknown }).blockers,
+      });
+      break;
     // specs/0254 REQ-7 — suporte sem restaurante escolhido: a retaguarda abre a escolha.
     case 'SupportRestaurantRequiredError':
       defineToJSON(err, { message: err.message, code: 'support_restaurant_required' });

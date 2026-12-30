@@ -69,6 +69,7 @@ export type RestaurantProfileUpdate = Partial<
     | 'facebookUrl'
     | 'cashRegisterMode'
     | 'cashRegisterDefaultOpeningBalance'
+    | 'cashRegisterBlockOpenTables'
     | 'customerBlockingEnabled'
     | 'driveThruEnabled'
     | 'kanbanShowClosedColumns'

@@ -141,6 +141,30 @@ describe('buildReceiptLines (specs/0139-impressao-automatica-bridge)', () => {
     expect(texts).toContain('ITENS (3)');
   });
 
+  it('T045 (specs/0379): comanda do self-service sai como "Comanda: 23" + "Mesa: 5", com a linha em kg', () => {
+    const order = buildOrder({
+      orderType: 'table',
+      tableName: 'Comanda 23',
+      comandaNumber: 23,
+      comandaTable: '5',
+      items: [{ id: 'i-1', productId: 'kg-1', productName: 'Refeição por quilo', quantity: 0.452, unitPrice: 59.9, soldByWeight: true, unit: 'KG' }],
+      subtotal: 27.07,
+      total: 27.07,
+    });
+    const texts = buildReceiptLines(order, buildRestaurant(), buildCustomer()).map((line) => line.text);
+    expect(texts).toContain('Comanda: 23');
+    expect(texts).toContain('Mesa: 5');
+    expect(texts).not.toContain('Mesa: Comanda 23');
+    expect(texts).toContain('  0,452 kg x R$59,90/kg');
+  });
+
+  it('mesa comum continua "Mesa: 4" e balcão "Balcao"', () => {
+    const mesa = buildReceiptLines(buildOrder({ orderType: 'table', tableName: '4' }), buildRestaurant(), buildCustomer()).map((line) => line.text);
+    expect(mesa).toContain('Mesa: 4');
+    const balcao = buildReceiptLines(buildOrder({ orderType: 'table', tableName: undefined }), buildRestaurant(), buildCustomer()).map((line) => line.text);
+    expect(balcao).toContain('Balcao');
+  });
+
   it('usa divider em vez de texto cru de traços nas linhas separadoras', () => {
     const lines = buildReceiptLines(buildOrder(), buildRestaurant(), buildCustomer());
 

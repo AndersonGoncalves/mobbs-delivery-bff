@@ -138,6 +138,14 @@ describe('CashRegisterController', () => {
       ensureAutomaticSchedule: jest.fn().mockResolvedValue(undefined),
       syncOpenSession: jest.fn().mockResolvedValue(undefined),
       getBalanceByPaymentMethod: jest.fn().mockResolvedValue({}),
+      // specs/0380 — sem mesa, balcão nem comanda aberta por padrão (o fechamento segue como antes).
+      getCloseBlockers: jest.fn().mockResolvedValue({
+        blockEnabled: true,
+        mesas: { count: 0, orders: [] },
+        balcao: { count: 0, orders: [] },
+        comandas: { count: 0, orders: [] },
+        total: 0,
+      }),
       getClosingSummary: jest.fn().mockResolvedValue({
         session: buildSession({ status: 'fechado' }),
         balanceByPaymentMethod: {},
@@ -314,6 +322,65 @@ describe('CashRegisterController', () => {
     await runOperatorChain(routes['GET /restaurants/me/cash-register/open'], { restaurantId: 'r-1' }, { json });
 
     expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ session: null, todayClosedSessions: [expect.objectContaining(closedMorning)] }));
+  });
+
+  // specs/0380 — trava do fechamento com mesa, balcão ou comanda aberta.
+  describe('specs/0380 não fechar com mesa, balcão ou comanda aberta', () => {
+    const empty = { count: 0, orders: [] };
+    const blockersWith = (overrides: Record<string, unknown>, blockEnabled = true) => ({
+      blockEnabled, mesas: empty, balcao: empty, comandas: empty, total: 1, ...overrides,
+    });
+    const closeRequest = { restaurantId: 'r-1', params: { id: 'cr-1' }, body: { countedValue: 150 }, user: { uid: 'operator' }, operatorId: 'operator' };
+
+    it.each([
+      ['AC-3 mesa', { mesas: { count: 1, orders: [] } }],
+      ['AC-4 balcão aguardando Pix', { balcao: { count: 1, orders: [] } }],
+      ['AC-13 comanda', { comandas: { count: 1, orders: [] } }],
+    ])('%s: com a trava, recusa com 409 e não mexe na sessão', async (_label, group) => {
+      const { routes, cashRegisterRepository, cashRegisterService } = setup({
+        cashRegisterService: { getCloseBlockers: jest.fn().mockResolvedValue(blockersWith(group)) },
+      });
+
+      await expect(runOperatorChain(routes['POST /restaurants/me/cash-register/:id/close'], closeRequest, { json: jest.fn() })).rejects.toMatchObject({
+        name: 'CashRegisterHasOpenTablesError',
+        statusCode: 409,
+        blockers: expect.objectContaining(group),
+      });
+      expect(cashRegisterService.syncOpenSession).not.toHaveBeenCalled();
+      expect(cashRegisterRepository.close).not.toHaveBeenCalled();
+    });
+
+    it('AC-7: com a trava desligada, fecha mesmo com mesa aberta', async () => {
+      const { routes, cashRegisterRepository } = setup({
+        cashRegisterService: { getCloseBlockers: jest.fn().mockResolvedValue(blockersWith({ mesas: { count: 1, orders: [] } }, false)) },
+      });
+
+      await runOperatorChain(routes['POST /restaurants/me/cash-register/:id/close'], closeRequest, { json: jest.fn() });
+
+      expect(cashRegisterRepository.close).toHaveBeenCalledWith('cr-1', 150, 'operator');
+    });
+
+    it('REQ-3: GET close-blockers devolve a consulta do serviço da própria loja', async () => {
+      const blockers = blockersWith({ comandas: { count: 1, orders: [] } });
+      const { routes, cashRegisterService } = setup({ cashRegisterService: { getCloseBlockers: jest.fn().mockResolvedValue(blockers) } });
+      const json = jest.fn();
+
+      await runOperatorChain(routes['GET /restaurants/me/cash-register/:id/close-blockers'], { restaurantId: 'r-1', params: { id: 'cr-1' } }, { json });
+
+      expect(cashRegisterService.getCloseBlockers).toHaveBeenCalledWith('r-1');
+      expect(json).toHaveBeenCalledWith(200, blockers);
+    });
+
+    it('AC-8: sessão de outra loja não é consultada', async () => {
+      const { routes, cashRegisterService } = setup({
+        cashRegisterRepository: { findById: jest.fn().mockResolvedValue(buildSession({ restaurantId: 'outra-loja' })) },
+      });
+
+      await expect(
+        runOperatorChain(routes['GET /restaurants/me/cash-register/:id/close-blockers'], { restaurantId: 'r-1', params: { id: 'cr-1' } }, { json: jest.fn() }),
+      ).rejects.toBeTruthy();
+      expect(cashRegisterService.getCloseBlockers).not.toHaveBeenCalled();
+    });
   });
 
   it('0176: consulta e fecha caixa pendente individualmente, sem alterar outros caixas', async () => {

@@ -206,6 +206,8 @@ const restaurantSchema = new Schema(
     cashRegisterAutoCloseTime: { type: String, required: true, default: '04:00' },
     // specs/0342 REQ-1 — fundo de troco da abertura automática.
     cashRegisterDefaultOpeningBalance: { type: Number, min: 0 },
+    // specs/0380 REQ-1 — padrão ligado (lojas antigas sem o campo também: leitura `?? true`).
+    cashRegisterBlockOpenTables: { type: Boolean, default: true },
     // Pedido explícito do usuário — default desligado preserva o comportamento atual (sem
     // nenhuma restrição) de todo restaurante já existente.
     customerBlockingEnabled: { type: Boolean, required: true, default: false },

@@ -41,6 +41,10 @@ export interface ICashRegisterSession {
    * Ausente num caixa aberto automaticamente = a tela pede a confirmação. */
   openingConfirmedBy?: string;
   openingConfirmedAt?: string;
+  /** specs/0380 REQ-8/REQ-9 — o fechamento automático foi adiado por mesa, balcão ou comanda aberta: quando (a primeira
+   * vez nesta sessão) e o resumo ("2 mesas abertas"). A tela do Caixa mostra o aviso. */
+  autoCloseBlockedAt?: string;
+  autoCloseBlockedSummary?: string;
 }
 
 /**

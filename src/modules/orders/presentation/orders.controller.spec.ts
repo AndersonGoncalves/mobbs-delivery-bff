@@ -394,6 +394,7 @@ describe('OrdersController', () => {
       closeDueAutomaticSessions: jest.fn().mockResolvedValue(undefined),
       getBalanceByPaymentMethod: jest.fn().mockResolvedValue({}),
       getClosingSummary: jest.fn(),
+      getCloseBlockers: jest.fn(),
     };
     const paymentRepository: Partial<IPaymentRepository> = {
       findByOrderId: jest.fn().mockResolvedValue(null),
