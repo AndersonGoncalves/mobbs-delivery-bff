@@ -169,6 +169,9 @@ export const restaurantProfileSchema = z
     scaleType: z.enum(['connected', 'label']).optional(),
     scaleLabelContent: z.enum(['weight', 'price']).optional(),
     scaleLabelProductCodeDigits: z.union([z.literal(4), z.literal(5)]).optional(),
+    // specs/0379 REQ-28/D9 — faixa das comandas (a conferência min ≤ max fica no refine do schema).
+    selfServiceComandaMin: z.number().int().min(1).max(99999).optional(),
+    selfServiceComandaMax: z.number().int().min(1).max(99999).optional(),
     // specs/0139-impressao-automatica-bridge REQ-5 — a chave de API (`autoPrintApiKey`) não entra
     // aqui de propósito, só é gerada/trocada pela rota dedicada de regenerar.
     autoPrintEnabled: z.boolean(),
@@ -241,6 +244,10 @@ export const restaurantProfileSchema = z
   })
   .partial()
   .superRefine((data, ctx) => {
+    // specs/0379 REQ-28/D9 — faixa das comandas: "de" não pode passar de "até" (enviados juntos pela tela).
+    if (data.selfServiceComandaMin !== undefined && data.selfServiceComandaMax !== undefined && data.selfServiceComandaMin > data.selfServiceComandaMax) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['selfServiceComandaMax'], message: 'O último número da comanda deve ser maior ou igual ao primeiro' });
+    }
     // specs/0151-confirmacao-automatica-por-forma-pagamento REQ-2 — validado de verdade no BFF,
     // não só confiar na UI (mesmo padrão de `businessHourSchema` acima): toda forma marcada pra
     // confirmar automaticamente também precisa estar marcada como aceita, no mesmo payload (o

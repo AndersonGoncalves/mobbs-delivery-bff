@@ -157,6 +157,10 @@ export interface IOrder {
   /** specs/0120 — snapshot de mesa/balcão e garçom informativo do pedido de salão. */
   tableId?: string;
   tableName?: string;
+  /** specs/0379 REQ-20/REQ-29 — número do cartão de comanda (self-service "paga na saída"); pedido de mesa sem
+   * `tableId`, que não é mesa nem balcão. `comandaTable`: mesa onde o cliente sentou, opcional (REQ-30). */
+  comandaNumber?: number;
+  comandaTable?: string;
   tableWaiter?: { id: string; name: string };
   serviceChargePercent?: number;
   serviceChargeAmount?: number;

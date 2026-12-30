@@ -255,6 +255,9 @@ const orderSchema = new Schema(
     deliveryMotoboy: { type: deliveryMotoboySchema, default: undefined },
     tableId: { type: String },
     tableName: { type: String },
+    // specs/0379 REQ-20/REQ-30 — comanda numerada do self-service e mesa opcional onde o cliente sentou.
+    comandaNumber: { type: Number },
+    comandaTable: { type: String },
     tableWaiter: { type: tableWaiterSchema, default: undefined },
     serviceChargePercent: { type: Number, min: 0, max: 100 },
     serviceChargeAmount: { type: Number, min: 0 },

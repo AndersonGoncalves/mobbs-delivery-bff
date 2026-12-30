@@ -29,6 +29,8 @@ interface OrderLeanDocument {
   deliveryMotoboy?: { id: string; name: string };
   tableId?: string;
   tableName?: string;
+  comandaNumber?: number;
+  comandaTable?: string;
   tableWaiter?: IOrder['tableWaiter'];
   serviceChargePercent?: number;
   serviceChargeAmount?: number;
@@ -88,6 +90,8 @@ function toEntity(doc: OrderLeanDocument): IOrder {
     deliveryMotoboy: doc.deliveryMotoboy,
     tableId: doc.tableId,
     tableName: doc.tableName,
+    ...(doc.comandaNumber !== undefined && doc.comandaNumber !== null ? { comandaNumber: doc.comandaNumber } : {}),
+    ...(doc.comandaTable ? { comandaTable: doc.comandaTable } : {}),
     tableWaiter: doc.tableWaiter,
     serviceChargePercent: doc.serviceChargePercent,
     serviceChargeAmount: doc.serviceChargeAmount,
@@ -186,6 +190,7 @@ export class OrderMongooseRepository implements IOrderRepository {
       scheduledFor: input.scheduledFor,
       tableId: input.tableId,
       tableName: input.tableName,
+      comandaNumber: input.comandaNumber,
       tableWaiter: input.tableWaiter,
       serviceChargePercent: input.serviceChargePercent,
       serviceChargeAmount: input.serviceChargeAmount,
@@ -523,6 +528,8 @@ export class OrderMongooseRepository implements IOrderRepository {
       restaurantId,
       orderType: 'table',
       tableId: { $in: [null] },
+      // specs/0379 REQ-31 — comanda não é balcão (o KDS do balcão não a lista).
+      comandaNumber: { $in: [null] },
       status: 'entregue',
       tableClosedAt: { $gte: closedSince },
       kitchenReadyAt: { $in: [null] },

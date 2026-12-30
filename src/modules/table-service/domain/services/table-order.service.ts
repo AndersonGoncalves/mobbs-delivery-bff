@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
 import { orderItemLineTotal, roundCents } from '../../../orders/domain/line-total';
+import { applyOrderItemWeight, assertOrderItemQuantities } from '../../../orders/domain/order-item-quantity';
 import { BadRequestError, ConflictError, NotFoundError } from 'restify-errors';
 import { ICustomerRepository } from '../../../customers/domain/repositories/customer.repository.interface';
 import { IProductRepository } from '../../../catalog/domain/repositories/product.repository.interface';
@@ -121,16 +122,23 @@ export class TableOrderService {
   // corpo da requisição): quando é um garçom ativo, `currentWaiterId` diz à web qual garçom
   // pré-selecionar ao abrir a mesa (a atribuição de verdade acontece em `openOrder`).
   async getFloor(restaurantId: string, actor?: TableOrderActor) {
-    const [tables, activeOrders, layout, operators] = await Promise.all([
+    const [tables, activeOrders, layout, operators, restaurant] = await Promise.all([
       this.tableRepository.listByRestaurant(restaurantId),
       this.orderRepository.findActiveByRestaurant(restaurantId),
       this.layoutRepository.getByRestaurant(restaurantId),
       this.restaurantOperatorRepository.listByRestaurant(restaurantId),
+      this.restaurantRepository.findById(restaurantId),
     ]);
     const tableOrders = activeOrders.filter((order) => order.orderType === 'table');
     return {
       tables: tables.map((table) => ({ ...table, order: tableOrders.find((order) => order.id === table.activeOrderId) ?? null })),
-      counterOrders: tableOrders.filter((order) => !order.tableId),
+      // specs/0379 REQ-31 — comanda numerada não tem mesa, mas também não é balcão: lista própria, por número.
+      counterOrders: tableOrders.filter((order) => !order.tableId && order.comandaNumber === undefined),
+      // specs/0379 REQ-31 — o tablet só mostra "Comandas" quando a loja usa o self-service "paga na saída".
+      comandasEnabled: restaurant?.selfServicePaymentFlow === 'table',
+      comandaOrders: tableOrders
+        .filter((order) => !order.tableId && order.comandaNumber !== undefined)
+        .sort((a, b) => (a.comandaNumber ?? 0) - (b.comandaNumber ?? 0)),
       // specs/0137-papeis-garcom-motoboy REQ-7/AC-7 — lista de garçons do seletor vem dos
       // `RestaurantOperator` com papel `garcom` ativos, não mais do cadastro `TableWaiter`
       // (specs/0120 REQ-4, mantido só como listagem de leitura, sem uso aqui). (ajuste, pedido
@@ -175,45 +183,11 @@ export class TableOrderService {
       throw new ConflictError('Esta mesa já está ocupada');
     }
 
-    // specs/0137-papeis-garcom-motoboy REQ-7 — `waiterId` agora é o id de um `RestaurantOperator`
-    // com papel `garcom`, não mais de um `TableWaiter` cadastral.
-    // specs/0249 U30 — quem abre a mesa com o papel Garçom fica atribuído a ela automaticamente
-    // quando nenhum garçom foi escolhido; escolher outro garçom continua valendo (editável). O
-    // operador vem da sessão (`actor`), não do cliente.
-    const waiterId = input.waiterId || (actor?.role === 'garcom' ? actor.operatorId : undefined);
-    const waiterOperator = waiterId ? await this.restaurantOperatorRepository.findById(waiterId) : null;
-    if (
-      waiterId &&
-      (!waiterOperator || waiterOperator.restaurantId !== restaurantId || waiterOperator.role !== 'garcom' || !waiterOperator.isActive)
-    ) {
-      throw new NotFoundError('Garçom ativo não encontrado');
-    }
-
-    const customerId = await this.ensureCounterCustomer(restaurantId);
-    const order = await this.orderRepository.create({
-      customerId,
-      restaurantId,
-      items: [],
-      orderType: 'table',
-      subtotal: 0,
-      deliveryFee: 0,
-      discount: 0,
-      total: 0,
-      paymentMethod: 'cash',
-      initialStatus: 'confirmado',
+    const order = await this.createTableOrder(restaurantId, {
       tableId: table?.id,
       tableName: table?.name ?? 'Balcão',
-      // specs/0199-painel-pedidos-por-periodo AC-4.
-      source: input.origin === 'comanda' ? 'comanda' : undefined,
-      // (ajuste, pedido explícito do usuário) — `name || email`, mesmo padrão de `deliveryMotoboy`
-      // em `OrdersController` e da listagem de `waiters` acima.
-      tableWaiter: waiterOperator ? { id: waiterOperator.id, name: waiterOperator.name || waiterOperator.email } : undefined,
-      // Pedido explícito do usuário — checkbox "Taxa de serviço" deve começar desmarcado; 10%
-      // continua sendo o valor sugerido no formulário quando o operador marca a opção (web).
-      serviceChargePercent: 0,
-      serviceChargeAmount: 0,
-      coverCharge: 0,
-      tablePayments: [],
+      origin: input.origin,
+      waiterId: input.waiterId || (actor?.role === 'garcom' ? actor.operatorId : undefined),
     });
 
     if (table && !(await this.tableRepository.claimForOrder(table.id, restaurantId, order.id))) {
@@ -229,6 +203,48 @@ export class TableOrderService {
    * Garçom. Pedido cancelado não entra no repasse, então não aceita. Devolve também o garçom anterior (registro de
    * atividades).
    */
+  /**
+   * specs/0379 REQ-20/REQ-28/REQ-29 — "lançar na comanda 23": devolve a comanda 23 aberta ou abre uma nova. Só com o
+   * self-service "paga na saída" ligado e dentro da faixa configurada. Dois lançamentos ao mesmo tempo na mesma
+   * comanda livre: a trava (`claimComanda`) deixa um só pedido; o outro é cancelado e quem chamou recebe o vencedor.
+   */
+  async openComanda(restaurantId: string, number: number, input: { origin?: 'web' | 'comanda' } = {}, actor?: TableOrderActor): Promise<IOrder> {
+    const restaurant = await this.restaurantRepository.findById(restaurantId);
+    if (!restaurant || restaurant.selfServicePaymentFlow !== 'table') {
+      throw new BadRequestError('Comandas estão desligadas. Ligue "Pesa, come e paga na saída" nas configurações do self-service.');
+    }
+    const min = restaurant.selfServiceComandaMin ?? 1;
+    const max = restaurant.selfServiceComandaMax ?? 999;
+    if (!Number.isInteger(number) || number < min || number > max) throw new BadRequestError(`Comanda fora da faixa de ${min} a ${max}`);
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const lockedOrderId = await this.tableRepository.findComandaOrderId(restaurantId, number);
+      const locked = lockedOrderId ? await this.orderRepository.findById(lockedOrderId) : null;
+      if (locked && locked.restaurantId === restaurantId && locked.orderType === 'table' && !['entregue', 'cancelado'].includes(locked.status)) {
+        return locked;
+      }
+      const created = await this.createTableOrder(restaurantId, {
+        tableName: `Comanda ${number}`,
+        comandaNumber: number,
+        origin: input.origin,
+        waiterId: actor?.role === 'garcom' ? actor.operatorId : undefined,
+      });
+      if (await this.tableRepository.claimComanda(restaurantId, number, created.id, lockedOrderId ?? undefined)) return created;
+      await this.orderRepository.transitionStatus(created.id, created.status, 'cancelado', restaurantId, `Comanda ${number} aberta ao mesmo tempo por outra pessoa`);
+    }
+    throw new ConflictError(`Não foi possível abrir a comanda ${number}. Tente de novo.`);
+  }
+
+  /** specs/0379 REQ-30 — mesa onde o cliente da comanda sentou (texto livre, opcional; vazio apaga). */
+  async setComandaTable(restaurantId: string, orderId: string, table: string | null) {
+    const order = await this.findOpenOrder(restaurantId, orderId);
+    if (order.comandaNumber === undefined) throw new BadRequestError('Só comanda tem mesa informada');
+    // '' apaga (o repositório não devolve texto vazio).
+    const updated = await this.orderRepository.updateTableOrder(order.id, restaurantId, { comandaTable: table?.trim() ?? '' });
+    if (!updated) throw new ConflictError('O pedido não está mais aberto');
+    return updated;
+  }
+
   async setWaiter(restaurantId: string, orderId: string, waiterId: string) {
     const order = await this.getOrder(restaurantId, orderId);
     if (order.status === 'cancelado') throw new ConflictError('Pedido cancelado não pode ter o garçom alterado');
@@ -242,7 +258,7 @@ export class TableOrderService {
     return { order: updated, previousWaiter: order.tableWaiter };
   }
 
-  async addItem(restaurantId: string, orderId: string, input: { productId: string; quantity: number; selections: SelectionInput[]; notes?: string; operationId: string }) {
+  async addItem(restaurantId: string, orderId: string, input: { productId: string; quantity: number; selections: SelectionInput[]; notes?: string; operationId: string; weighedKg?: number; weightSource?: IOrderItem['weightSource'] }) {
     const order = await this.findOpenOrder(restaurantId, orderId);
 
     // Achado crítico da auditoria pré-produção (31/10/2026) — "sem idempotência real": antes,
@@ -266,7 +282,8 @@ export class TableOrderService {
     const product = await this.productRepository.findById(input.productId);
     if (!product || product.restaurantId !== restaurantId || !product.isAvailable) throw new NotFoundError('Produto disponível não encontrado');
     const selections = resolveSelections(product.additionalGroups ?? [], input.selections);
-    const item: IOrderItem = {
+    // specs/0379 REQ-21 — decimal só para produto por peso (0,001 a 50 kg); o resto continua inteiro.
+    const rawItem: IOrderItem = {
       id: input.operationId,
       productId: product.id,
       productName: product.name,
@@ -276,7 +293,12 @@ export class TableOrderService {
       unitPrice: (product.promotionalPrice ?? product.price) + selections.extra,
       selections: selections.resolved,
       notes: input.notes?.trim() || undefined,
+      ...(input.weighedKg !== undefined ? { weighedKg: input.weighedKg } : {}),
+      ...(input.weightSource ? { weightSource: input.weightSource } : {}),
     };
+    assertOrderItemQuantities([rawItem], new Map([[product.id, product]]), { allowWeighed: true });
+    // Peso cobrado (com a cobrança mínima), `soldByWeight`/`unit: 'KG'` e a origem do peso; item por unidade fica igual.
+    const item = applyOrderItemWeight(rawItem, product);
     const itemsBeforeReservation = [...order.items, item];
     const totals = calculateTotals(order, itemsBeforeReservation);
     const paid = (order.tablePayments ?? []).reduce((sum, payment) => sum + payment.amount, 0);
@@ -306,6 +328,8 @@ export class TableOrderService {
     const order = await this.findOpenOrder(restaurantId, orderId);
     const currentItem = order.items.find((item) => item.id === itemId);
     if (!currentItem) throw new NotFoundError('Item do pedido não encontrado');
+    // specs/0379 REQ-21 — o peso não muda por quantidade: para corrigir, remove a linha e pesa de novo.
+    if (currentItem.soldByWeight && quantity !== 0) throw new BadRequestError('Item vendido por peso: remova a linha e pese de novo');
     const delta = quantity - currentItem.quantity;
     const itemsBeforeReservation = quantity === 0
       ? order.items.filter((item) => item.id !== itemId)
@@ -347,7 +371,8 @@ export class TableOrderService {
     const order = await this.findOpenOrder(restaurantId, orderId);
     const groups = new Map<string, IOrderItem>();
     for (const item of order.items) {
-      const key = JSON.stringify([item.productId, item.unitPrice, item.selections ?? [], item.notes ?? '']);
+      // specs/0379 REQ-21 — cada pesagem é uma linha própria: nunca junta.
+      const key = item.soldByWeight ? `weighed:${item.id}` : JSON.stringify([item.productId, item.unitPrice, item.selections ?? [], item.notes ?? '']);
       const existing = groups.get(key);
       if (existing) {
         existing.quantity += item.quantity;
@@ -463,6 +488,8 @@ export class TableOrderService {
       await this.recordTablePayment(closed, payment.method, payment.amount, payment.id);
     }
     if (order.tableId) await this.tableRepository.releaseFromOrder(order.tableId, restaurantId, order.id);
+    // specs/0379 REQ-29 — comanda fechada: o número volta a ficar livre.
+    if (order.comandaNumber !== undefined) await this.tableRepository.releaseComanda(restaurantId, order.comandaNumber, order.id);
     // specs/0202-emissao-fiscal-pedidos-mesa REQ-1 — mesmo gatilho fiscal automático que
     // `OrdersController` já dispara em "saiuParaEntrega" pra delivery/retirada, agora também
     // aqui. Pedido explícito do usuário (16/11/2026) — mesma Opção B decidida pra delivery/
@@ -551,6 +578,7 @@ export class TableOrderService {
       await this.stockReservationService.releaseOrderReservations(restaurantId, order.id, order.items);
     }
     if (order.tableId) await this.tableRepository.releaseFromOrder(order.tableId, restaurantId, order.id);
+    if (order.comandaNumber !== undefined) await this.tableRepository.releaseComanda(restaurantId, order.comandaNumber, order.id);
     for (const payment of order.tablePayments ?? []) {
       await this.tryRefundTablePayment(order, payment.method, payment.amount, payment.id);
     }
@@ -619,6 +647,55 @@ export class TableOrderService {
     await this.orderRepository.transitionStatus(source.id, source.status, 'cancelado', restaurantId, `Unido ao pedido ${target.orderNumber}`);
     await this.tableRepository.releaseFromOrder(source.tableId, restaurantId, source.id);
     return updatedTarget;
+  }
+
+  /** Cria o pedido de mesa/balcão/comanda já confirmado (garçom validado), sem prender mesa nem comanda. */
+  private async createTableOrder(
+    restaurantId: string,
+    input: { tableId?: string; tableName: string; comandaNumber?: number; origin?: 'web' | 'comanda'; waiterId?: string | null },
+  ): Promise<IOrder> {
+    // specs/0137-papeis-garcom-motoboy REQ-7 — `waiterId` agora é o id de um `RestaurantOperator`
+    // com papel `garcom`, não mais de um `TableWaiter` cadastral.
+    // specs/0249 U30 — quem abre a mesa com o papel Garçom fica atribuído a ela automaticamente
+    // quando nenhum garçom foi escolhido; escolher outro garçom continua valendo (editável). O
+    // operador vem da sessão (`actor`), não do cliente.
+    const waiterId = input.waiterId;
+    const waiterOperator = waiterId ? await this.restaurantOperatorRepository.findById(waiterId) : null;
+    if (
+      waiterId &&
+      (!waiterOperator || waiterOperator.restaurantId !== restaurantId || waiterOperator.role !== 'garcom' || !waiterOperator.isActive)
+    ) {
+      throw new NotFoundError('Garçom ativo não encontrado');
+    }
+
+    const customerId = await this.ensureCounterCustomer(restaurantId);
+    const order = await this.orderRepository.create({
+      customerId,
+      restaurantId,
+      items: [],
+      orderType: 'table',
+      subtotal: 0,
+      deliveryFee: 0,
+      discount: 0,
+      total: 0,
+      paymentMethod: 'cash',
+      initialStatus: 'confirmado',
+      tableId: input.tableId,
+      tableName: input.tableName,
+      comandaNumber: input.comandaNumber,
+      // specs/0199-painel-pedidos-por-periodo AC-4.
+      source: input.origin === 'comanda' ? 'comanda' : undefined,
+      // (ajuste, pedido explícito do usuário) — `name || email`, mesmo padrão de `deliveryMotoboy`
+      // em `OrdersController` e da listagem de `waiters` acima.
+      tableWaiter: waiterOperator ? { id: waiterOperator.id, name: waiterOperator.name || waiterOperator.email } : undefined,
+      // Pedido explícito do usuário — checkbox "Taxa de serviço" deve começar desmarcado; 10%
+      // continua sendo o valor sugerido no formulário quando o operador marca a opção (web).
+      serviceChargePercent: 0,
+      serviceChargeAmount: 0,
+      coverCharge: 0,
+      tablePayments: [],
+    });
+    return order;
   }
 
   private async findOpenOrder(restaurantId: string, orderId: string) {

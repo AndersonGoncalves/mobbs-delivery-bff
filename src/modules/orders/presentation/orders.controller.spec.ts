@@ -4318,6 +4318,26 @@ describe('OrdersController', () => {
     });
   });
 
+  // specs/0379 AC-22/REQ-32 — prato pesado do self-service não vai para a cozinha; o suco da mesma comanda vai.
+  describe('specs/0379 prato pesado fora do KDS', () => {
+    it('AC-22: comanda com prato pesado e suco mostra só o suco; comanda só com pesagem não aparece; comanda não é balcão', async () => {
+      const changedAt = new Date().toISOString();
+      const plate = { id: 'w-1', productId: 'kg-1', productName: 'Refeição por quilo', quantity: 0.452, unitPrice: 59.9, soldByWeight: true, unit: 'KG' as const };
+      const juice = { id: 'j-1', productId: 'p-suco', productName: 'Suco', quantity: 1, unitPrice: 8 };
+      const withJuice = buildOrder({ id: 'o-c23', orderType: 'table', comandaNumber: 23, status: 'confirmado', items: [plate, juice], statusHistory: [{ status: 'confirmado', changedAt }] });
+      const onlyPlate = buildOrder({ id: 'o-c24', orderType: 'table', comandaNumber: 24, status: 'confirmado', items: [plate], statusHistory: [{ status: 'confirmado', changedAt }] });
+      const { routes } = setup({ orderRepository: { findActiveByRestaurant: jest.fn().mockResolvedValue([withJuice, onlyPlate]), findRecentClosedCounterOrders: jest.fn().mockResolvedValue([]) } });
+      const json = jest.fn();
+
+      await runOperatorChain(routes['GET /restaurants/me/kitchen/orders'], { restaurantId: 'r-1', query: { includeCounter: '1' } }, { json });
+
+      const list = json.mock.calls[0][1];
+      expect(list).toHaveLength(1);
+      expect(list[0]).toEqual(expect.objectContaining({ id: 'o-c23', counter: false }));
+      expect(list[0].items.map((item: { productName: string }) => item.productName)).toEqual(['Suco']);
+    });
+  });
+
   describe('specs/0339 balcão no KDS', () => {
     const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
     const confirmed = (iso: string) => [{ status: 'confirmado' as const, changedAt: iso }];

@@ -139,6 +139,8 @@ interface RestaurantLeanDocument {
   scaleType?: 'connected' | 'label';
   scaleLabelContent?: 'weight' | 'price';
   scaleLabelProductCodeDigits?: number;
+  selfServiceComandaMin?: number;
+  selfServiceComandaMax?: number;
   autoPrintEnabled?: boolean;
   autoPrintIntervalSeconds?: number;
   autoPrintMaxAgeMinutes?: number;
@@ -302,6 +304,8 @@ function toEntity(doc: RestaurantLeanDocument): IRestaurant {
     scaleType: doc.scaleType ?? 'connected',
     scaleLabelContent: doc.scaleLabelContent ?? 'weight',
     scaleLabelProductCodeDigits: doc.scaleLabelProductCodeDigits === 5 ? 5 : 4,
+    selfServiceComandaMin: doc.selfServiceComandaMin ?? 1,
+    selfServiceComandaMax: doc.selfServiceComandaMax ?? 999,
     autoPrintEnabled: doc.autoPrintEnabled ?? false,
     autoPrintIntervalSeconds: doc.autoPrintIntervalSeconds ?? 10,
     autoPrintMaxAgeMinutes: doc.autoPrintMaxAgeMinutes ?? 5,

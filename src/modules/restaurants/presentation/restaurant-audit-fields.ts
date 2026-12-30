@@ -63,6 +63,8 @@ export const RESTAURANT_AUDIT_FIELDS: Record<string, AuditFieldSpec> = {
   scaleType: { label: 'Tipo de balança', values: { connected: 'Ligada no computador do caixa', label: 'Imprime etiqueta' } },
   scaleLabelContent: { label: 'Etiqueta da balança traz', values: { weight: 'Peso', price: 'Valor' } },
   scaleLabelProductCodeDigits: 'Dígitos do código na etiqueta',
+  selfServiceComandaMin: 'Comandas a partir do número',
+  selfServiceComandaMax: 'Comandas até o número',
   autoPrintEnabled: 'Impressão automática',
   autoPrintIntervalSeconds: 'Impressão automática: intervalo (s)',
   autoPrintMaxAgeMinutes: 'Impressão automática: idade máxima (min)',

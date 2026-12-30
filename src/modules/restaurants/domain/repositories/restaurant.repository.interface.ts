@@ -77,6 +77,8 @@ export type RestaurantProfileUpdate = Partial<
     | 'scaleType'
     | 'scaleLabelContent'
     | 'scaleLabelProductCodeDigits'
+    | 'selfServiceComandaMin'
+    | 'selfServiceComandaMax'
     | 'autoPrintEnabled'
     | 'autoPrintIntervalSeconds'
     | 'autoPrintMaxAgeMinutes'

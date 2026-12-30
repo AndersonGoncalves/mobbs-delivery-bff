@@ -1,6 +1,11 @@
 import { RestaurantTable, TablePosition } from '../../domain/entities/table-service.entity';
 import { IRestaurantTableRepository, RestaurantTableInput } from '../../domain/repositories/table.repository.interface';
 import { RestaurantTableModel } from '../models/restaurant-table.mongoose.model';
+import { ComandaLockModel } from '../models/comanda-lock.mongoose.model';
+
+function comandaLockId(restaurantId: string, number: number) {
+  return `${restaurantId}:${number}`;
+}
 
 interface RestaurantTableLeanDocument {
   _id: string;
@@ -105,5 +110,29 @@ export class RestaurantTableMongooseRepository implements IRestaurantTableReposi
       { new: true },
     ).lean<RestaurantTableLeanDocument>();
     return doc ? toEntity(doc) : null;
+  }
+
+  async findComandaOrderId(restaurantId: string, number: number): Promise<string | null> {
+    const doc = await ComandaLockModel.findById(comandaLockId(restaurantId, number)).lean<{ orderId: string }>();
+    return doc?.orderId ?? null;
+  }
+
+  async claimComanda(restaurantId: string, number: number, orderId: string, staleOrderId?: string): Promise<boolean> {
+    const _id = comandaLockId(restaurantId, number);
+    if (staleOrderId) {
+      const doc = await ComandaLockModel.findOneAndUpdate({ _id, orderId: staleOrderId }, { $set: { orderId } }, { new: true });
+      return !!doc;
+    }
+    try {
+      await ComandaLockModel.create({ _id, restaurantId, number, orderId });
+      return true;
+    } catch (error) {
+      if ((error as { code?: number }).code === 11000) return false;
+      throw error;
+    }
+  }
+
+  async releaseComanda(restaurantId: string, number: number, orderId: string): Promise<void> {
+    await ComandaLockModel.deleteOne({ _id: comandaLockId(restaurantId, number), orderId });
   }
 }

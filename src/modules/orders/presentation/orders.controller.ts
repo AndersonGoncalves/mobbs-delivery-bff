@@ -102,8 +102,9 @@ export function describeOrderItemsForMercadoPago(order: Pick<IOrder, 'items'>): 
 const KITCHEN_COUNTER_WINDOW_HOURS = 3;
 
 /** specs/0339 — venda de balcão: pedido de mesa sem mesa (PDV, ou "Balcão" de Atendimento de mesas). */
-function isCounterOrder(order: Pick<IOrder, 'orderType' | 'tableId'>): boolean {
-  return order.orderType === 'table' && !order.tableId;
+function isCounterOrder(order: Pick<IOrder, 'orderType' | 'tableId' | 'comandaNumber'>): boolean {
+  // specs/0379 REQ-31 — comanda numerada também não tem mesa, mas não é balcão (segue o fluxo de mesa na cozinha).
+  return order.orderType === 'table' && !order.tableId && order.comandaNumber === undefined;
 }
 
 /**
@@ -685,6 +686,8 @@ export class OrdersController extends BaseRouter {
       res.json(
         200,
         kitchenOrders
+          // specs/0379 REQ-32 — pedido só com prato pesado não aparece na cozinha.
+          .filter((order) => order.items.length === 0 || order.items.some((item) => !item.soldByWeight))
           .map((order) => ({ ...this.toKitchenView(order, stationByProductId), ...(includeCounter ? { counter: isCounterOrder(order) } : {}) }))
           .sort((a, b) => new Date(a.confirmedAt ?? 0).getTime() - new Date(b.confirmedAt ?? 0).getTime()),
       );
@@ -2039,7 +2042,8 @@ export class OrdersController extends BaseRouter {
       // specs/0360 REQ-23 — agendado entra na fila da cozinha na liberação, não na confirmação (pode ter sido ontem).
       confirmedAt: order.kitchenReleaseAt ?? order.statusHistory.find((history) => history.status === 'confirmado')?.changedAt,
       ...(order.scheduledFor ? { scheduledFor: order.scheduledFor } : {}),
-      items: order.items.map((item) => ({
+      // specs/0379 REQ-32 — prato pesado (self-service) não vai para a cozinha: o cliente já se serviu.
+      items: order.items.filter((item) => !item.soldByWeight).map((item) => ({
         id: item.id,
         productId: item.productId,
         productName: item.productName,

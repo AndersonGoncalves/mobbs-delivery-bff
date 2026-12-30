@@ -8,6 +8,7 @@ import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middl
 import { requireOperatorRole } from '../../../shared/http/require-operator-role.middleware';
 import { markSuccessLog } from '../../../shared/http/request-log';
 import { formatAuditValue, recordAudit } from '../../audit-log/domain/audit-recorder';
+import { formatKg } from '../../orders/domain/format-order-item-quantity';
 import { normalizeTableName } from '../domain/normalize-table-name';
 import { IRestaurantTableRepository } from '../domain/repositories/table.repository.interface';
 import { ITableMapLayoutRepository } from '../domain/repositories/table-map-layout.repository.interface';
@@ -28,6 +29,9 @@ import {
   addTablePaymentSchema,
   cancelTableOrderSchema,
   closeTableOrderSchema,
+  comandaNumberSchema,
+  openComandaSchema,
+  setComandaTableSchema,
   createTableRangeSchema,
   openTableOrderSchema,
   setTableOrderWaiterSchema,
@@ -136,7 +140,32 @@ export class TableServiceController extends BaseRouter {
 
     application.post('/restaurants/me/table-orders/:id/items', ...authenticated, async (req: Request, res: Response) => {
       const input = parseBody(addTableOrderItemSchema, req.body);
-      res.json(200, await this.tableOrders.addItem(req.restaurantId!, req.params.id, input));
+      const order = await this.tableOrders.addItem(req.restaurantId!, req.params.id, input);
+      // specs/0379 D3 — peso digitado à mão (sem balança) fica na auditoria, como no PDV.
+      const added = order.items.find((item) => item.id === input.operationId);
+      if (added?.soldByWeight && added.weightSource === 'manual') {
+        recordAudit(req, {
+          area: 'pedidos',
+          action: 'order.item.weight_manual',
+          description: `Digitou o peso à mão em ${order.tableName ?? `pedido #${order.orderNumber}`}: ${added.productName} ${formatKg(added.weighedKg ?? added.quantity)} kg`,
+          target: { type: 'order', id: order.id, label: `Pedido #${order.orderNumber}` },
+        });
+      }
+      res.json(200, order);
+    });
+
+    // specs/0379 REQ-20/REQ-28/REQ-29 — abre a comanda N (ou devolve a que já está aberta com esse número).
+    application.post('/restaurants/me/comandas/:number/open', ...authenticated, async (req: Request, res: Response) => {
+      const { number } = parseBody(comandaNumberSchema, req.params);
+      const { origin } = parseBody(openComandaSchema, req.body ?? {});
+      const order = await this.tableOrders.openComanda(req.restaurantId!, number, { origin }, { operatorId: req.operatorId, role: req.operatorRole });
+      res.json(200, order);
+    });
+
+    // specs/0379 REQ-30 — mesa onde o cliente da comanda sentou.
+    application.patch('/restaurants/me/table-orders/:id/comanda-table', ...authenticated, async (req: Request, res: Response) => {
+      const { table } = parseBody(setComandaTableSchema, req.body);
+      res.json(200, await this.tableOrders.setComandaTable(req.restaurantId!, req.params.id, table));
     });
 
     // specs/0214-estorno-sobrepagamento-mesa REQ-1/REQ-2 — `OverpaymentRequiresConfirmationError`

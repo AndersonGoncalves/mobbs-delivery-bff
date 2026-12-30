@@ -84,7 +84,15 @@ export const transferTableOrderSchema = z.object({ tableId: z.string().min(1) })
 
 export const addTableOrderItemSchema = z.object({
   productId: z.string().min(1),
-  quantity: z.number().int().min(1).max(99),
+  // specs/0379 REQ-21 — até 3 casas decimais passa aqui; "inteiro de 1 a 99 para item por unidade, 0,001 a 50 kg para
+  // produto por peso" depende do produto e é conferido no domínio (`assertOrderItemQuantities` em `addItem`).
+  quantity: z
+    .number()
+    .positive()
+    .max(99)
+    .refine((value) => Math.abs(Math.round(value * 1000) - value * 1000) < 1e-6, 'Quantidade com no máximo 3 casas decimais'),
+  weighedKg: z.number().positive().max(50).optional(),
+  weightSource: z.enum(['scale', 'manual', 'label']).optional(),
   selections: z.array(tableSelectionSchema).default([]),
   notes: z.string().max(500).optional(),
   operationId: z.string().min(1),
@@ -132,3 +140,9 @@ const tableHistoryDateSchema = z.string().refine((value) => !Number.isNaN(Date.p
 export const tableOrderHistoryQuerySchema = z.object({ from: tableHistoryDateSchema, to: tableHistoryDateSchema, status: z.enum(['entregue', 'cancelado']).optional() })
   .refine(({ from, to }) => new Date(from).getTime() < new Date(to).getTime(), 'Período inválido');
 export const tableOrderIdSchema = z.object({ orderId: z.string().min(1) });
+
+// specs/0379 REQ-20/REQ-28 — "lançar na comanda N": número do cartão (a faixa vem das configurações do restaurante).
+export const comandaNumberSchema = z.object({ number: z.coerce.number().int().positive().max(99999) });
+export const openComandaSchema = z.object({ origin: z.enum(['web', 'comanda']).optional() });
+// specs/0379 REQ-30 — mesa onde o cliente da comanda sentou; vazio/null apaga.
+export const setComandaTableSchema = z.object({ table: z.string().trim().max(40).nullable() });
