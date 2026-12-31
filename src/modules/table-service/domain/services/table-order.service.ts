@@ -211,7 +211,7 @@ export class TableOrderService {
   async openComanda(restaurantId: string, number: number, input: { origin?: 'web' | 'comanda' } = {}, actor?: TableOrderActor): Promise<IOrder> {
     const restaurant = await this.restaurantRepository.findById(restaurantId);
     if (!restaurant || restaurant.selfServicePaymentFlow !== 'table') {
-      throw new BadRequestError('Comandas estão desligadas. Ligue "Pesa, come e paga na saída" nas configurações do self-service.');
+      throw new BadRequestError('Comandas estão desligadas. Ligue "Pesa, come e paga na saída com comanda" nas configurações do self-service.');
     }
     const min = restaurant.selfServiceComandaMin ?? 1;
     const max = restaurant.selfServiceComandaMax ?? 999;

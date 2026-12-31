@@ -60,7 +60,7 @@ export const RESTAURANT_AUDIT_FIELDS: Record<string, AuditFieldSpec> = {
   driveThruEnabled: 'Drive-Thru',
   kanbanShowClosedColumns: 'Colunas Entregue e Cancelado no quadro de pedidos',
   kanbanAutoCollapseAwaiting: 'Coluna Aguardando confirmação automática no quadro de pedidos',
-  selfServicePaymentFlow: { label: 'Como o cliente paga o self-service', values: { counter: 'Pesa e paga no caixa (Balcão)', table: 'Pesa, come e paga na saída' } },
+  selfServicePaymentFlow: { label: 'Como o cliente paga o self-service', values: { counter: 'Pesa e paga no caixa (Balcão)', table: 'Pesa, come e paga na saída com comanda' } },
   scaleType: { label: 'Tipo de balança', values: { connected: 'Ligada no computador do caixa', label: 'Imprime etiqueta' } },
   scaleLabelContent: { label: 'Etiqueta da balança traz', values: { weight: 'Peso', price: 'Valor' } },
   scaleLabelProductCodeDigits: 'Dígitos do código na etiqueta',
