@@ -37,9 +37,6 @@ export interface TableOrderActor {
   role?: OperatorRole;
 }
 
-/** specs/0379 REQ-38 — taxa marcada sozinha quando a comanda ganha o primeiro garçom (mesmo valor sugerido na web). */
-export const COMANDA_WAITER_SERVICE_CHARGE_PERCENT = 10;
-
 /** specs/0385 — loja com comanda e "Só comandas" (padrão quando a comanda está ligada). */
 function isComandasOnly(restaurant: { selfServicePaymentFlow?: string; selfServiceTableMode?: string } | null | undefined) {
   return restaurant?.selfServicePaymentFlow === 'table' && (restaurant.selfServiceTableMode ?? 'comandas-only') === 'comandas-only';
@@ -243,8 +240,6 @@ export class TableOrderService {
         comandaNumber: number,
         origin: input.origin,
         waiterId: actor?.role === 'garcom' ? actor.operatorId : undefined,
-        // specs/0379 REQ-38 — aberta por um garçom: já nasce com o garçom e a taxa.
-        serviceChargePercent: actor?.role === 'garcom' && actor.operatorId ? COMANDA_WAITER_SERVICE_CHARGE_PERCENT : undefined,
       });
       if (await this.tableRepository.claimComanda(restaurantId, number, created.id, lockedOrderId ?? undefined)) return created;
       await this.orderRepository.transitionStatus(created.id, created.status, 'cancelado', restaurantId, `Comanda ${number} aberta ao mesmo tempo por outra pessoa`);
@@ -272,12 +267,6 @@ export class TableOrderService {
     const waiter = { id: waiterOperator.id, name: waiterOperator.name || waiterOperator.email };
     const updated = await this.orderRepository.setTableWaiter(order.id, restaurantId, waiter);
     if (!updated) throw new ConflictError('Pedido cancelado não pode ter o garçom alterado');
-    // specs/0379 REQ-38 — comanda aberta ganhando o primeiro garçom: marca a taxa (pedido fechado não muda de valor).
-    const charge = order.status === 'entregue' ? {} : this.firstWaiterServiceCharge(order);
-    if (charge.serviceChargePercent !== undefined) {
-      const withCharge = await this.orderRepository.updateTableOrder(order.id, restaurantId, { ...charge, ...calculateTotals(updated, updated.items, charge) });
-      if (withCharge) return { order: withCharge, previousWaiter: order.tableWaiter };
-    }
     return { order: updated, previousWaiter: order.tableWaiter };
   }
 
@@ -296,21 +285,12 @@ export class TableOrderService {
       const order = await this.findOpenOrder(restaurantId, orderId);
       if (order.comandaNumber === undefined || order.comandaNumber === null) throw new BadRequestError('Só comanda recebe o garçom da mesa');
       if (order.tableWaiter?.id === waiter.id) { results.push({ order, previousWaiter: order.tableWaiter }); continue; }
-      const charge = this.firstWaiterServiceCharge(order);
-      const updated = await this.orderRepository.updateTableOrder(order.id, restaurantId, {
-        tableWaiter: waiter,
-        ...(charge.serviceChargePercent !== undefined ? { ...charge, ...calculateTotals(order, order.items, charge) } : {}),
-      });
+      // A taxa de serviço continua só manual (pedido do usuário 31/12/2026).
+      const updated = await this.orderRepository.updateTableOrder(order.id, restaurantId, { tableWaiter: waiter });
       if (!updated) throw new ConflictError(`A comanda ${order.comandaNumber} não está mais aberta`);
       results.push({ order: updated, previousWaiter: order.tableWaiter });
     }
     return results;
-  }
-
-  /** specs/0379 REQ-38 — comanda sem garçom e sem taxa: a taxa de 10% entra junto com o primeiro garçom. */
-  private firstWaiterServiceCharge(order: IOrder): { serviceChargePercent?: number } {
-    if (order.comandaNumber === undefined || order.comandaNumber === null || order.tableWaiter || (order.serviceChargePercent ?? 0) > 0) return {};
-    return { serviceChargePercent: COMANDA_WAITER_SERVICE_CHARGE_PERCENT };
   }
 
   /** specs/0379 REQ-38 — garçom (papel Garçom, ativo) lançando em comanda sem garçom passa a ser o garçom dela. */
@@ -319,7 +299,7 @@ export class TableOrderService {
     if (actor?.role !== 'garcom' || !actor.operatorId) return {};
     const operator = await this.restaurantOperatorRepository.findById(actor.operatorId);
     if (!operator || operator.restaurantId !== restaurantId || operator.role !== 'garcom' || !operator.isActive) return {};
-    return { tableWaiter: { id: operator.id, name: operator.name || operator.email }, ...this.firstWaiterServiceCharge(order) };
+    return { tableWaiter: { id: operator.id, name: operator.name || operator.email } };
   }
 
   async addItem(restaurantId: string, orderId: string, input: { productId: string; quantity: number; selections: SelectionInput[]; notes?: string; operationId: string; weighedKg?: number; weightSource?: IOrderItem['weightSource'] }, actor?: TableOrderActor) {
@@ -718,7 +698,7 @@ export class TableOrderService {
   /** Cria o pedido de mesa/balcão/comanda já confirmado (garçom validado), sem prender mesa nem comanda. */
   private async createTableOrder(
     restaurantId: string,
-    input: { tableId?: string; tableName: string; comandaNumber?: number; origin?: 'web' | 'comanda'; waiterId?: string | null; serviceChargePercent?: number },
+    input: { tableId?: string; tableName: string; comandaNumber?: number; origin?: 'web' | 'comanda'; waiterId?: string | null },
   ): Promise<IOrder> {
     // specs/0137-papeis-garcom-motoboy REQ-7 — `waiterId` agora é o id de um `RestaurantOperator`
     // com papel `garcom`, não mais de um `TableWaiter` cadastral.
@@ -756,7 +736,7 @@ export class TableOrderService {
       tableWaiter: waiterOperator ? { id: waiterOperator.id, name: waiterOperator.name || waiterOperator.email } : undefined,
       // Pedido explícito do usuário — checkbox "Taxa de serviço" deve começar desmarcado; 10%
       // continua sendo o valor sugerido no formulário quando o operador marca a opção (web).
-      serviceChargePercent: waiterOperator ? input.serviceChargePercent ?? 0 : 0,
+      serviceChargePercent: 0,
       serviceChargeAmount: 0,
       coverCharge: 0,
       tablePayments: [],
