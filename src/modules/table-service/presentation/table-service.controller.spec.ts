@@ -1730,4 +1730,87 @@ describe('TableServiceController', () => {
       expect(floor.comandasEnabled).toBe(false);
     });
   });
+
+  describe('specs/0386 — limite de consumo por comanda', () => {
+    const restaurant = { id: 'r-1', stockControlEnabled: false, selfServicePaymentFlow: 'table', selfServiceComandaSpendingLimit: 80 };
+    const soda = { id: 'p-soda', restaurantId: 'r-1', name: 'Refrigerante', price: 6, isAvailable: true, additionalGroups: [] };
+    const plate = { id: 'kg-1', restaurantId: 'r-1', name: 'Refeição por quilo', price: 90, isAvailable: true, additionalGroups: [], soldByWeight: true };
+    const comanda = (overrides: Record<string, unknown> = {}) => ({
+      id: 'o-c12', restaurantId: 'r-1', orderType: 'table', tableName: 'Comanda 12', comandaNumber: 12, status: 'confirmado', orderNumber: 9,
+      items: [], subtotal: 0, deliveryFee: 0, discount: 0, total: 0, serviceChargePercent: 0, serviceChargeAmount: 0, coverCharge: 0, tablePayments: [],
+      ...overrides,
+    });
+    const existing = (total: number) => ({ id: 'i-0', productId: 'p-x', productName: 'Anterior', quantity: 1, unitPrice: total });
+    function launch(order: ReturnType<typeof comanda>, product: object, body: Record<string, unknown>, restaurantOverride: object = restaurant) {
+      const ctx = setup({
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(restaurantOverride) },
+        orderRepository: {
+          findById: jest.fn().mockResolvedValue(order),
+          updateTableOrder: jest.fn().mockImplementation(async (_id, _restaurantId, patch) => ({ ...order, ...patch })),
+        },
+        productRepository: { findById: jest.fn().mockResolvedValue(product) },
+      });
+      const run = runOperatorChain(
+        ctx.routes['POST /restaurants/me/table-orders/:id/items'],
+        { restaurantId: 'r-1', params: { id: 'o-c12' }, body: { selections: [], operationId: 'op-1', ...body } },
+        { json: jest.fn(), send: jest.fn() },
+      );
+      return { ...ctx, run };
+    }
+
+    it('AC-2: R$ 78 + refrigerante de R$ 6 passa de R$ 80 → 409 com a mensagem; sem limite entra', async () => {
+      const order = comanda({ items: [existing(78)], subtotal: 78, total: 78 });
+      await expect(launch(order, soda, { productId: 'p-soda', quantity: 1 }).run)
+        .rejects.toThrow('A comanda 12 chegou ao limite de consumo (R$ 80,00). Receba uma parte no caixa para lançar mais.');
+
+      const noLimit = launch(order, soda, { productId: 'p-soda', quantity: 1 }, { ...restaurant, selfServiceComandaSpendingLimit: undefined });
+      await noLimit.run;
+      expect(noLimit.orderRepository.updateTableOrder).toHaveBeenCalled();
+    });
+
+    it('AC-2: limite só vale com a comanda ligada ("paga na saída")', async () => {
+      const order = comanda({ items: [existing(78)], subtotal: 78, total: 78 });
+      const counter = launch(order, soda, { productId: 'p-soda', quantity: 1 }, { ...restaurant, selfServicePaymentFlow: 'counter' });
+      await counter.run;
+      expect(counter.orderRepository.updateTableOrder).toHaveBeenCalled();
+    });
+
+    it('AC-3 (D1): o prato pesado entra mesmo passando do limite; depois o refrigerante é recusado', async () => {
+      const order = comanda({ items: [existing(10)], subtotal: 10, total: 10 });
+      const weighed = launch(order, plate, { productId: 'kg-1', quantity: 1, weighedKg: 1, weightSource: 'scale' });
+      await weighed.run;
+      expect(weighed.orderRepository.updateTableOrder).toHaveBeenCalledWith('o-c12', 'r-1', expect.objectContaining({ total: 100 }));
+
+      const atLimit = comanda({ items: [existing(100)], subtotal: 100, total: 100 });
+      await expect(launch(atLimit, soda, { productId: 'p-soda', quantity: 1 }).run).rejects.toThrow('A comanda 12 chegou ao limite');
+    });
+
+    it('AC-4: pagamento parcial que deixa o saldo abaixo do limite libera a comanda', async () => {
+      const order = comanda({ items: [existing(100)], subtotal: 100, total: 100, tablePayments: [{ id: 'pay-1', amount: 50, method: 'pix' }] });
+      const released = launch(order, soda, { productId: 'p-soda', quantity: 1 });
+      await released.run;
+      expect(released.orderRepository.updateTableOrder).toHaveBeenCalled();
+    });
+
+    it('REQ-2: aumentar a quantidade também respeita o limite', async () => {
+      const item = { id: 'i-1', productId: 'p-soda', productName: 'Refrigerante', quantity: 13, unitPrice: 6 };
+      const order = comanda({ items: [item], subtotal: 78, total: 78 });
+      const { routes } = setup({
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(restaurant) },
+        orderRepository: { findById: jest.fn().mockResolvedValue(order) },
+      });
+      await expect(runOperatorChain(
+        routes['PATCH /restaurants/me/table-orders/:id/items/:itemId/quantity'],
+        { restaurantId: 'r-1', params: { id: 'o-c12', itemId: 'i-1' }, body: { quantity: 14, operationId: 'q-1' } },
+        { json: jest.fn(), send: jest.fn() },
+      )).rejects.toThrow('A comanda 12 chegou ao limite');
+    });
+
+    it('REQ-5: o mapa devolve o limite da comanda', async () => {
+      const { routes } = setup({ restaurantRepository: { findById: jest.fn().mockResolvedValue(restaurant) } });
+      const json = jest.fn();
+      await runOperatorChain(routes['GET /restaurants/me/table-service/map'], { restaurantId: 'r-1' }, { json, send: jest.fn() });
+      expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ comandaSpendingLimit: 80 }));
+    });
+  });
 });

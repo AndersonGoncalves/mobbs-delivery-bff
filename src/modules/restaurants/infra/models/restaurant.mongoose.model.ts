@@ -226,6 +226,8 @@ const restaurantSchema = new Schema(
     scaleLabelProductCodeDigits: { type: Number, enum: [4, 5], required: true, default: 4 },
     selfServiceComandaMin: { type: Number, min: 1, required: true, default: 1 },
     selfServiceComandaMax: { type: Number, min: 1, required: true, default: 999 },
+    // specs/0386 REQ-1 — sem valor (ou null) = sem limite.
+    selfServiceComandaSpendingLimit: { type: Number },
     // specs/0139-impressao-automatica-bridge REQ-5/REQ-6 — default desligado preserva o
     // comportamento atual (sem bridge nenhum) de todo restaurante já existente.
     autoPrintEnabled: { type: Boolean, required: true, default: false },

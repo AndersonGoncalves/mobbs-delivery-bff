@@ -42,6 +42,18 @@ function isComandasOnly(restaurant: { selfServicePaymentFlow?: string; selfServi
   return restaurant?.selfServicePaymentFlow === 'table' && (restaurant.selfServiceTableMode ?? 'comandas-only') === 'comandas-only';
 }
 
+/** specs/0386 REQ-1 — limite de consumo da comanda (só com a comanda ligada); `undefined` = sem limite. */
+function comandaSpendingLimit(order: Pick<IOrder, 'comandaNumber'>, restaurant: { selfServicePaymentFlow?: string; selfServiceComandaSpendingLimit?: number } | null | undefined) {
+  if (order.comandaNumber === undefined || order.comandaNumber === null) return undefined;
+  if (restaurant?.selfServicePaymentFlow !== 'table') return undefined;
+  return restaurant.selfServiceComandaSpendingLimit || undefined;
+}
+
+function comandaLimitMessage(comandaNumber: number, limit: number) {
+  const value = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(limit).replace(/\u00a0/g, ' ');
+  return `A comanda ${comandaNumber} chegou ao limite de consumo (${value}). Receba uma parte no caixa para lançar mais.`;
+}
+
 export class OverpaymentRequiresConfirmationError extends Error {
   constructor(
     public readonly alreadyPaid: number,
@@ -156,6 +168,8 @@ export class TableOrderService {
         .map((operator) => ({ id: operator.id, restaurantId: operator.restaurantId, name: operator.name || operator.email, isActive: operator.isActive })),
       decorations: layout.decorations,
       spendingLimit: layout.spendingLimit,
+      // specs/0386 REQ-5 — a tela destaca a comanda que chegou ao limite.
+      comandaSpendingLimit: restaurant?.selfServicePaymentFlow === 'table' ? restaurant.selfServiceComandaSpendingLimit || undefined : undefined,
       counterPositions: layout.counterPositions ?? {},
       liveMusicDays: layout.liveMusicDays,
       currentWaiterId: actor?.role === 'garcom' && operators.some((operator) => operator.id === actor.operatorId && operator.role === 'garcom' && operator.isActive)
@@ -316,6 +330,12 @@ export class TableOrderService {
     if (alreadyAdded) return order;
 
     const layout = order.tableId ? await this.layoutRepository.getByRestaurant(restaurantId) : null;
+    const restaurant = await this.restaurantRepository.findById(restaurantId);
+    // specs/0386 REQ-2/REQ-3 — comanda no limite não aceita item; o prato pesado (D1) sempre entra.
+    const comandaLimit = input.weighedKg === undefined ? comandaSpendingLimit(order, restaurant) : undefined;
+    if (comandaLimit && this.balanceDue(order) >= comandaLimit) {
+      throw new ConflictError(comandaLimitMessage(order.comandaNumber!, comandaLimit));
+    }
     if (order.tableId) {
       const currentBalance = this.balanceDue(order);
       if (layout.spendingLimit && currentBalance >= layout.spendingLimit) {
@@ -350,7 +370,9 @@ export class TableOrderService {
     if (layout?.spendingLimit && totals.total - paid > layout.spendingLimit) {
       throw new ConflictError('Este item ultrapassaria o limite de consumo configurado. Registre um pagamento parcial antes de continuar.');
     }
-    const restaurant = await this.restaurantRepository.findById(restaurantId);
+    if (comandaLimit && !item.soldByWeight && totals.total - paid > comandaLimit) {
+      throw new ConflictError(comandaLimitMessage(order.comandaNumber!, comandaLimit));
+    }
     const [reservedItem] = await this.stockReservationService.reserveOrderItems(
       restaurantId,
       [item],
@@ -387,11 +409,17 @@ export class TableOrderService {
         throw new ConflictError('Este item ultrapassaria o limite de consumo configurado. Registre um pagamento parcial antes de continuar.');
       }
     }
+    const restaurant = await this.restaurantRepository.findById(restaurantId);
+    // specs/0386 REQ-2 — aumentar a quantidade numa comanda também respeita o limite dela.
+    const comandaLimit = quantity > currentItem.quantity ? comandaSpendingLimit(order, restaurant) : undefined;
+    if (comandaLimit) {
+      const paidSoFar = (order.tablePayments ?? []).reduce((sum, payment) => sum + payment.amount, 0);
+      if (totals.total - paidSoFar > comandaLimit) throw new ConflictError(comandaLimitMessage(order.comandaNumber!, comandaLimit));
+    }
     // specs/0214-estorno-sobrepagamento-mesa REQ-1/REQ-2 — reduzir quantidade (ou remover,
     // quantity 0) pode deixar o pedido sobre-pago; lançado ANTES de mexer em estoque/persistência,
     // pra nunca aplicar a mudança sem confirmação quando há excedente.
     const excess = this.assertNoUnhandledOverpayment(order, totals.total, confirmed);
-    const restaurant = await this.restaurantRepository.findById(restaurantId);
     const reservations = delta < 0 || restaurant?.stockControlEnabled
       ? await this.stockReservationService.resizeItemReservations(restaurantId, order.id, currentItem, delta, operationId, order.orderNumber)
       : currentItem.stockReservations ?? [];

@@ -176,6 +176,8 @@ export const restaurantProfileSchema = z
     // specs/0379 REQ-28/D9 — faixa das comandas (a conferência min ≤ max fica no refine do schema).
     selfServiceComandaMin: z.number().int().min(1).max(99999).optional(),
     selfServiceComandaMax: z.number().int().min(1).max(99999).optional(),
+    // specs/0386 REQ-1 — limite de consumo por comanda; `null` remove o limite.
+    selfServiceComandaSpendingLimit: z.number().positive().max(1_000_000).nullable().optional(),
     // specs/0139-impressao-automatica-bridge REQ-5 — a chave de API (`autoPrintApiKey`) não entra
     // aqui de propósito, só é gerada/trocada pela rota dedicada de regenerar.
     autoPrintEnabled: z.boolean(),

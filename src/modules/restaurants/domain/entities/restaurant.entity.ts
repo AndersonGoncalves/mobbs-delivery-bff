@@ -431,6 +431,8 @@ export interface IRestaurant {
   /** specs/0379 REQ-28/D9 — faixa dos cartões de comanda (etapa 2); número fora dela é recusado. Padrão 1 a 999. */
   selfServiceComandaMin: number;
   selfServiceComandaMax: number;
+  /** specs/0386 REQ-1 — limite de consumo por comanda (R$); ausente = sem limite. Separado do limite da mesa. */
+  selfServiceComandaSpendingLimit?: number;
   /** specs/0139-impressao-automatica-bridge REQ-5/REQ-6 — configuração do bridge local
    * (`mobbs-delivery-print`): liga/desliga, intervalo de consulta (segundos, 5-120, default 10) e
    * a chave de API que o bridge usa pra se autenticar (gerada sob demanda, nunca em branco depois

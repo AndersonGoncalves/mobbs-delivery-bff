@@ -67,6 +67,7 @@ export const RESTAURANT_AUDIT_FIELDS: Record<string, AuditFieldSpec> = {
   scaleLabelProductCodeDigits: 'Dígitos do código na etiqueta',
   selfServiceComandaMin: 'Comandas a partir do número',
   selfServiceComandaMax: 'Comandas até o número',
+  selfServiceComandaSpendingLimit: 'Limite de consumo por comanda',
   autoPrintEnabled: 'Impressão automática',
   autoPrintIntervalSeconds: 'Impressão automática: intervalo (s)',
   autoPrintMaxAgeMinutes: 'Impressão automática: idade máxima (min)',

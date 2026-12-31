@@ -143,6 +143,8 @@ interface RestaurantLeanDocument {
   scaleLabelProductCodeDigits?: number;
   selfServiceComandaMin?: number;
   selfServiceComandaMax?: number;
+  // specs/0386 — `null` depois de "Remover limite"; normalizado pra `undefined` em `toEntity`.
+  selfServiceComandaSpendingLimit?: number | null;
   autoPrintEnabled?: boolean;
   autoPrintIntervalSeconds?: number;
   autoPrintMaxAgeMinutes?: number;
@@ -311,6 +313,7 @@ function toEntity(doc: RestaurantLeanDocument): IRestaurant {
     scaleLabelProductCodeDigits: doc.scaleLabelProductCodeDigits === 5 ? 5 : 4,
     selfServiceComandaMin: doc.selfServiceComandaMin ?? 1,
     selfServiceComandaMax: doc.selfServiceComandaMax ?? 999,
+    selfServiceComandaSpendingLimit: doc.selfServiceComandaSpendingLimit ?? undefined,
     autoPrintEnabled: doc.autoPrintEnabled ?? false,
     autoPrintIntervalSeconds: doc.autoPrintIntervalSeconds ?? 10,
     autoPrintMaxAgeMinutes: doc.autoPrintMaxAgeMinutes ?? 5,
