@@ -5,6 +5,7 @@ import {
   ICashRegisterSession,
 } from '../../domain/entities/cash-register.entity';
 import {
+  AUTOMATIC_CASH_OPERATOR_NAME,
   CloseCashRegisterResult,
   ICashRegisterRepository,
   NewCashMovementInput,
@@ -48,6 +49,8 @@ interface MovementLeanDocument {
   orderId?: string;
   paymentMethod?: string;
   paymentId?: string;
+  operatorId?: string;
+  operatorName?: string;
   createdAt: Date;
 }
 
@@ -85,6 +88,8 @@ function toMovementEntity(doc: MovementLeanDocument): ICashMovementEntry {
     orderId: doc.orderId,
     paymentMethod: doc.paymentMethod,
     paymentId: doc.paymentId,
+    ...(doc.operatorName ? { operatorName: doc.operatorName } : {}),
+    ...(doc.operatorId ? { operatorId: doc.operatorId } : {}),
     createdAt: doc.createdAt.toISOString(),
   };
 }
@@ -240,6 +245,9 @@ export class CashRegisterMongooseRepository implements ICashRegisterRepository {
         orderId: input.orderId,
         paymentMethod: input.paymentMethod,
         paymentId: input.paymentId,
+        // specs/0387 REQ-1/REQ-3 — sem usuário informado = "Automático".
+        operatorId: input.operator?.id,
+        operatorName: input.operator?.name || AUTOMATIC_CASH_OPERATOR_NAME,
         // QA B17 — reconstrução grava o horário da venda (o `timestamps` do Mongoose só preenche quando ausente).
         ...(input.createdAt ? { createdAt: input.createdAt } : {}),
       });

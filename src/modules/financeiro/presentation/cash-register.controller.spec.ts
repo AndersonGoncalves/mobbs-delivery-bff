@@ -8,7 +8,7 @@ import { CashClosingSummary, ICashRegisterService } from '../domain/services/i-c
 import { IOrderRepository } from '../../orders/domain/repositories/order.repository.interface';
 import { CashRegisterController } from './cash-register.controller';
 
-type FakeRequest = Partial<Pick<Request, 'params' | 'body' | 'query'>> & { restaurantId?: string; user?: { uid: string }; operatorRole?: string; operatorId?: string };
+type FakeRequest = Partial<Pick<Request, 'params' | 'body' | 'query'>> & { restaurantId?: string; user?: { uid: string }; operatorRole?: string; operatorId?: string; operatorName?: string; operatorEmail?: string };
 type FakeResponse = Pick<Response, 'json'>;
 type RouteHandler = (req: FakeRequest, res: FakeResponse) => Promise<void>;
 
@@ -681,6 +681,18 @@ describe('CashRegisterController', () => {
 
     expect(cashRegisterRepository.addMovement).toHaveBeenCalledWith('cr-1', { type: 'saida', amount: 30, description: 'Sangria' });
     expect(json).toHaveBeenCalledWith(201, expect.objectContaining({ id: 'mv-1' }));
+  });
+
+  it('specs/0387 AC-1: a sangria grava quem lançou (id e nome)', async () => {
+    const { cashRegisterRepository, routes } = setup();
+
+    await runOperatorChain(
+      routes['POST /restaurants/me/cash-register/:id/movements'],
+      { restaurantId: 'r-1', operatorId: 'op-ana', operatorName: 'Ana', operatorEmail: 'ana@exemplo.com', params: { id: 'cr-1' }, body: { type: 'saida', amount: 50, description: 'Sangria' } },
+      { json: jest.fn() },
+    );
+
+    expect(cashRegisterRepository.addMovement).toHaveBeenCalledWith('cr-1', expect.objectContaining({ amount: 50, operator: { id: 'op-ana', name: 'Ana' } }));
   });
 
   it('POST .../:id/movements rejeita lançamento numa sessão já fechada', async () => {

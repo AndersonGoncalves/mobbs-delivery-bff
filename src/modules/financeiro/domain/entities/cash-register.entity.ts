@@ -62,5 +62,9 @@ export interface ICashMovementEntry {
   paymentMethod?: string;
   /** Id do `tablePayment` quando a entrada veio de um pagamento de mesa/balcão. */
   paymentId?: string;
+  /** specs/0387 REQ-1/REQ-3 — quem fez o movimento: id e nome no momento (o nome não muda se o usuário for renomeado
+   * ou excluído). Sem pessoa por trás: só `operatorName: 'Automático'`. Movimento antigo (antes da 0387): ausentes. */
+  operatorId?: string;
+  operatorName?: string;
   createdAt: string;
 }

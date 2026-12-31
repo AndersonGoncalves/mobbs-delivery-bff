@@ -1,5 +1,14 @@
 import { CashMovementType, ICashMovementEntry, ICashRegisterSession } from '../entities/cash-register.entity';
 
+/** specs/0387 REQ-1 — usuário do movimento: `id` do operador e o nome (ou e-mail) no momento. */
+export interface CashMovementOperator {
+  id?: string;
+  name: string;
+}
+
+/** specs/0387 REQ-3 — movimento sem pessoa por trás (banco, marketplace, abertura/fechamento automático). */
+export const AUTOMATIC_CASH_OPERATOR_NAME = 'Automático';
+
 export interface NewCashMovementInput {
   type: CashMovementType;
   amount: number;
@@ -8,6 +17,8 @@ export interface NewCashMovementInput {
   orderId?: string;
   paymentMethod?: string;
   paymentId?: string;
+  /** specs/0387 REQ-1 — quem fez o movimento; ausente = "Automático" (ver `CashMovementOperator`). */
+  operator?: CashMovementOperator;
   /** QA B17 (04/12/2026) — só a reconstrução (`syncOpenSession`): o horário em que a venda aconteceu, não o de agora. */
   createdAt?: Date;
 }

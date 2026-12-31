@@ -74,6 +74,8 @@ import { isValidCellphone } from '../../../shared/utils/is-valid-cellphone';
 import { normalizePhoneNumber } from '../../../shared/utils/normalize-phone-number';
 import { acceptIFoodDisputeSchema, assignOrderMotoboySchema, cancelOrderWithReasonSchema, createOrderSchema, rejectIFoodDisputeSchema, salesSummaryQuerySchema, updateOrderStatusSchema } from './orders.schemas';
 import { customerForOrderView } from '../../customers/domain/customer-restaurant-link';
+import { cashMovementOperatorFrom } from '../../financeiro/domain/cash-movement-operator';
+import type { CashMovementOperator } from '../../financeiro/domain/repositories/cash-register.repository.interface';
 
 /** specs/0241 — rótulos para o registro de atividades. */
 const ORDER_STATUS_LABELS: Record<string, string> = {
@@ -809,7 +811,7 @@ export class OrdersController extends BaseRouter {
           await this.tryMarkReadyViaRappi(updated);
         }
 
-        await this.handleStatusChangeSideEffects(updated, status);
+        await this.handleStatusChangeSideEffects(updated, status, cashMovementOperatorFrom(req));
 
         res.json(200, updated);
       },
@@ -944,7 +946,7 @@ export class OrdersController extends BaseRouter {
         // caixa (ledger interno, diferente do estorno de dinheiro real acima) se o pedido Pix já
         // tinha passado por "confirmado" antes de ser cancelado.
         // specs/0226 T023 — estorno que falhou: o dinheiro ainda não saiu; a saída entra no "Já devolvi".
-        if (!(await this.isRefundPending(order.id))) await this.tryReverseAutomaticCashEntry(order);
+        if (!(await this.isRefundPending(order.id))) await this.tryReverseAutomaticCashEntry(order, cashMovementOperatorFrom(req));
         await this.refundCashbackIfUsed(order);
         // specs/0090-integracao-ifood REQ-6 — cancelar na retaguarda um pedido de origem iFood
         // também solicita o cancelamento na API deles.
@@ -1001,7 +1003,7 @@ export class OrdersController extends BaseRouter {
         }
         // specs/0226 T023 — só houve entrada no caixa se o pedido passou por "confirmado". Antes de marcar como
         // estornado: se o lançamento falhar, o aviso continua e o operador clica de novo (não duplica).
-        if (order.statusHistory.some((history) => history.status === 'confirmado')) await this.reverseAutomaticCashEntry(order);
+        if (order.statusHistory.some((history) => history.status === 'confirmado')) await this.reverseAutomaticCashEntry(order, cashMovementOperatorFrom(req));
         const updatedPayment = await this.paymentRepository.markAsRefunded(order.id);
         recordAudit(req, {
           area: 'pedidos',
@@ -1256,7 +1258,7 @@ export class OrdersController extends BaseRouter {
    * poder ser reusado por `markDeliveredViaExternalCourier` (specs/0121-integracao-uber-entregas
    * REQ-6), sem duplicar a lógica quando uma entrega via Uber Direct é marcada como concluída.
    */
-  private async handleStatusChangeSideEffects(updated: IOrder, status: OrderStatus): Promise<void> {
+  private async handleStatusChangeSideEffects(updated: IOrder, status: OrderStatus, cashOperator?: CashMovementOperator): Promise<void> {
     // specs/0013-notificacoes-whatsapp REQ-2/REQ-4 — mesma lógica fire-and-forget do REQ-1.
     void this.whatsAppNotificationService.sendOrderStatusUpdate(updated).catch((error) => {
       console.error(`[whatsapp] erro inesperado enviando atualização de status do pedido ${updated.id}:`, error);
@@ -1280,10 +1282,10 @@ export class OrdersController extends BaseRouter {
     // continuam lançando só na entrega, como sempre, já que só existem fisicamente ali.
     // specs/0234 — o cartão online do app (Mercado Pago) também já está pago na confirmação.
     if (status === 'entregue' && updated.orderType !== 'table' && !isPaidBeforeDelivery(updated)) {
-      await this.recordDeliverySaleInCashRegister(updated);
+      await this.recordDeliverySaleInCashRegister(updated, cashOperator);
     }
     if (status === 'confirmado' && updated.orderType !== 'table' && isPaidBeforeDelivery(updated)) {
-      await this.recordDeliverySaleInCashRegister(updated);
+      await this.recordDeliverySaleInCashRegister(updated, cashOperator);
     }
     // specs/0131-cashback-app REQ-2 / specs/0132-programa-fidelidade-app REQ-2/REQ-3 — mesmo
     // corte de `orderType !== 'table'` e mesmo try/catch não-bloqueante do caixa automático
@@ -1374,7 +1376,7 @@ export class OrdersController extends BaseRouter {
    * formas). Sem sessão aberta o serviço não grava nada. Protegido por try/catch: falha na
    * contabilização nunca reverte o status, que já avançou.
    */
-  private async recordDeliverySaleInCashRegister(order: IOrder): Promise<void> {
+  private async recordDeliverySaleInCashRegister(order: IOrder, operator?: CashMovementOperator): Promise<void> {
     try {
       await this.cashRegisterService.addAutomaticEntry({
         restaurantId: order.restaurantId,
@@ -1383,6 +1385,8 @@ export class OrdersController extends BaseRouter {
         amount: order.total,
         paymentMethod: order.paymentMethod,
         source: order.source,
+        // specs/0387 REQ-2/REQ-3 — quem moveu o pedido no quadro; sem pessoa (marketplace, entregador externo) = "Automático".
+        operator,
       });
     } catch (error) {
       console.error(`[financeiro] erro inesperado lançando movimento automático de caixa do pedido ${order.id}:`, error);
@@ -1397,16 +1401,16 @@ export class OrdersController extends BaseRouter {
    * estornar. Protegido por try/catch: falha no estorno nunca desfaz o cancelamento, que já
    * aconteceu.
    */
-  private async tryReverseAutomaticCashEntry(order: IOrder): Promise<void> {
+  private async tryReverseAutomaticCashEntry(order: IOrder, operator?: CashMovementOperator): Promise<void> {
     if (order.status === 'aguardandoConfirmacao') return;
     try {
-      await this.reverseAutomaticCashEntry(order);
+      await this.reverseAutomaticCashEntry(order, operator);
     } catch (error) {
       console.error(`[financeiro] erro inesperado estornando movimento automático de caixa do pedido ${order.id}:`, error);
     }
   }
 
-  private async reverseAutomaticCashEntry(order: IOrder): Promise<void> {
+  private async reverseAutomaticCashEntry(order: IOrder, operator?: CashMovementOperator): Promise<void> {
     // specs/0234 — também o cartão online do app (Mercado Pago), que lança em "confirmado".
     if (order.orderType === 'table' || !isPaidBeforeDelivery(order)) return;
     await this.cashRegisterService.addAutomaticReversalEntry({
@@ -1416,6 +1420,7 @@ export class OrdersController extends BaseRouter {
       amount: order.total,
       paymentMethod: order.paymentMethod,
       source: order.source,
+      operator,
     });
   }
 

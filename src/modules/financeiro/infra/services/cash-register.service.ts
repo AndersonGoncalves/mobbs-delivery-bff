@@ -160,6 +160,7 @@ export class CashRegisterService implements ICashRegisterService {
       description: `${SALE_REVERSAL_PREFIX}${input.orderNumber} (${methodLabel})`,
       orderId: input.orderId,
       paymentMethod: input.paymentMethod,
+      operator: input.operator,
     });
   }
 
@@ -210,6 +211,7 @@ export class CashRegisterService implements ICashRegisterService {
       description: `Troco a devolver - Mesa/balcão #${input.orderNumber} (${methodLabel})`,
       orderId: input.orderId,
       paymentMethod: input.paymentMethod,
+      operator: input.operator,
       paymentId: input.paymentId,
     });
   }
@@ -257,6 +259,7 @@ export class CashRegisterService implements ICashRegisterService {
         : `Venda #${input.orderNumber} (${methodLabel})`,
       orderId: input.orderId,
       paymentMethod: input.paymentMethod,
+      operator: input.operator,
       paymentId: input.paymentId,
       createdAt: occurredAt,
     });

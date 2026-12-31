@@ -20,6 +20,7 @@ type FakeRequest = Partial<Pick<Request, 'params' | 'body' | 'query'>> & {
   restaurantId?: string;
   operatorRole?: Request['operatorRole'];
   operatorId?: string;
+  operatorName?: string;
   user?: { uid: string };
 };
 type FakeResponse = Pick<Response, 'json' | 'send'>;
@@ -1706,6 +1707,26 @@ describe('TableServiceController', () => {
       );
 
       expect(cashRegisterService!.addAutomaticEntry).toHaveBeenCalledWith(expect.objectContaining({ orderId: 'o-c23', orderNumber: 7, comandaNumber: 23, comandaTable: '5', amount: 27.07 }));
+    });
+
+    it('specs/0387 AC-1: fechar a conta da comanda grava quem recebeu no caixa', async () => {
+      const order = comandaOrder({ subtotal: 27.07, total: 27.07 });
+      const { cashRegisterService, routes } = setup({
+        cashRegisterService: {},
+        orderRepository: {
+          findById: jest.fn().mockResolvedValue(order),
+          closeTableOrder: jest.fn().mockImplementation(async (_id, _restaurantId, payload) => ({ ...order, ...payload, status: 'entregue' })),
+        },
+        tableRepository: { releaseComanda: jest.fn().mockResolvedValue(undefined) },
+      });
+
+      await runOperatorChain(
+        routes['POST /restaurants/me/table-orders/:id/close'],
+        { restaurantId: 'r-1', operatorId: 'op-bruno', operatorName: 'Bruno', user: { uid: 'op-bruno' }, params: { id: 'o-c23' }, body: { payments: [{ method: 'cash', amount: 27.07 }], clientRequestId: 'c-3' } },
+        { json: jest.fn(), send: jest.fn() },
+      );
+
+      expect(cashRegisterService!.addAutomaticEntry).toHaveBeenCalledWith(expect.objectContaining({ orderId: 'o-c23', operator: { id: 'op-bruno', name: 'Bruno' } }));
     });
 
     it('AC-21/REQ-30/REQ-31: mesa opcional da comanda; comanda fica fora do mapa de mesas e do balcão', async () => {

@@ -290,6 +290,16 @@ describe('AccountsPayableController', () => {
     expect(cashRegisterRepository.addMovement).toHaveBeenCalledWith('cr-1', expect.objectContaining({ paymentMethod: 'pix' }));
   });
 
+  it('specs/0387 AC-1: a baixa da conta a pagar grava quem pagou no movimento do caixa', async () => {
+    const { cashRegisterRepository, routes } = setup();
+    await runOperatorChain(
+      routes['PATCH /restaurants/me/accounts-payable/:id/pay'],
+      { restaurantId: 'r-1', operatorId: 'op-bruno', operatorName: 'Bruno', params: { id: 'ap-1' }, body: { paidValue: 1500 } },
+      { json: jest.fn() },
+    );
+    expect(cashRegisterRepository.addMovement).toHaveBeenCalledWith('cr-1', expect.objectContaining({ type: 'saida', operator: { id: 'op-bruno', name: 'Bruno' } }));
+  });
+
   it('AC-2: PATCH .../pay com affectsCashRegister: false não lança nada no caixa', async () => {
     const { cashRegisterRepository, routes } = setup();
     const json = jest.fn();

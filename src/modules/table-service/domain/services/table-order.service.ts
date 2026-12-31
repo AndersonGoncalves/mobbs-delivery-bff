@@ -17,6 +17,7 @@ import { ICashRegisterService } from '../../../financeiro/domain/services/i-cash
 import { FiscalEmissionService } from '../../../fiscal-integration/domain/services/fiscal-emission.service';
 import { OperatorRole } from '../../../restaurant-operators/domain/entities/restaurant-operator.entity';
 import type { PendingMercadoPagoPixCanceller } from '../../../orders/domain/services/pending-mercado-pago-pix-canceller';
+import type { CashMovementOperator } from '../../../financeiro/domain/repositories/cash-register.repository.interface';
 
 type SelectionInput = { groupName: string; optionName: string; nestedSelections?: SelectionInput[] };
 type Adjustment = NonNullable<IOrder['tableAdjustment']>;
@@ -391,7 +392,7 @@ export class TableOrderService {
     return updated;
   }
 
-  async setItemQuantity(restaurantId: string, orderId: string, itemId: string, quantity: number, operationId: string, confirmed = false) {
+  async setItemQuantity(restaurantId: string, orderId: string, itemId: string, quantity: number, operationId: string, confirmed = false, cashOperator?: CashMovementOperator) {
     const order = await this.findOpenOrder(restaurantId, orderId);
     const currentItem = order.items.find((item) => item.id === itemId);
     if (!currentItem) throw new NotFoundError('Item do pedido não encontrado');
@@ -436,7 +437,7 @@ export class TableOrderService {
       }
       throw new ConflictError('O pedido não está mais aberto');
     }
-    if (excess > 0) await this.tryRefundOverpayment(updated, excess);
+    if (excess > 0) await this.tryRefundOverpayment(updated, excess, cashOperator);
     return updated;
   }
 
@@ -465,7 +466,7 @@ export class TableOrderService {
     adjustment?: Adjustment | null;
     peopleCount?: number | null;
     confirmed?: boolean;
-  }) {
+  }, cashOperator?: CashMovementOperator) {
     const order = await this.findOpenOrder(restaurantId, orderId);
     const patch = {
       serviceChargePercent: input.serviceChargePercent ?? order.serviceChargePercent ?? 0,
@@ -479,11 +480,11 @@ export class TableOrderService {
     const excess = this.assertNoUnhandledOverpayment(order, totals.total, input.confirmed ?? false);
     const updated = await this.orderRepository.updateTableOrder(order.id, restaurantId, { ...patch, ...totals });
     if (!updated) throw new ConflictError('O pedido não está mais aberto');
-    if (excess > 0) await this.tryRefundOverpayment(updated, excess);
+    if (excess > 0) await this.tryRefundOverpayment(updated, excess, cashOperator);
     return updated;
   }
 
-  async addPartialPayment(restaurantId: string, orderId: string, method: IOrder['paymentMethod'], amount: number, operatorId: string) {
+  async addPartialPayment(restaurantId: string, orderId: string, method: IOrder['paymentMethod'], amount: number, operatorId: string, cashOperator?: CashMovementOperator) {
     const order = await this.findOpenOrder(restaurantId, orderId);
     const balance = this.balanceDue(order);
     if (amount >= balance) throw new BadRequestError('O pagamento parcial deve ser menor que o saldo em aberto');
@@ -492,7 +493,7 @@ export class TableOrderService {
       id: paymentId, method, amount, paidAt: new Date().toISOString(), paidBy: operatorId,
     });
     if (!updated) throw new ConflictError('O pedido não está mais aberto');
-    await this.recordTablePayment(updated, method, amount, paymentId, true);
+    await this.recordTablePayment(updated, method, amount, paymentId, true, cashOperator);
     return updated;
   }
 
@@ -512,6 +513,7 @@ export class TableOrderService {
     payments: { method: IOrder['paymentMethod']; amount: number }[],
     operatorId: string,
     clientRequestId: string,
+    cashOperator?: CashMovementOperator,
   ) {
     const order = await this.orderRepository.findById(orderId);
     if (!order || order.restaurantId !== restaurantId || order.orderType !== 'table') {
@@ -558,7 +560,7 @@ export class TableOrderService {
       throw new ConflictError('O pedido não está mais aberto');
     }
     for (const payment of tablePayments) {
-      await this.recordTablePayment(closed, payment.method, payment.amount, payment.id);
+      await this.recordTablePayment(closed, payment.method, payment.amount, payment.id, false, cashOperator);
     }
     if (order.tableId) await this.tableRepository.releaseFromOrder(order.tableId, restaurantId, order.id);
     // specs/0379 REQ-29 — comanda fechada: o número volta a ficar livre.
@@ -588,7 +590,7 @@ export class TableOrderService {
     return closed;
   }
 
-  private async recordTablePayment(order: IOrder, method: IOrder['paymentMethod'], amount: number, paymentId: string, isPartial = false) {
+  private async recordTablePayment(order: IOrder, method: IOrder['paymentMethod'], amount: number, paymentId: string, isPartial = false, operator?: CashMovementOperator) {
     if (!this.cashRegisterService || !(amount > 0)) return;
     try {
       await this.cashRegisterService.addAutomaticEntry({
@@ -599,6 +601,8 @@ export class TableOrderService {
         paymentMethod: method,
         paymentId,
         isPartialPayment: isPartial,
+        // specs/0387 REQ-2 — quem recebeu ("Fechar conta"/"Registrar parcial").
+        operator,
         ...(order.comandaNumber !== undefined && order.comandaNumber !== null ? { comandaNumber: order.comandaNumber, comandaTable: order.comandaTable } : {}),
       });
     } catch (error) {
@@ -623,7 +627,7 @@ export class TableOrderService {
   /** specs/0214-estorno-sobrepagamento-mesa REQ-2 — troco a devolver depois de uma edição
    * confirmada que deixou o pedido sobre-pago. Não-bloqueante: falha no lançamento contábil nunca
    * desfaz a edição, que já foi aplicada. */
-  private async tryRefundOverpayment(order: IOrder, excess: number) {
+  private async tryRefundOverpayment(order: IOrder, excess: number, operator?: CashMovementOperator) {
     if (!this.cashRegisterService) return;
     try {
       await this.cashRegisterService.addPartialRefundEntry({
@@ -632,6 +636,7 @@ export class TableOrderService {
         orderNumber: order.orderNumber,
         amount: excess,
         paymentMethod: order.paymentMethod,
+        operator,
       });
     } catch (error) {
       console.error(`[financeiro] erro inesperado estornando sobre-pagamento do pedido de mesa ${order.id}:`, error);
@@ -643,7 +648,7 @@ export class TableOrderService {
    * ainda aberto: libera reservas de estoque, libera a mesa, estorna cada pagamento já registrado
    * (um movimento por `tablePayment`, na mesma forma de pagamento recebida).
    */
-  async cancelOrder(restaurantId: string, orderId: string, reason: string, operatorId: string) {
+  async cancelOrder(restaurantId: string, orderId: string, reason: string, operatorId: string, cashOperator?: CashMovementOperator) {
     const order = await this.findOpenOrder(restaurantId, orderId);
     // specs/0361 REQ-14 — atômico: cancelar a mesma mesa duas vezes ao mesmo tempo não estorna duas vezes.
     const updated = await this.orderRepository.transitionStatus(order.id, order.status, 'cancelado', operatorId, reason);
@@ -654,7 +659,7 @@ export class TableOrderService {
     if (order.tableId) await this.tableRepository.releaseFromOrder(order.tableId, restaurantId, order.id);
     if (order.comandaNumber !== undefined) await this.tableRepository.releaseComanda(restaurantId, order.comandaNumber, order.id);
     for (const payment of order.tablePayments ?? []) {
-      await this.tryRefundTablePayment(order, payment.method, payment.amount, payment.id);
+      await this.tryRefundTablePayment(order, payment.method, payment.amount, payment.id, cashOperator);
     }
     // specs/0337 REQ-4/REQ-5 — balcão aguardando o Pix do Mercado Pago: cancela a cobrança (QR deixa de valer).
     if (this.pendingPixCanceller) await this.pendingPixCanceller.cancel(order);
@@ -664,7 +669,7 @@ export class TableOrderService {
   /** specs/0214-estorno-sobrepagamento-mesa REQ-8 — mesmo raciocínio não-bloqueante de
    * `tryRefundOverpayment`, um por pagamento já recebido (`tablePayments`), não o excedente
    * agregado (aqui o pedido inteiro foi cancelado, o valor certo a estornar é o que foi pago). */
-  private async tryRefundTablePayment(order: IOrder, method: IOrder['paymentMethod'], amount: number, paymentId: string) {
+  private async tryRefundTablePayment(order: IOrder, method: IOrder['paymentMethod'], amount: number, paymentId: string, operator?: CashMovementOperator) {
     if (!this.cashRegisterService || !(amount > 0)) return;
     try {
       await this.cashRegisterService.addPartialRefundEntry({
@@ -674,6 +679,7 @@ export class TableOrderService {
         amount,
         paymentMethod: method,
         paymentId,
+        operator,
       });
     } catch (error) {
       console.error(`[financeiro] erro inesperado estornando pagamento do pedido de mesa cancelado ${order.id}:`, error);

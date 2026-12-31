@@ -1,5 +1,6 @@
 import type { CashRegisterCloseBlockersResponse } from '../cash-register-close-blockers';
 import { ICashMovementEntry, ICashRegisterSession } from '../entities/cash-register.entity';
+import type { CashMovementOperator } from '../repositories/cash-register.repository.interface';
 
 /**
  * specs/0014-financeiro REQ-5 — entrada usada pelo módulo `orders` ao marcar um pedido como
@@ -37,6 +38,8 @@ export interface AutomaticCashEntryInput {
   /** specs/0276 REQ-3 — `Order.source` (só pra descrição): cartão online de plataforma vira
    * "99Food (online)"/"iFood (online)"/"Keeta (online)" em vez de "Cartão (online)". */
   source?: string;
+  /** specs/0387 REQ-2/REQ-3 — quem fez a ação que lançou no caixa; ausente = "Automático" (banco, marketplace). */
+  operator?: CashMovementOperator;
 }
 
 /**

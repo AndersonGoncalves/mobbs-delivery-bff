@@ -45,6 +45,7 @@ import {
   updateTableOrderItemQuantitySchema,
   updateTablePositionSchema,
 } from './table-service.schemas';
+import { cashMovementOperatorFrom } from '../../financeiro/domain/cash-movement-operator';
 
 type AsyncHandler = (req: Request, res: Response) => Promise<void>;
 
@@ -176,7 +177,7 @@ export class TableServiceController extends BaseRouter {
     application.patch('/restaurants/me/table-orders/:id/items/:itemId/quantity', ...authenticated, async (req: Request, res: Response) => {
       const { quantity, operationId, confirmed } = parseBody(updateTableOrderItemQuantitySchema, req.body);
       try {
-        res.json(200, await this.tableOrders.setItemQuantity(req.restaurantId!, req.params.id, req.params.itemId, quantity, operationId, confirmed));
+        res.json(200, await this.tableOrders.setItemQuantity(req.restaurantId!, req.params.id, req.params.itemId, quantity, operationId, confirmed, cashMovementOperatorFrom(req)));
       } catch (error) {
         if (error instanceof OverpaymentRequiresConfirmationError) {
           res.json(409, { requiresConfirmation: true, alreadyPaid: error.alreadyPaid, newTotal: error.newTotal, excess: error.excess });
@@ -193,7 +194,7 @@ export class TableServiceController extends BaseRouter {
     application.patch('/restaurants/me/table-orders/:id/adjustments', ...authenticated, async (req: Request, res: Response) => {
       const input = parseBody(tableOrderAdjustmentsSchema, req.body);
       try {
-        res.json(200, await this.tableOrders.updateAdjustments(req.restaurantId!, req.params.id, input));
+        res.json(200, await this.tableOrders.updateAdjustments(req.restaurantId!, req.params.id, input, cashMovementOperatorFrom(req)));
       } catch (error) {
         if (error instanceof OverpaymentRequiresConfirmationError) {
           res.json(409, { requiresConfirmation: true, alreadyPaid: error.alreadyPaid, newTotal: error.newTotal, excess: error.excess });
@@ -205,12 +206,12 @@ export class TableServiceController extends BaseRouter {
 
     application.post('/restaurants/me/table-orders/:id/payments', ...authenticated, async (req: Request, res: Response) => {
       const { method, amount } = parseBody(addTablePaymentSchema, req.body);
-      res.json(200, await this.tableOrders.addPartialPayment(req.restaurantId!, req.params.id, method, amount, req.user!.uid));
+      res.json(200, await this.tableOrders.addPartialPayment(req.restaurantId!, req.params.id, method, amount, req.user!.uid, cashMovementOperatorFrom(req)));
     });
 
     application.post('/restaurants/me/table-orders/:id/close', ...authenticated, async (req: Request, res: Response) => {
       const { payments, clientRequestId } = parseBody(closeTableOrderSchema, req.body);
-      res.json(200, await this.tableOrders.closeOrder(req.restaurantId!, req.params.id, payments, req.user!.uid, clientRequestId));
+      res.json(200, await this.tableOrders.closeOrder(req.restaurantId!, req.params.id, payments, req.user!.uid, clientRequestId, cashMovementOperatorFrom(req)));
     });
 
     application.post('/restaurants/me/table-orders/:id/transfer', ...authenticated, async (req: Request, res: Response) => {
@@ -229,7 +230,7 @@ export class TableServiceController extends BaseRouter {
     // financeiro/garçom pro resto do atendimento).
     application.patch('/restaurants/me/table-orders/:id/cancel', ...tableManagementAuthenticated, async (req: Request, res: Response) => {
       const { reason } = parseBody(cancelTableOrderSchema, req.body);
-      res.json(200, await this.tableOrders.cancelOrder(req.restaurantId!, req.params.id, reason, req.user!.uid));
+      res.json(200, await this.tableOrders.cancelOrder(req.restaurantId!, req.params.id, reason, req.user!.uid, cashMovementOperatorFrom(req)));
     });
 
     // specs/0249 S29 — define/troca o garçom de um pedido de mesa, inclusive já fechado (o aviso do repasse de garçom

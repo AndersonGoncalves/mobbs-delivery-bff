@@ -131,6 +131,22 @@ describe('CashRegisterService (specs/0014-financeiro REQ-5, specs/0118-controle-
       });
     });
 
+    // specs/0387 REQ-2/REQ-3 — quem fez a ação vai para o movimento; sem usuário o repositório grava "Automático".
+    it('specs/0387 AC-1/AC-2: venda, estorno e troco levam o usuário; sem usuário vai sem operator', async () => {
+      const { service, cashRegisterRepository } = setup();
+      const operator = { id: 'op-ana', name: 'Ana' };
+
+      await service.addAutomaticEntry({ restaurantId: 'r-1', orderId: 'o-1', orderNumber: 1, amount: 10, paymentMethod: 'cash', paymentId: 'pay-1', operator });
+      await service.addAutomaticReversalEntry({ restaurantId: 'r-1', orderId: 'o-2', orderNumber: 2, amount: 5, paymentMethod: 'pix', operator });
+      await service.addPartialRefundEntry({ restaurantId: 'r-1', orderId: 'o-3', orderNumber: 3, amount: 1, paymentMethod: 'cash', paymentId: 'pay-3', operator });
+      await service.addAutomaticEntry({ restaurantId: 'r-1', orderId: 'o-4', orderNumber: 4, amount: 20, paymentMethod: 'pix' });
+
+      expect(cashRegisterRepository.addMovement).toHaveBeenCalledWith('cr-1', expect.objectContaining({ orderId: 'o-1', operator }));
+      expect(cashRegisterRepository.addMovement).toHaveBeenCalledWith('cr-1', expect.objectContaining({ orderId: 'o-2', operator }));
+      expect(cashRegisterRepository.addMovement).toHaveBeenCalledWith('cr-1', expect.objectContaining({ orderId: 'o-3', operator }));
+      expect(cashRegisterRepository.addMovement).toHaveBeenCalledWith('cr-1', expect.objectContaining({ orderId: 'o-4', operator: undefined }));
+    });
+
     // QA B17 (specs/0118 REQ-15) — as 7 vendas de 04/12 apareceram todas às 08:44:34 (hora em que a tela foi aberta).
     it('QA B17: a reconstrução grava o horário do pagamento da mesa, da entrega e da confirmação, não o de agora', async () => {
       const { cashRegisterRepository, service } = setup({

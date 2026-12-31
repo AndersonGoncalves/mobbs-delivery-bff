@@ -13,6 +13,7 @@ import type { ISupplierRepository } from '../../suppliers/domain/repositories/su
 import { ICashRegisterRepository } from '../domain/repositories/cash-register.repository.interface';
 import { accountListQuerySchema, markAccountPayablePaidSchema, saveAccountPayableSchema } from './financeiro.schemas';
 import { AuditFieldSpec, diffFields, formatAuditValue, recordAudit } from '../../audit-log/domain/audit-recorder';
+import { cashMovementOperatorFrom } from '../domain/cash-movement-operator';
 
 /** specs/0241 — rótulos dos campos de um título a pagar no registro de atividades. */
 const ACCOUNT_PAYABLE_AUDIT_FIELDS: Record<string, AuditFieldSpec> = {
@@ -154,6 +155,7 @@ export class AccountsPayableController extends BaseRouter {
               amount: paidValue,
               description: `Pagamento: ${existingAccount.description}`,
               paymentMethod: paymentMethod ?? 'cash',
+              operator: cashMovementOperatorFrom(req),
             });
           }
         }

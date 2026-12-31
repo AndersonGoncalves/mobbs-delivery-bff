@@ -24,6 +24,7 @@ import {
   motoboyPayoutPeriodSchema,
   openCashRegisterSchema,
 } from './financeiro.schemas';
+import { cashMovementOperatorFrom } from '../domain/cash-movement-operator';
 
 type AsyncHandler = (req: Request, res: Response) => Promise<void>;
 
@@ -313,7 +314,7 @@ export class CashRegisterController extends BaseRouter {
         // um lançamento manual legítimo (ex. sangria) num caixa aberto a noite anterior, ainda não
         // fechado, só porque o relógio virou meia-noite. "Sessão está aberta" já é a checagem
         // certa — mesmo raciocínio de `addAutomaticEntry` (`cash-register.service.ts`).
-        const movement = await this.cashRegisterRepository.addMovement(session.id, payload);
+        const movement = await this.cashRegisterRepository.addMovement(session.id, { ...payload, operator: cashMovementOperatorFrom(req) });
         // specs/0241 REQ-1/AC-4 — lançamento manual (sangria/suprimento/despesa); os automáticos não passam aqui.
         const movementKind = payload.type === 'saida' ? 'saída (sangria/despesa)' : 'entrada (suprimento)';
         recordAudit(req, {

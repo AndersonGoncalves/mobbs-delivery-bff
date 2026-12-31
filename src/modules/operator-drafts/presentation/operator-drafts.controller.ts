@@ -62,6 +62,8 @@ import {
   quickCreateCustomerSchema,
   saveOperatorDraftSchema,
 } from './operator-drafts.schemas';
+import { cashMovementOperatorFrom } from '../../financeiro/domain/cash-movement-operator';
+import type { CashMovementOperator } from '../../financeiro/domain/repositories/cash-register.repository.interface';
 
 type AsyncHandler = (req: Request, res: Response) => Promise<void>;
 
@@ -193,7 +195,7 @@ export class OperatorDraftsController extends BaseRouter {
         && (order.source === 'operador-web' || order.source === 'operador-extensao')
         && order.status !== 'entregue' && order.status !== 'cancelado';
       if (!isOpenCounter || !this.tableOrderService) throw new NotFoundError('Venda de balcão aberta não encontrada');
-      res.json(200, await this.tableOrderService.cancelOrder(req.restaurantId!, order!.id, 'Cliente desistiu do Pix no balcão', req.operatorId!));
+      res.json(200, await this.tableOrderService.cancelOrder(req.restaurantId!, order!.id, 'Cliente desistiu do Pix no balcão', req.operatorId!, cashMovementOperatorFrom(req)));
     });
 
     // REQ-14/REQ-15 — busca por telefone (normalizado, sem duplicar por formatação), escopada ao
@@ -521,16 +523,16 @@ export class OperatorDraftsController extends BaseRouter {
       let pix: Awaited<ReturnType<OperatorDraftsController['tryChargePix']>> | ReturnType<OperatorDraftsController['manualPix']>;
       if (counterAwaitsManualPix) {
         pix = this.manualPix(order, restaurant);
-        if (!pix) finalOrder = await this.closeCounterOrder(order, operatorId, payload.clientRequestId);
+        if (!pix) finalOrder = await this.closeCounterOrder(order, operatorId, payload.clientRequestId, cashMovementOperatorFrom(req));
       } else if (counterAwaitsPix) {
         pix = await this.tryChargePix(order, restaurant);
         if (!pix || 'error' in pix) {
           // `closeOrder` cancela o `Payment` pendente e a cobrança que tenha ficado no Mercado Pago (specs/0337 REQ-5).
-          finalOrder = await this.closeCounterOrder(order, operatorId, payload.clientRequestId);
+          finalOrder = await this.closeCounterOrder(order, operatorId, payload.clientRequestId, cashMovementOperatorFrom(req));
           pix = { error: true };
         }
       } else {
-        if (current.modality === 'counter') finalOrder = await this.closeCounterOrder(order, operatorId, payload.clientRequestId);
+        if (current.modality === 'counter') finalOrder = await this.closeCounterOrder(order, operatorId, payload.clientRequestId, cashMovementOperatorFrom(req));
         // specs/0337 REQ-8 — delivery/retirada sem Mercado Pago: QR da chave manual (confirma pelo "Pix recebido").
         pix = current.modality === 'counter' ? undefined : (await this.tryChargePix(order, restaurant)) ?? (order.paymentMethod === 'pix' && !(await this.canChargePix(restaurant)) ? this.manualPix(order, restaurant) : undefined);
       }
@@ -601,7 +603,7 @@ export class OperatorDraftsController extends BaseRouter {
     }
   }
 
-  private async closeCounterOrder(order: IOrder, operatorId: string, clientRequestId: string): Promise<IOrder> {
+  private async closeCounterOrder(order: IOrder, operatorId: string, clientRequestId: string, cashOperator?: CashMovementOperator): Promise<IOrder> {
     if (!this.tableOrderService) return order;
     try {
       return await this.tableOrderService.closeOrder(
@@ -610,6 +612,8 @@ export class OperatorDraftsController extends BaseRouter {
         [{ method: order.paymentMethod, amount: order.total }],
         operatorId,
         clientRequestId,
+        // specs/0387 REQ-2 — quem finalizou a venda no PDV.
+        cashOperator,
       );
     } catch (error) {
       console.error(`[operator-drafts] erro inesperado fechando automaticamente o pedido de balcão ${order.id}:`, error);
