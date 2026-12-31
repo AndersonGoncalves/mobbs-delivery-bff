@@ -137,6 +137,7 @@ interface RestaurantLeanDocument {
   kanbanShowClosedColumns?: boolean;
   kanbanAutoCollapseAwaiting?: boolean;
   selfServicePaymentFlow?: 'counter' | 'table';
+  selfServiceTableMode?: 'comandas-only' | 'tables-and-comandas';
   scaleType?: 'connected' | 'label';
   scaleLabelContent?: 'weight' | 'price';
   scaleLabelProductCodeDigits?: number;
@@ -303,6 +304,8 @@ function toEntity(doc: RestaurantLeanDocument): IRestaurant {
     kanbanAutoCollapseAwaiting: doc.kanbanAutoCollapseAwaiting ?? false,
     // specs/0379 — restaurante antigo sem os campos lê os padrões (paga no caixa, balança no computador).
     selfServicePaymentFlow: doc.selfServicePaymentFlow ?? 'counter',
+    // specs/0385 REQ-2 — padrão "Só comandas".
+    selfServiceTableMode: doc.selfServiceTableMode ?? 'comandas-only',
     scaleType: doc.scaleType ?? 'connected',
     scaleLabelContent: doc.scaleLabelContent ?? 'weight',
     scaleLabelProductCodeDigits: doc.scaleLabelProductCodeDigits === 5 ? 5 : 4,

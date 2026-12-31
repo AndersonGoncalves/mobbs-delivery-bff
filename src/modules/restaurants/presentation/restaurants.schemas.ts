@@ -168,6 +168,8 @@ export const restaurantProfileSchema = z
     kanbanAutoCollapseAwaiting: z.boolean(),
     // specs/0379 REQ-17/REQ-18/REQ-25 — opcionais: forms que não conhecem o self-service não mandam e fica como está.
     selfServicePaymentFlow: z.enum(['counter', 'table']).optional(),
+    // specs/0385 REQ-1 — atendimento nas mesas quando a loja usa comanda.
+    selfServiceTableMode: z.enum(['comandas-only', 'tables-and-comandas']).optional(),
     scaleType: z.enum(['connected', 'label']).optional(),
     scaleLabelContent: z.enum(['weight', 'price']).optional(),
     scaleLabelProductCodeDigits: z.union([z.literal(4), z.literal(5)]).optional(),

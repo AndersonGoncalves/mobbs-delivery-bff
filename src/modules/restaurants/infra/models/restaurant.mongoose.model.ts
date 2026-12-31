@@ -219,6 +219,8 @@ const restaurantSchema = new Schema(
     kanbanAutoCollapseAwaiting: { type: Boolean, required: true, default: false },
     // specs/0379 REQ-17/REQ-18/REQ-25 — self-service por peso.
     selfServicePaymentFlow: { type: String, enum: ['counter', 'table'], required: true, default: 'counter' },
+    // specs/0385 REQ-2 — sem valor gravado lê 'comandas-only' (no repositório).
+    selfServiceTableMode: { type: String, enum: ['comandas-only', 'tables-and-comandas'] },
     scaleType: { type: String, enum: ['connected', 'label'], required: true, default: 'connected' },
     scaleLabelContent: { type: String, enum: ['weight', 'price'], required: true, default: 'weight' },
     scaleLabelProductCodeDigits: { type: Number, enum: [4, 5], required: true, default: 4 },

@@ -63,6 +63,12 @@ export const openTableOrderSchema = z.object({
 });
 
 // specs/0249 S29 — garçom (RestaurantOperator com papel `garcom`) de um pedido de mesa, inclusive já fechado.
+// specs/0379 REQ-38 — garçom da mesa para as comandas dela.
+export const setComandasWaiterSchema = z.object({
+  orderIds: z.array(z.string().min(1)).min(1).max(100),
+  waiterId: z.string().min(1),
+});
+
 export const setTableOrderWaiterSchema = z.object({
   waiterId: z.string().trim().min(1, 'Escolha o garçom'),
 });

@@ -35,6 +35,7 @@ import {
   createTableRangeSchema,
   openTableOrderSchema,
   setTableOrderWaiterSchema,
+  setComandasWaiterSchema,
   saveTableMapLayoutSchema,
   saveTableSchema,
   tableOrderAdjustmentsSchema,
@@ -140,7 +141,7 @@ export class TableServiceController extends BaseRouter {
 
     application.post('/restaurants/me/table-orders/:id/items', ...authenticated, async (req: Request, res: Response) => {
       const input = parseBody(addTableOrderItemSchema, req.body);
-      const order = await this.tableOrders.addItem(req.restaurantId!, req.params.id, input);
+      const order = await this.tableOrders.addItem(req.restaurantId!, req.params.id, input, { operatorId: req.operatorId, role: req.operatorRole });
       // specs/0379 D3 — peso digitado à mão (sem balança) fica na auditoria, como no PDV.
       const added = order.items.find((item) => item.id === input.operationId);
       if (added?.soldByWeight && added.weightSource === 'manual') {
@@ -245,6 +246,24 @@ export class TableServiceController extends BaseRouter {
         changes: [{ field: 'tableWaiter', label: 'Garçom', from: formatAuditValue(previousWaiter?.name), to: formatAuditValue(order.tableWaiter?.name) }],
       });
       res.json(200, order);
+    });
+
+    // specs/0379 REQ-38 — garçom escolhido no painel da mesa vai para as comandas dela. Quem atende (caixa, garçom) também
+    // usa: não é a troca administrativa de `/waiter` acima.
+    application.put('/restaurants/me/comandas/waiter', ...authenticated, async (req: Request, res: Response) => {
+      const { orderIds, waiterId } = parseBody(setComandasWaiterSchema, req.body);
+      const results = await this.tableOrders.setComandasWaiter(req.restaurantId!, orderIds, waiterId);
+      for (const { order, previousWaiter } of results) {
+        if (previousWaiter?.id === order.tableWaiter?.id) continue;
+        recordAudit(req, {
+          area: 'pedidos',
+          action: 'table_order.waiter_set',
+          description: `Definiu o garçom da comanda ${order.comandaNumber} (pedido #${order.orderNumber}): ${order.tableWaiter?.name ?? ''}`,
+          target: { type: 'order', id: order.id, label: `Pedido #${order.orderNumber}` },
+          changes: [{ field: 'tableWaiter', label: 'Garçom', from: formatAuditValue(previousWaiter?.name), to: formatAuditValue(order.tableWaiter?.name) }],
+        });
+      }
+      res.json(200, results.map(({ order }) => order));
     });
 
     application.get('/restaurants/me/tables', ...tableManagementAuthenticated, async (req: Request, res: Response) => {

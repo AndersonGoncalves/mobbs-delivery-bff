@@ -419,6 +419,9 @@ export interface IRestaurant {
   /** specs/0379 REQ-17 — como o cliente paga o self-service: `'counter'` (padrão) pesa e paga no caixa (Balcão);
    * `'table'` pesa, come e paga na saída (mesa ou comanda, etapa 2). */
   selfServicePaymentFlow: 'counter' | 'table';
+  /** specs/0385 REQ-1/REQ-2 — com `selfServicePaymentFlow: 'table'`: `'comandas-only'` (padrão) a mesa não abre conta,
+   * todo consumo vai na comanda; `'tables-and-comandas'` a mesa abre conta e também recebe comandas. */
+  selfServiceTableMode: 'comandas-only' | 'tables-and-comandas';
   /** specs/0379 REQ-18 — `'connected'` (padrão) balança ligada no computador do caixa; `'label'` balança que imprime
    * etiqueta com código de barras (etapa 3). Porta, protocolo e tara ficam em cada computador, não aqui. */
   scaleType: 'connected' | 'label';

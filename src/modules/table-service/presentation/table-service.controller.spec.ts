@@ -291,6 +291,116 @@ describe('TableServiceController', () => {
     expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ total: 44 }));
   });
 
+  describe('specs/0379 REQ-38 — garçom da comanda', () => {
+    const joao = { id: 'op-joao', restaurantId: 'r-1', email: 'joao@exemplo.com', name: 'João', role: 'garcom', isActive: true, createdAt: new Date() };
+    function comanda(overrides: Record<string, unknown> = {}) {
+      return {
+        id: 'o-c5', restaurantId: 'r-1', orderType: 'table', tableName: 'Comanda 5', comandaNumber: 5, orderNumber: 50, status: 'confirmado',
+        items: [{ id: 'i-1', productId: 'p-1', productName: 'Pizza', quantity: 1, unitPrice: 20 }],
+        subtotal: 20, deliveryFee: 0, discount: 0, total: 20, serviceChargePercent: 0, serviceChargeAmount: 0, coverCharge: 0, tablePayments: [],
+        ...overrides,
+      };
+    }
+    function setupAdd(order: Record<string, unknown>) {
+      return setup({
+        orderRepository: {
+          findById: jest.fn().mockResolvedValue(order),
+          updateTableOrder: jest.fn().mockImplementation(async (_id, _restaurantId, patch) => ({ ...order, ...patch })),
+        },
+        productRepository: { findById: jest.fn().mockResolvedValue({ id: 'p-1', restaurantId: 'r-1', name: 'Pizza', price: 20, isAvailable: true, additionalGroups: [] }) },
+        restaurantOperatorRepository: { findById: jest.fn().mockResolvedValue(joao) },
+      });
+    }
+    const addBody = { productId: 'p-1', quantity: 1, selections: [], operationId: 'add-2' };
+
+    it('AC-34: garçom lançando em comanda sem garçom vira o garçom dela e a taxa de 10% entra', async () => {
+      const { orderRepository, routes } = setupAdd(comanda());
+      await runOperatorChain(routes['POST /restaurants/me/table-orders/:id/items'],
+        { restaurantId: 'r-1', operatorRole: 'garcom', operatorId: 'op-joao', params: { id: 'o-c5' }, body: addBody }, { json: jest.fn(), send: jest.fn() });
+      expect(orderRepository.updateTableOrder).toHaveBeenCalledWith('o-c5', 'r-1', expect.objectContaining({
+        tableWaiter: { id: 'op-joao', name: 'João' }, serviceChargePercent: 10, subtotal: 40, serviceChargeAmount: 4, total: 44,
+      }));
+    });
+
+    it('AC-34: comanda já com a Ana continua com a Ana; lançado pelo caixa continua sem garçom', async () => {
+      const ana = { id: 'op-ana', name: 'Ana' };
+      const first = setupAdd(comanda({ tableWaiter: ana }));
+      await runOperatorChain(first.routes['POST /restaurants/me/table-orders/:id/items'],
+        { restaurantId: 'r-1', operatorRole: 'garcom', operatorId: 'op-joao', params: { id: 'o-c5' }, body: addBody }, { json: jest.fn(), send: jest.fn() });
+      expect(first.orderRepository.updateTableOrder).toHaveBeenCalledWith('o-c5', 'r-1', expect.not.objectContaining({ tableWaiter: expect.anything() }));
+      expect(first.orderRepository.updateTableOrder).toHaveBeenCalledWith('o-c5', 'r-1', expect.objectContaining({ serviceChargePercent: 0 }));
+
+      const second = setupAdd(comanda());
+      await runOperatorChain(second.routes['POST /restaurants/me/table-orders/:id/items'],
+        { restaurantId: 'r-1', operatorRole: 'financeiro', operatorId: 'op-caixa', params: { id: 'o-c5' }, body: addBody }, { json: jest.fn(), send: jest.fn() });
+      expect(second.orderRepository.updateTableOrder).toHaveBeenCalledWith('o-c5', 'r-1', expect.not.objectContaining({ tableWaiter: expect.anything() }));
+      expect(second.orderRepository.updateTableOrder).toHaveBeenCalledWith('o-c5', 'r-1', expect.objectContaining({ serviceChargePercent: 0, total: 40 }));
+    });
+
+    it('AC-32: PUT /comandas/waiter grava o garçom nas comandas e marca a taxa só em quem não tinha garçom', async () => {
+      const semGarcom = comanda({ id: 'o-c3', comandaNumber: 3 });
+      const comAna = comanda({ id: 'o-c7', comandaNumber: 7, tableWaiter: { id: 'op-ana', name: 'Ana' } });
+      const orders: Record<string, Record<string, unknown>> = { 'o-c3': semGarcom, 'o-c7': comAna };
+      const { orderRepository, routes } = setup({
+        orderRepository: {
+          findById: jest.fn().mockImplementation(async (id: string) => orders[id]),
+          updateTableOrder: jest.fn().mockImplementation(async (id: string, _restaurantId, patch) => ({ ...orders[id], ...patch })),
+        },
+        restaurantOperatorRepository: { findById: jest.fn().mockResolvedValue(joao) },
+      });
+      const json = jest.fn();
+      await runOperatorChain(routes['PUT /restaurants/me/comandas/waiter'],
+        { restaurantId: 'r-1', operatorRole: 'financeiro', body: { orderIds: ['o-c3', 'o-c7'], waiterId: 'op-joao' } }, { json, send: jest.fn() });
+
+      expect(orderRepository.updateTableOrder).toHaveBeenCalledWith('o-c3', 'r-1', expect.objectContaining({
+        tableWaiter: { id: 'op-joao', name: 'João' }, serviceChargePercent: 10, serviceChargeAmount: 2, total: 22,
+      }));
+      expect(orderRepository.updateTableOrder).toHaveBeenCalledWith('o-c7', 'r-1', { tableWaiter: { id: 'op-joao', name: 'João' } });
+      expect(json).toHaveBeenCalledWith(200, [expect.objectContaining({ id: 'o-c3' }), expect.objectContaining({ id: 'o-c7' })]);
+    });
+
+    it('REQ-38: PUT /comandas/waiter recusa pedido que não é comanda', async () => {
+      const mesa = comanda({ id: 'o-mesa', comandaNumber: undefined, tableId: 't-1' });
+      const { routes } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(mesa) },
+        restaurantOperatorRepository: { findById: jest.fn().mockResolvedValue(joao) },
+      });
+      await expect(runOperatorChain(routes['PUT /restaurants/me/comandas/waiter'],
+        { restaurantId: 'r-1', body: { orderIds: ['o-mesa'], waiterId: 'op-joao' } }, { json: jest.fn(), send: jest.fn() })).rejects.toThrow('Só comanda');
+    });
+
+    it('REQ-38: PUT /table-orders/:id/waiter em comanda aberta sem garçom marca a taxa; pedido fechado não muda de valor', async () => {
+      for (const [status, expectCharge] of [['confirmado', true], ['entregue', false]] as const) {
+        const order = comanda({ status });
+        const { orderRepository, routes } = setup({
+          orderRepository: {
+            findById: jest.fn().mockResolvedValue(order),
+            setTableWaiter: jest.fn().mockImplementation(async (_id, _restaurantId, waiter) => ({ ...order, tableWaiter: waiter })),
+            updateTableOrder: jest.fn().mockImplementation(async (_id, _restaurantId, patch) => ({ ...order, tableWaiter: { id: 'op-joao', name: 'João' }, ...patch })),
+          },
+          restaurantOperatorRepository: { findById: jest.fn().mockResolvedValue(joao) },
+        });
+        await runOperatorChain(routes['PUT /restaurants/me/table-orders/:id/waiter'],
+          { restaurantId: 'r-1', operatorRole: 'dono', params: { id: 'o-c5' }, body: { waiterId: 'op-joao' } }, { json: jest.fn(), send: jest.fn() });
+        if (expectCharge) expect(orderRepository.updateTableOrder).toHaveBeenCalledWith('o-c5', 'r-1', expect.objectContaining({ serviceChargePercent: 10, total: 22 }));
+        else expect(orderRepository.updateTableOrder).not.toHaveBeenCalled();
+      }
+    });
+
+    it('REQ-38: comanda aberta por garçom já nasce com a taxa de 10%', async () => {
+      const create = jest.fn().mockImplementation(async (input) => ({ id: 'o-new', ...input }));
+      const { routes } = setup({
+        orderRepository: { create, findById: jest.fn().mockResolvedValue(null) },
+        tableRepository: { findComandaOrderId: jest.fn().mockResolvedValue(null), claimComanda: jest.fn().mockResolvedValue(true) },
+        restaurantRepository: { findById: jest.fn().mockResolvedValue({ id: 'r-1', selfServicePaymentFlow: 'table' }) },
+        restaurantOperatorRepository: { findById: jest.fn().mockResolvedValue(joao) },
+      });
+      await runOperatorChain(routes['POST /restaurants/me/comandas/:number/open'],
+        { restaurantId: 'r-1', operatorRole: 'garcom', operatorId: 'op-joao', params: { number: '5' }, body: {} }, { json: jest.fn(), send: jest.fn() });
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({ comandaNumber: 5, tableWaiter: { id: 'op-joao', name: 'João' }, serviceChargePercent: 10 }));
+    });
+  });
+
   it('specs/0249 S22: com promoção vigente agora (promotionalPrice resolvido pelo catálogo), a mesa cobra o preço promocional', async () => {
     const order = {
       id: 'o-table', restaurantId: 'r-1', orderType: 'table', tableId: 't-1', tableName: '1', status: 'confirmado',
@@ -1163,6 +1273,51 @@ describe('TableServiceController', () => {
     expect(json).toHaveBeenCalledWith(200, expect.objectContaining({
       waiters: [{ id: 'op-1', restaurantId: 'r-1', name: 'ana@exemplo.com', isActive: true }],
     }));
+  });
+
+  describe('specs/0385 — mesas só com comanda', () => {
+    const createdOrder = { id: 'o-new', restaurantId: 'r-1', orderType: 'table', status: 'confirmado' };
+    function setupMode(restaurant: Record<string, unknown>) {
+      return setup({
+        tableRepository: { findById: jest.fn().mockResolvedValue(buildTable()) },
+        orderRepository: { create: jest.fn().mockResolvedValue(createdOrder) },
+        restaurantRepository: { findById: jest.fn().mockResolvedValue({ id: 'r-1', ...restaurant }) },
+      });
+    }
+
+    it('AC-5: "Só comandas" (padrão com comanda) recusa abrir mesa com 409; balcão abre', async () => {
+      const { orderRepository, routes } = setupMode({ selfServicePaymentFlow: 'table' });
+      await expect(runOperatorChain(routes['POST /restaurants/me/table-orders'], { restaurantId: 'r-1', body: { tableId: 't-1' } }, { json: jest.fn(), send: jest.fn() }))
+        .rejects.toThrow('Esta loja atende as mesas só por comanda.');
+      expect(orderRepository.create).not.toHaveBeenCalled();
+
+      const json = jest.fn();
+      await runOperatorChain(routes['POST /restaurants/me/table-orders'], { restaurantId: 'r-1', body: {} }, { json, send: jest.fn() });
+      expect(json).toHaveBeenCalledWith(201, createdOrder);
+    });
+
+    it.each([
+      ['"Mesas e comandas"', { selfServicePaymentFlow: 'table', selfServiceTableMode: 'tables-and-comandas' }],
+      ['"Pesa e paga no caixa" (mesmo com o campo gravado)', { selfServicePaymentFlow: 'counter', selfServiceTableMode: 'comandas-only' }],
+    ])('AC-3: com %s a mesa abre como hoje', async (_label, restaurant) => {
+      const { routes } = setupMode(restaurant);
+      const json = jest.fn();
+      await runOperatorChain(routes['POST /restaurants/me/table-orders'], { restaurantId: 'r-1', body: { tableId: 't-1' } }, { json, send: jest.fn() });
+      expect(json).toHaveBeenCalledWith(201, createdOrder);
+    });
+
+    it('REQ-7: o mapa informa comandasOnly', async () => {
+      for (const [restaurant, expected] of [
+        [{ selfServicePaymentFlow: 'table' }, true],
+        [{ selfServicePaymentFlow: 'table', selfServiceTableMode: 'tables-and-comandas' }, false],
+        [{ selfServicePaymentFlow: 'counter' }, false],
+      ] as const) {
+        const { routes } = setupMode(restaurant);
+        const json = jest.fn();
+        await runOperatorChain(routes['GET /restaurants/me/table-service/map'], { restaurantId: 'r-1' }, { json, send: jest.fn() });
+        expect(json.mock.calls[0][1].comandasOnly).toBe(expected);
+      }
+    });
   });
 
   it('AC-2/AC-7 (specs/0137): abre pedido de mesa com garçom a partir de RestaurantOperator ativo com papel garcom', async () => {

@@ -37,6 +37,14 @@ export interface TableOrderActor {
   role?: OperatorRole;
 }
 
+/** specs/0379 REQ-38 — taxa marcada sozinha quando a comanda ganha o primeiro garçom (mesmo valor sugerido na web). */
+export const COMANDA_WAITER_SERVICE_CHARGE_PERCENT = 10;
+
+/** specs/0385 — loja com comanda e "Só comandas" (padrão quando a comanda está ligada). */
+function isComandasOnly(restaurant: { selfServicePaymentFlow?: string; selfServiceTableMode?: string } | null | undefined) {
+  return restaurant?.selfServicePaymentFlow === 'table' && (restaurant.selfServiceTableMode ?? 'comandas-only') === 'comandas-only';
+}
+
 export class OverpaymentRequiresConfirmationError extends Error {
   constructor(
     public readonly alreadyPaid: number,
@@ -136,6 +144,8 @@ export class TableOrderService {
       counterOrders: tableOrders.filter((order) => !order.tableId && order.comandaNumber === undefined),
       // specs/0379 REQ-31 — o tablet só mostra "Comandas" quando a loja usa o self-service "paga na saída".
       comandasEnabled: restaurant?.selfServicePaymentFlow === 'table',
+      // specs/0385 REQ-7 — mesa não abre conta (só comanda); as telas escondem "Abrir atendimento".
+      comandasOnly: isComandasOnly(restaurant),
       comandaOrders: tableOrders
         .filter((order) => !order.tableId && order.comandaNumber !== undefined)
         .sort((a, b) => (a.comandaNumber ?? 0) - (b.comandaNumber ?? 0)),
@@ -179,6 +189,11 @@ export class TableOrderService {
   async openOrder(restaurantId: string, input: { tableId?: string | null; waiterId?: string | null; origin?: 'web' | 'comanda' }, actor?: TableOrderActor) {
     const table = input.tableId ? await this.tableRepository.findById(input.tableId, restaurantId) : null;
     if (input.tableId && !table) throw new NotFoundError('Mesa não encontrada');
+    // specs/0385 REQ-7 — "Só comandas": a mesa não abre conta (vale para web, tablet e qualquer cliente). Balcão e
+    // Drive-Thru (sem mesa) continuam.
+    if (table && isComandasOnly(await this.restaurantRepository.findById(restaurantId))) {
+      throw new ConflictError('Esta loja atende as mesas só por comanda.');
+    }
     if (table && (table.activeOrderId || await this.orderRepository.findActiveTableOrder(restaurantId, table.id))) {
       throw new ConflictError('Esta mesa já está ocupada');
     }
@@ -228,6 +243,8 @@ export class TableOrderService {
         comandaNumber: number,
         origin: input.origin,
         waiterId: actor?.role === 'garcom' ? actor.operatorId : undefined,
+        // specs/0379 REQ-38 — aberta por um garçom: já nasce com o garçom e a taxa.
+        serviceChargePercent: actor?.role === 'garcom' && actor.operatorId ? COMANDA_WAITER_SERVICE_CHARGE_PERCENT : undefined,
       });
       if (await this.tableRepository.claimComanda(restaurantId, number, created.id, lockedOrderId ?? undefined)) return created;
       await this.orderRepository.transitionStatus(created.id, created.status, 'cancelado', restaurantId, `Comanda ${number} aberta ao mesmo tempo por outra pessoa`);
@@ -255,10 +272,57 @@ export class TableOrderService {
     const waiter = { id: waiterOperator.id, name: waiterOperator.name || waiterOperator.email };
     const updated = await this.orderRepository.setTableWaiter(order.id, restaurantId, waiter);
     if (!updated) throw new ConflictError('Pedido cancelado não pode ter o garçom alterado');
+    // specs/0379 REQ-38 — comanda aberta ganhando o primeiro garçom: marca a taxa (pedido fechado não muda de valor).
+    const charge = order.status === 'entregue' ? {} : this.firstWaiterServiceCharge(order);
+    if (charge.serviceChargePercent !== undefined) {
+      const withCharge = await this.orderRepository.updateTableOrder(order.id, restaurantId, { ...charge, ...calculateTotals(updated, updated.items, charge) });
+      if (withCharge) return { order: withCharge, previousWaiter: order.tableWaiter };
+    }
     return { order: updated, previousWaiter: order.tableWaiter };
   }
 
-  async addItem(restaurantId: string, orderId: string, input: { productId: string; quantity: number; selections: SelectionInput[]; notes?: string; operationId: string; weighedKg?: number; weightSource?: IOrderItem['weightSource'] }) {
+  /**
+   * specs/0379 REQ-38 — garçom escolhido no painel da mesa vai para as comandas dela. A web manda só as comandas que
+   * devem mudar (ela já perguntou antes de trocar quem tinha outro garçom).
+   */
+  async setComandasWaiter(restaurantId: string, orderIds: string[], waiterId: string) {
+    const waiterOperator = await this.restaurantOperatorRepository.findById(waiterId);
+    if (!waiterOperator || waiterOperator.restaurantId !== restaurantId || waiterOperator.role !== 'garcom' || !waiterOperator.isActive) {
+      throw new NotFoundError('Garçom ativo não encontrado');
+    }
+    const waiter = { id: waiterOperator.id, name: waiterOperator.name || waiterOperator.email };
+    const results: { order: IOrder; previousWaiter?: IOrder['tableWaiter'] }[] = [];
+    for (const orderId of orderIds) {
+      const order = await this.findOpenOrder(restaurantId, orderId);
+      if (order.comandaNumber === undefined || order.comandaNumber === null) throw new BadRequestError('Só comanda recebe o garçom da mesa');
+      if (order.tableWaiter?.id === waiter.id) { results.push({ order, previousWaiter: order.tableWaiter }); continue; }
+      const charge = this.firstWaiterServiceCharge(order);
+      const updated = await this.orderRepository.updateTableOrder(order.id, restaurantId, {
+        tableWaiter: waiter,
+        ...(charge.serviceChargePercent !== undefined ? { ...charge, ...calculateTotals(order, order.items, charge) } : {}),
+      });
+      if (!updated) throw new ConflictError(`A comanda ${order.comandaNumber} não está mais aberta`);
+      results.push({ order: updated, previousWaiter: order.tableWaiter });
+    }
+    return results;
+  }
+
+  /** specs/0379 REQ-38 — comanda sem garçom e sem taxa: a taxa de 10% entra junto com o primeiro garçom. */
+  private firstWaiterServiceCharge(order: IOrder): { serviceChargePercent?: number } {
+    if (order.comandaNumber === undefined || order.comandaNumber === null || order.tableWaiter || (order.serviceChargePercent ?? 0) > 0) return {};
+    return { serviceChargePercent: COMANDA_WAITER_SERVICE_CHARGE_PERCENT };
+  }
+
+  /** specs/0379 REQ-38 — garçom (papel Garçom, ativo) lançando em comanda sem garçom passa a ser o garçom dela. */
+  private async comandaWaiterFromActor(restaurantId: string, order: IOrder, actor?: TableOrderActor): Promise<Partial<IOrder>> {
+    if (order.comandaNumber === undefined || order.comandaNumber === null || order.tableWaiter) return {};
+    if (actor?.role !== 'garcom' || !actor.operatorId) return {};
+    const operator = await this.restaurantOperatorRepository.findById(actor.operatorId);
+    if (!operator || operator.restaurantId !== restaurantId || operator.role !== 'garcom' || !operator.isActive) return {};
+    return { tableWaiter: { id: operator.id, name: operator.name || operator.email }, ...this.firstWaiterServiceCharge(order) };
+  }
+
+  async addItem(restaurantId: string, orderId: string, input: { productId: string; quantity: number; selections: SelectionInput[]; notes?: string; operationId: string; weighedKg?: number; weightSource?: IOrderItem['weightSource'] }, actor?: TableOrderActor) {
     const order = await this.findOpenOrder(restaurantId, orderId);
 
     // Achado crítico da auditoria pré-produção (31/10/2026) — "sem idempotência real": antes,
@@ -300,7 +364,8 @@ export class TableOrderService {
     // Peso cobrado (com a cobrança mínima), `soldByWeight`/`unit: 'KG'` e a origem do peso; item por unidade fica igual.
     const item = applyOrderItemWeight(rawItem, product);
     const itemsBeforeReservation = [...order.items, item];
-    const totals = calculateTotals(order, itemsBeforeReservation);
+    const waiterPatch = await this.comandaWaiterFromActor(restaurantId, order, actor);
+    const totals = calculateTotals(order, itemsBeforeReservation, waiterPatch);
     const paid = (order.tablePayments ?? []).reduce((sum, payment) => sum + payment.amount, 0);
     if (layout?.spendingLimit && totals.total - paid > layout.spendingLimit) {
       throw new ConflictError('Este item ultrapassaria o limite de consumo configurado. Registre um pagamento parcial antes de continuar.');
@@ -316,7 +381,7 @@ export class TableOrderService {
       order.orderNumber,
     );
     const items = [...order.items, reservedItem];
-    const updated = await this.orderRepository.updateTableOrder(order.id, restaurantId, { items, ...totals });
+    const updated = await this.orderRepository.updateTableOrder(order.id, restaurantId, { items, ...waiterPatch, ...totals });
     if (!updated) {
       await this.stockReservationService.releaseOrderReservations(restaurantId, order.id, [reservedItem]);
       throw new ConflictError('O pedido não está mais aberto');
@@ -653,7 +718,7 @@ export class TableOrderService {
   /** Cria o pedido de mesa/balcão/comanda já confirmado (garçom validado), sem prender mesa nem comanda. */
   private async createTableOrder(
     restaurantId: string,
-    input: { tableId?: string; tableName: string; comandaNumber?: number; origin?: 'web' | 'comanda'; waiterId?: string | null },
+    input: { tableId?: string; tableName: string; comandaNumber?: number; origin?: 'web' | 'comanda'; waiterId?: string | null; serviceChargePercent?: number },
   ): Promise<IOrder> {
     // specs/0137-papeis-garcom-motoboy REQ-7 — `waiterId` agora é o id de um `RestaurantOperator`
     // com papel `garcom`, não mais de um `TableWaiter` cadastral.
@@ -691,7 +756,7 @@ export class TableOrderService {
       tableWaiter: waiterOperator ? { id: waiterOperator.id, name: waiterOperator.name || waiterOperator.email } : undefined,
       // Pedido explícito do usuário — checkbox "Taxa de serviço" deve começar desmarcado; 10%
       // continua sendo o valor sugerido no formulário quando o operador marca a opção (web).
-      serviceChargePercent: 0,
+      serviceChargePercent: waiterOperator ? input.serviceChargePercent ?? 0 : 0,
       serviceChargeAmount: 0,
       coverCharge: 0,
       tablePayments: [],

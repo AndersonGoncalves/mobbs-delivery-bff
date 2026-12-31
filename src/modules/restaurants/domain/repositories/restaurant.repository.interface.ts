@@ -75,6 +75,7 @@ export type RestaurantProfileUpdate = Partial<
     | 'kanbanShowClosedColumns'
     | 'kanbanAutoCollapseAwaiting'
     | 'selfServicePaymentFlow'
+    | 'selfServiceTableMode'
     | 'scaleType'
     | 'scaleLabelContent'
     | 'scaleLabelProductCodeDigits'
