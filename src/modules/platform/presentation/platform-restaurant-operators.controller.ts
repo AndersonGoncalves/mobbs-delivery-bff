@@ -5,6 +5,7 @@ import { BaseRouter } from '../../../shared/router/base.router';
 import { parseBody } from '../../../shared/http/validate';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
 import { IRestaurantOperatorRepository } from '../../restaurant-operators/domain/repositories/restaurant-operator.repository.interface';
+import { assertOperatorNameAvailable } from '../../restaurant-operators/presentation/assert-operator-name';
 import {
   addOperatorSchema,
   updateOperatorFullAccessSchema,
@@ -52,6 +53,8 @@ export class PlatformRestaurantOperatorsController extends BaseRouter {
       if (activeElsewhere) {
         throw new ConflictError('Este e-mail já está associado a outro restaurante');
       }
+      // specs/0389 — a mesma regra de nome vale pela tela de suporte.
+      await assertOperatorNameAvailable(this.operatorRepository, req.params.id, name);
       const operator = await this.operatorRepository.create(req.params.id, email, role, name, whatsapp, photoUrl);
       await this.operatorRepository.recordAdminAction(operator.id, req.user!.email!);
       const updated = await this.operatorRepository.findById(operator.id);
@@ -116,6 +119,7 @@ export class PlatformRestaurantOperatorsController extends BaseRouter {
       if (!target || target.restaurantId !== req.params.id) {
         throw new NotFoundError('Operador não encontrado');
       }
+      await assertOperatorNameAvailable(this.operatorRepository, req.params.id, profile.name, target.id);
       await this.operatorRepository.updateProfile(target.id, profile);
       await this.operatorRepository.recordAdminAction(target.id, req.user!.email!);
       const updated = await this.operatorRepository.findById(target.id);

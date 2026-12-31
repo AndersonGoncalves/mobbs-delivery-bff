@@ -677,6 +677,59 @@ describe('RestaurantOperatorsController', () => {
     expect(repository.updateProfile).toHaveBeenCalledWith('op-1', { name: 'Ana' });
   });
 
+  describe('specs/0389 — nome de operador sem repetir', () => {
+    const existing = [
+      buildOperator({ id: 'op-1', name: 'Dono Teste', role: 'dono' }),
+      buildOperator({ id: 'op-2', name: 'Ana', role: 'garcom', email: 'ana2@example.com' }),
+      buildOperator({ id: 'op-3', name: 'Bruno Costa', role: 'motoboy', email: 'bruno@example.com' }),
+    ];
+
+    it('AC-1: POST recusa (409) nome já usado, ignorando maiúsculas e acentos, e não cria', async () => {
+      const { repository, routes } = setup({ listByRestaurant: jest.fn().mockResolvedValue(existing) });
+      await expect(
+        runChain(routes['POST /restaurants/me/operators'], { body: { email: 'novo@example.com', role: 'garcom', name: ' ÁNA ' } }, { json: jest.fn(), send: jest.fn() }),
+      ).rejects.toMatchObject({ statusCode: 409, message: 'Já existe um operador com o nome "Ana" (Garçom). Use nome e sobrenome, por exemplo: Ana Souza.' });
+      expect(repository.create).not.toHaveBeenCalled();
+    });
+
+    it('AC-1: POST aceita nome e sobrenome', async () => {
+      const { repository, routes } = setup({ listByRestaurant: jest.fn().mockResolvedValue(existing) });
+      await runChain(routes['POST /restaurants/me/operators'], { body: { email: 'novo@example.com', role: 'garcom', name: 'Ana Lima' } }, { json: jest.fn(), send: jest.fn() });
+      expect(repository.create).toHaveBeenCalled();
+    });
+
+    it('AC-5: POST recusa o nome reservado "Automático"', async () => {
+      const { repository, routes } = setup({ listByRestaurant: jest.fn().mockResolvedValue(existing) });
+      await expect(
+        runChain(routes['POST /restaurants/me/operators'], { body: { email: 'novo@example.com', role: 'financeiro', name: 'Automático' } }, { json: jest.fn(), send: jest.fn() }),
+      ).rejects.toMatchObject({ statusCode: 409 });
+      expect(repository.create).not.toHaveBeenCalled();
+    });
+
+    it('AC-3: PATCH profile recusa trocar para nome de outro operador; aceita manter o próprio', async () => {
+      const { repository, routes } = setup({
+        listByRestaurant: jest.fn().mockResolvedValue(existing),
+        findById: jest.fn().mockResolvedValue(existing[2]),
+      });
+      await expect(
+        runChain(routes['PATCH /restaurants/me/operators/:id/profile'], { params: { id: 'op-3' }, body: { name: 'ana' } }, { json: jest.fn(), send: jest.fn() }),
+      ).rejects.toMatchObject({ statusCode: 409 });
+      expect(repository.updateProfile).not.toHaveBeenCalled();
+
+      await runChain(routes['PATCH /restaurants/me/operators/:id/profile'], { params: { id: 'op-3' }, body: { name: 'Bruno Costa', whatsapp: '85900000000' } }, { json: jest.fn(), send: jest.fn() });
+      expect(repository.updateProfile).toHaveBeenCalled();
+    });
+
+    it('AC-4: GET marca duplicateName nos repetidos antigos', async () => {
+      const list = [...existing, buildOperator({ id: 'op-4', name: 'ana', role: 'gerente', email: 'ana4@example.com' })];
+      const { routes } = setup({ listByRestaurant: jest.fn().mockResolvedValue(list) });
+      const json = jest.fn();
+      await runChain(routes['GET /restaurants/me/operators'], {}, { json, send: jest.fn() });
+      const body = json.mock.calls[0][1] as Array<{ id: string; duplicateName?: boolean }>;
+      expect(body.filter((o) => o.duplicateName).map((o) => o.id)).toEqual(['op-2', 'op-4']);
+    });
+  });
+
   it('gerente não pode editar o perfil do dono', async () => {
     const { repository, routes } = setup(
       { findById: jest.fn().mockResolvedValue(buildOperator({ role: 'dono' })) },
