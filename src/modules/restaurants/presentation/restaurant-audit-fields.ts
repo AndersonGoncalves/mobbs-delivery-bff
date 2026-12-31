@@ -62,6 +62,7 @@ export const RESTAURANT_AUDIT_FIELDS: Record<string, AuditFieldSpec> = {
   kanbanAutoCollapseAwaiting: 'Coluna Aguardando confirmação automática no quadro de pedidos',
   selfServicePaymentFlow: { label: 'Como o cliente paga o self-service', values: { counter: 'Pesa e paga no caixa (Balcão)', table: 'Pesa, come e paga na saída com comanda' } },
   selfServiceTableMode: { label: 'Atendimento nas mesas', values: { 'comandas-only': 'Só comandas', 'tables-and-comandas': 'Mesas e comandas' } },
+  tableServicePanelSide: { label: 'Lado do painel no Atendimento de mesas', values: { right: 'Direita', left: 'Esquerda' } },
   scaleType: { label: 'Tipo de balança', values: { connected: 'Ligada no computador do caixa', label: 'Imprime etiqueta' } },
   scaleLabelContent: { label: 'Etiqueta da balança traz', values: { weight: 'Peso', price: 'Valor' } },
   scaleLabelProductCodeDigits: 'Dígitos do código na etiqueta',

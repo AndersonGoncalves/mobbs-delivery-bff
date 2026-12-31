@@ -221,6 +221,8 @@ const restaurantSchema = new Schema(
     selfServicePaymentFlow: { type: String, enum: ['counter', 'table'], required: true, default: 'counter' },
     // specs/0385 REQ-2 — sem valor gravado lê 'comandas-only' (no repositório).
     selfServiceTableMode: { type: String, enum: ['comandas-only', 'tables-and-comandas'] },
+    // specs/0392 REQ-12 — lado do painel do Atendimento de mesas.
+    tableServicePanelSide: { type: String, enum: ['right', 'left'], required: true, default: 'right' },
     scaleType: { type: String, enum: ['connected', 'label'], required: true, default: 'connected' },
     scaleLabelContent: { type: String, enum: ['weight', 'price'], required: true, default: 'weight' },
     scaleLabelProductCodeDigits: { type: Number, enum: [4, 5], required: true, default: 4 },

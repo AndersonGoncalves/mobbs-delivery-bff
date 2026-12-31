@@ -170,6 +170,8 @@ export const restaurantProfileSchema = z
     selfServicePaymentFlow: z.enum(['counter', 'table']).optional(),
     // specs/0385 REQ-1 — atendimento nas mesas quando a loja usa comanda.
     selfServiceTableMode: z.enum(['comandas-only', 'tables-and-comandas']).optional(),
+    // specs/0392 REQ-12 — lado do painel do Atendimento de mesas (opcional: quem não manda, fica como está).
+    tableServicePanelSide: z.enum(['right', 'left']).optional(),
     scaleType: z.enum(['connected', 'label']).optional(),
     scaleLabelContent: z.enum(['weight', 'price']).optional(),
     scaleLabelProductCodeDigits: z.union([z.literal(4), z.literal(5)]).optional(),
