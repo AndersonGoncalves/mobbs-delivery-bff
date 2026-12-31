@@ -221,6 +221,27 @@ describe('CashRegisterService (specs/0014-financeiro REQ-5, specs/0118-controle-
       expect(cashRegisterRepository.addMovement).toHaveBeenCalledWith('cr-1', expect.objectContaining({ description: 'Mesa/balcão #72 (Dinheiro)' }));
     });
 
+    // specs/0379 T073 — comanda do self-service: a descrição diz o número da comanda (mesa e balcão não mudam).
+    it('T073: pagamento de comanda diz "Comanda N - pedido #X"; parcial também', async () => {
+      const { cashRegisterRepository, service } = setup();
+
+      await service.addAutomaticEntry({ restaurantId: 'r-1', orderId: 'o-1', orderNumber: 158, amount: 45.64, paymentMethod: 'pix', paymentId: 'pay-1', comandaNumber: 1 });
+      await service.addAutomaticEntry({ restaurantId: 'r-1', orderId: 'o-2', orderNumber: 159, amount: 5, paymentMethod: 'cash', paymentId: 'pay-2', comandaNumber: 23, isPartialPayment: true });
+
+      expect(cashRegisterRepository.addMovement).toHaveBeenCalledWith('cr-1', expect.objectContaining({ description: 'Comanda 1 - pedido #158 (Pix)' }));
+      expect(cashRegisterRepository.addMovement).toHaveBeenCalledWith('cr-1', expect.objectContaining({ description: 'Comanda 23 - pagamento parcial - pedido #159 (Dinheiro)' }));
+    });
+
+    it('T074: comanda com mesa diz "Comanda N (Mesa M)"; mesa vazia fica só com a comanda', async () => {
+      const { cashRegisterRepository, service } = setup();
+
+      await service.addAutomaticEntry({ restaurantId: 'r-1', orderId: 'o-1', orderNumber: 158, amount: 45.64, paymentMethod: 'pix', paymentId: 'pay-1', comandaNumber: 1, comandaTable: ' 5 ' });
+      await service.addAutomaticEntry({ restaurantId: 'r-1', orderId: 'o-2', orderNumber: 160, amount: 10, paymentMethod: 'cash', paymentId: 'pay-3', comandaNumber: 2, comandaTable: '  ' });
+
+      expect(cashRegisterRepository.addMovement).toHaveBeenCalledWith('cr-1', expect.objectContaining({ description: 'Comanda 1 (Mesa 5) - pedido #158 (Pix)' }));
+      expect(cashRegisterRepository.addMovement).toHaveBeenCalledWith('cr-1', expect.objectContaining({ description: 'Comanda 2 - pedido #160 (Dinheiro)' }));
+    });
+
     it('pagamento de mesa não duplica um lançamento antigo do pedido inteiro', async () => {
       const { cashRegisterRepository, service } = setup({
         cashRegisterRepository: {
@@ -899,6 +920,27 @@ describe('CashRegisterService (specs/0014-financeiro REQ-5, specs/0118-controle-
       expect(cashRegisterRepository.addMovement).toHaveBeenCalledWith('cr-1', expect.objectContaining({
         type: 'entrada', amount: 4, paymentMethod: 'creditCard', orderId: 'o-delivery',
       }));
+    });
+
+    it('T073: syncOpenSession recria o pagamento da comanda com o número da comanda', async () => {
+      const { cashRegisterRepository, service } = setup({
+        orderRepository: {
+          findReceivedSalesBetween: jest.fn().mockResolvedValue([
+            buildDeliveredOrder({
+              id: 'o-comanda',
+              orderNumber: 158,
+              orderType: 'table',
+              comandaNumber: 1,
+              comandaTable: '5',
+              tablePayments: [{ id: 'pay-c', method: 'pix', amount: 45.64, paidAt: '2026-09-09T10:00:00.000Z' }],
+            }),
+          ]),
+        },
+      });
+
+      await service.syncOpenSession('r-1');
+
+      expect(cashRegisterRepository.addMovement).toHaveBeenCalledWith('cr-1', expect.objectContaining({ description: 'Comanda 1 (Mesa 5) - pedido #158 (Pix)', paymentId: 'pay-c' }));
     });
 
     // Pedido explícito do usuário (follow-up, achado real 06/11/2026) — inverte o teste "0176"

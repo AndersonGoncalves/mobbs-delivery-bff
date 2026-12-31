@@ -29,6 +29,11 @@ export interface AutomaticCashEntryInput {
    * marcam isso, mesmo sendo também `paymentId`-based — a descrição do movimento só destaca
    * "pagamento parcial" pro primeiro caso. */
   isPartialPayment?: boolean;
+  /** specs/0379 T073 — comanda do self-service ("paga na saída com comanda"): a descrição do movimento diz
+   * "Comanda N - pedido #X" em vez de "Mesa/balcão #X". Lojas sem comanda nunca mandam isso. */
+  comandaNumber?: number;
+  /** specs/0379 T074 — mesa onde o cliente da comanda sentou (opcional): "Comanda N (Mesa M) - pedido #X". */
+  comandaTable?: string;
   /** specs/0276 REQ-3 — `Order.source` (só pra descrição): cartão online de plataforma vira
    * "99Food (online)"/"iFood (online)"/"Keeta (online)" em vez de "Cartão (online)". */
   source?: string;

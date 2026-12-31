@@ -526,6 +526,7 @@ export class TableOrderService {
         paymentMethod: method,
         paymentId,
         isPartialPayment: isPartial,
+        ...(order.comandaNumber !== undefined && order.comandaNumber !== null ? { comandaNumber: order.comandaNumber, comandaTable: order.comandaTable } : {}),
       });
     } catch (error) {
       console.error(`[financeiro] erro lançando movimento de caixa do pedido de mesa ${order.id}:`, error);

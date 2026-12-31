@@ -253,7 +253,7 @@ export class CashRegisterService implements ICashRegisterService {
       type: 'entrada',
       amount: input.amount,
       description: input.paymentId
-        ? `Mesa/balcão${input.isPartialPayment ? ' - pagamento parcial' : ''} #${input.orderNumber} (${methodLabel})`
+        ? tablePaymentDescription(input, methodLabel)
         : `Venda #${input.orderNumber} (${methodLabel})`,
       orderId: input.orderId,
       paymentMethod: input.paymentMethod,
@@ -284,6 +284,7 @@ export class CashRegisterService implements ICashRegisterService {
             amount: payment.amount,
             paymentMethod: payment.method,
             paymentId: payment.id,
+            ...(order.comandaNumber !== undefined && order.comandaNumber !== null ? { comandaNumber: order.comandaNumber, comandaTable: order.comandaTable } : {}),
           }, paidAt);
         }
         continue;
@@ -611,4 +612,15 @@ export class CashRegisterService implements ICashRegisterService {
 
     return { session, balanceByPaymentMethod, totalSales, calculatedBalance, difference, tableSales, deliverySales, lateMovements };
   }
+}
+
+/** specs/0379 T073 — entrada de mesa/balcão no caixa; a comanda do self-service diz o número dela. */
+function tablePaymentDescription(input: AutomaticCashEntryInput, methodLabel: string): string {
+  const partial = input.isPartialPayment ? ' - pagamento parcial' : '';
+  if (input.comandaNumber !== undefined && input.comandaNumber !== null) {
+    // T074 — com a mesa da comanda: "Comanda 1 (Mesa 5)"; sem mesa, só a comanda.
+    const table = input.comandaTable?.trim();
+    return `Comanda ${input.comandaNumber}${table ? ` (Mesa ${table})` : ''}${partial} - pedido #${input.orderNumber} (${methodLabel})`;
+  }
+  return `Mesa/balcão${partial} #${input.orderNumber} (${methodLabel})`;
 }

@@ -1536,6 +1536,26 @@ describe('TableServiceController', () => {
       );
     });
 
+    it('T073/T074: o pagamento da comanda entra no caixa com o número e a mesa da comanda', async () => {
+      const order = comandaOrder({ subtotal: 27.07, total: 27.07, comandaTable: '5' });
+      const { cashRegisterService, routes } = setup({
+        cashRegisterService: {},
+        orderRepository: {
+          findById: jest.fn().mockResolvedValue(order),
+          closeTableOrder: jest.fn().mockImplementation(async (_id, _restaurantId, payload) => ({ ...order, ...payload, status: 'entregue' })),
+        },
+        tableRepository: { releaseComanda: jest.fn().mockResolvedValue(undefined) },
+      });
+
+      await runOperatorChain(
+        routes['POST /restaurants/me/table-orders/:id/close'],
+        { restaurantId: 'r-1', user: { uid: 'op-1' }, params: { id: 'o-c23' }, body: { payments: [{ method: 'pix', amount: 27.07 }], clientRequestId: 'c-2' } },
+        { json: jest.fn(), send: jest.fn() },
+      );
+
+      expect(cashRegisterService!.addAutomaticEntry).toHaveBeenCalledWith(expect.objectContaining({ orderId: 'o-c23', orderNumber: 7, comandaNumber: 23, comandaTable: '5', amount: 27.07 }));
+    });
+
     it('AC-21/REQ-30/REQ-31: mesa opcional da comanda; comanda fica fora do mapa de mesas e do balcão', async () => {
       const order = comandaOrder();
       const counter = { ...comandaOrder({ id: 'o-balcao', tableName: 'Balcão' }), comandaNumber: undefined };
