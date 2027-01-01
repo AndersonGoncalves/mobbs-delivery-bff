@@ -1,8 +1,9 @@
 import type { Request, Response, Server } from 'restify';
 
 import { IProspectRepository } from '../domain/repositories/prospect.repository.interface';
-import { IPlacesSearchService } from '../domain/services/i-places-search.service';
+import { PlacesGoogleQuotaError, PlacesLimitReachedError } from '../domain/places-search-limits';
 import { IProspectOutreachService, ProspectBatchRefusedError } from '../domain/services/i-prospect-outreach.service';
+import { ProspectSearchService } from '../domain/services/prospect-search.service';
 import { ProspectsController } from './prospects.controller';
 
 jest.mock('@aws-sdk/s3-request-presigner', () => ({ getSignedUrl: jest.fn().mockResolvedValue('https://s3.example.com/upload-url') }));
@@ -49,21 +50,26 @@ function buildProspect(overrides: Record<string, unknown> = {}) {
   };
 }
 
+const usage = { dayUsed: 3, dayLimit: 30, monthUsed: 120, monthLimit: 900 };
+
 const runningBatch = { id: 'b-1', status: 'running' as const, total: 1, sent: 0, failures: [], startedAt: '2026-12-03T12:00:00.000Z' };
 
 describe('ProspectsController (specs/0123-prospeccao-restaurantes-google-maps)', () => {
   function setup(
     overrides: {
-      placesSearchService?: Partial<IPlacesSearchService>;
+      prospectSearchService?: Partial<Pick<ProspectSearchService, 'search' | 'getUsage'>>;
       prospectRepository?: Partial<IProspectRepository>;
       prospectOutreachService?: Partial<IProspectOutreachService>;
     } = {},
   ) {
-    const placesSearchService: Partial<IPlacesSearchService> = {
-      searchNearby: jest.fn().mockResolvedValue([
-        { placeId: 'place-1', name: 'Pizzaria do João', address: 'Rua A, 123', phone: '(85) 98640-4604', rating: 4.5, latitude: -3.73, longitude: -38.52 },
-      ]),
-      ...overrides.placesSearchService,
+    const prospectSearchService = {
+      search: jest.fn().mockResolvedValue({
+        items: [{ placeId: 'place-1', name: 'Pizzaria do João', address: 'Rua A, 123', phone: '(85) 98640-4604', latitude: -3.73, longitude: -38.52 }],
+        isFull: false,
+        usage,
+      }),
+      getUsage: jest.fn().mockResolvedValue(usage),
+      ...overrides.prospectSearchService,
     };
     const prospectRepository: Partial<IProspectRepository> = {
       findByPlaceId: jest.fn().mockResolvedValue(null),
@@ -81,16 +87,16 @@ describe('ProspectsController (specs/0123-prospeccao-restaurantes-google-maps)',
     const platformAdminMiddleware = jest.fn(async () => {});
     const { application, routes } = buildFakeApplication();
     new ProspectsController(
-      placesSearchService as IPlacesSearchService,
+      prospectSearchService as Pick<ProspectSearchService, 'search' | 'getUsage'>,
       prospectRepository as IProspectRepository,
       platformAdminMiddleware,
       prospectOutreachService as IProspectOutreachService,
     ).initializeRoutes(application);
-    return { routes, placesSearchService, prospectRepository, prospectOutreachService };
+    return { routes, prospectSearchService, prospectRepository, prospectOutreachService };
   }
 
   it('AC-3: GET /platform/prospects/search busca na Google Places API com o ramo mapeado certo', async () => {
-    const { routes, placesSearchService } = setup();
+    const { routes, prospectSearchService } = setup();
     const json = jest.fn();
 
     await runAdminChain(
@@ -99,20 +105,53 @@ describe('ProspectsController (specs/0123-prospeccao-restaurantes-google-maps)',
       { json },
     );
 
-    expect(placesSearchService.searchNearby).toHaveBeenCalledWith({
-      latitude: -3.73,
-      longitude: -38.52,
-      radiusMeters: 5000,
-      query: 'Pizzaria',
-      placesType: 'pizza_restaurant',
-    });
-    expect(json).toHaveBeenCalledWith(200, expect.arrayContaining([expect.objectContaining({ placeId: 'place-1' })]));
+    expect(prospectSearchService.search).toHaveBeenCalledWith(
+      { category: 'pizzaria', latitude: -3.73, longitude: -38.52, radiusMeters: 5000, query: 'Pizzaria', placesType: 'pizza_restaurant' },
+      { refresh: false, expand: false },
+    );
+    expect(json).toHaveBeenCalledWith(
+      200,
+      expect.objectContaining({ items: [expect.objectContaining({ placeId: 'place-1', phone: '(85) 98640-4604' })], usage }),
+    );
+  });
+
+  it('specs/0395 REQ-1/REQ-2: repassa refresh e expand da query string ("false" continua falso)', async () => {
+    const { routes, prospectSearchService } = setup();
+    const query = { latitude: '-3.73', longitude: '-38.52', radiusMeters: '5000', category: 'pizzaria' };
+
+    await runAdminChain(routes['GET /platform/prospects/search'], { query: { ...query, refresh: 'true', expand: 'false' } }, { json: jest.fn() });
+
+    expect(prospectSearchService.search).toHaveBeenCalledWith(expect.anything(), { refresh: true, expand: false });
+  });
+
+  it.each([
+    ['limite próprio do dia (REQ-3)', new PlacesLimitReachedError('day', { ...usage, dayUsed: 30 }), 'Limite de buscas do dia'],
+    ['cota da Google (REQ-5)', new PlacesGoogleQuotaError(), 'cota diária da Google'],
+  ])('specs/0395 AC-4/AC-7: %s responde 429 com mensagem clara', async (_label, error, message) => {
+    const { routes } = setup({ prospectSearchService: { search: jest.fn().mockRejectedValue(error) } });
+
+    await expect(
+      runAdminChain(
+        routes['GET /platform/prospects/search'],
+        { query: { latitude: '-3.73', longitude: '-38.52', radiusMeters: '5000', category: 'pizzaria' } },
+        { json: jest.fn() },
+      ),
+    ).rejects.toMatchObject({ statusCode: 429, message: expect.stringContaining(message) });
+  });
+
+  it('specs/0395 REQ-4: GET /platform/prospects/search/usage devolve o saldo do dia e do mês', async () => {
+    const { routes } = setup();
+    const json = jest.fn();
+
+    await runAdminChain(routes['GET /platform/prospects/search/usage'], {}, { json });
+
+    expect(json).toHaveBeenCalledWith(200, usage);
   });
 
   // REQ-8 — falha da API vira 500 com mensagem clara, não derruba a rota.
   it('AC-5: busca com falha da Google Places API responde 500 com mensagem clara', async () => {
     const { routes } = setup({
-      placesSearchService: { searchNearby: jest.fn().mockRejectedValue(new Error('GOOGLE_PLACES_API_KEY não configurada')) },
+      prospectSearchService: { search: jest.fn().mockRejectedValue(new Error('GOOGLE_PLACES_API_KEY não configurada')) },
     });
 
     await expect(

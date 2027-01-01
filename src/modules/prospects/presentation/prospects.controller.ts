@@ -1,5 +1,5 @@
 import type { Request, Response, Server } from 'restify';
-import { ConflictError, InternalServerError } from 'restify-errors';
+import { ConflictError, InternalServerError, TooManyRequestsError } from 'restify-errors';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
@@ -9,10 +9,11 @@ import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middl
 import { environment } from '../../../shared/config/environment';
 import { s3Client } from '../../../shared/storage/s3-client';
 import { buildPlatformUploadKey } from '../domain/build-platform-upload-key';
+import { PlacesGoogleQuotaError, PlacesLimitReachedError } from '../domain/places-search-limits';
 import { findProspectCategory } from '../domain/prospect-categories';
 import { IProspectRepository } from '../domain/repositories/prospect.repository.interface';
-import { IPlacesSearchService } from '../domain/services/i-places-search.service';
 import { IProspectOutreachService, ProspectBatchRefusedError } from '../domain/services/i-prospect-outreach.service';
+import { ProspectSearchService } from '../domain/services/prospect-search.service';
 import {
   contactAdHocSchema,
   contactProspectsSchema,
@@ -32,7 +33,7 @@ type AsyncHandler = (req: Request, res: Response) => Promise<void>;
  */
 export class ProspectsController extends BaseRouter {
   constructor(
-    private readonly placesSearchService: IPlacesSearchService,
+    private readonly prospectSearchService: Pick<ProspectSearchService, 'search' | 'getUsage'>,
     private readonly prospectRepository: IProspectRepository,
     private readonly platformAdminMiddleware: AsyncHandler,
     private readonly prospectOutreachService: IProspectOutreachService,
@@ -44,22 +45,37 @@ export class ProspectsController extends BaseRouter {
     const adminAuthenticated: AsyncHandler[] = [firebaseAuthMiddleware, this.platformAdminMiddleware];
 
     // REQ-5 — busca na Google Places API; não salva nada ainda (salvar é REQ-6, rota própria).
+    // specs/0395 — resultado guardado (REQ-1, `refresh=true` força a Google), quadrantes só com
+    // `expand=true` (REQ-2), limite próprio do dia/mês (REQ-3) e o saldo na resposta (REQ-4).
     application.get('/platform/prospects/search', ...adminAuthenticated, async (req: Request, res: Response) => {
       const query = parseBody(searchProspectsQuerySchema, req.query);
       const category = findProspectCategory(query.category)!; // já validado pelo enum do schema
       try {
-        const results = await this.placesSearchService.searchNearby({
-          latitude: query.latitude,
-          longitude: query.longitude,
-          radiusMeters: query.radiusMeters,
-          query: category.label,
-          placesType: category.placesType,
-        });
-        res.json(200, results);
+        const result = await this.prospectSearchService.search(
+          {
+            category: category.value,
+            latitude: query.latitude,
+            longitude: query.longitude,
+            radiusMeters: query.radiusMeters,
+            query: category.label,
+            placesType: category.placesType,
+          },
+          { refresh: query.refresh, expand: query.expand },
+        );
+        res.json(200, result);
       } catch (error) {
+        // specs/0395 REQ-3/REQ-5 — limite próprio ou cota da Google: mensagem clara, 429.
+        if (error instanceof PlacesLimitReachedError || error instanceof PlacesGoogleQuotaError) {
+          throw new TooManyRequestsError(error.message);
+        }
         // REQ-8 — chave ausente ou falha da API da Google: aviso claro, nunca derruba o painel.
         throw new InternalServerError(error instanceof Error ? error.message : 'Falha ao buscar na Google Places API');
       }
+    });
+
+    // specs/0395 REQ-4 — saldo do dia e do mês, para a tela mostrar ao abrir.
+    application.get('/platform/prospects/search/usage', ...adminAuthenticated, async (_req: Request, res: Response) => {
+      res.json(200, await this.prospectSearchService.getUsage());
     });
 
     // REQ-6/REQ-9 — salva os selecionados; ignora (não duplica) quem já existe por placeId.

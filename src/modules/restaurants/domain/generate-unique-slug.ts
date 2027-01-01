@@ -6,11 +6,11 @@ import { IRestaurantRepository } from './repositories/restaurant.repository.inte
  * restaurante; nenhum cadastro pode gerar um destes.
  */
 // specs/0111 — `gratis` e `images` (página de cadastro e fotos do site); `help`/`ajuda` (ajuda do app, futuro);
-// `plataforma`/`bloqueado`/`indicacoes` (rotas do web). Mudar esta lista exige ajuste no Nginx do
-// site também.
+// `plataforma`/`bloqueado`/`indicacoes` (rotas do web); specs/0394 — `para` (páginas dos ramos, `/para/<ramo>`).
+// Mudar esta lista exige ajuste no Nginx do site também.
 const RESERVED_SLUGS: ReadonlySet<string> = new Set([
   'painel', 'signup', 'login', 'api', 'assets', 'r', 'www',
-  'gratis', 'images', 'help', 'ajuda', 'plataforma', 'bloqueado', 'indicacoes',
+  'gratis', 'images', 'help', 'ajuda', 'plataforma', 'bloqueado', 'indicacoes', 'para',
 ]);
 
 function slugify(name: string): string {

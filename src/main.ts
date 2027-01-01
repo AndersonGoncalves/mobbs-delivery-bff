@@ -216,6 +216,9 @@ import { startPeriodicWorker } from './shared/utils/periodic-worker';
 import { ProspectsController } from './modules/prospects/presentation/prospects.controller';
 import { ProspectMongooseRepository } from './modules/prospects/infra/repositories/prospect.mongoose.repository';
 import { GooglePlacesService } from './modules/prospects/infra/services/google-places.service';
+import { PlacesUsageMongooseRepository } from './modules/prospects/infra/repositories/places-usage.mongoose.repository';
+import { ProspectSearchCacheMongooseRepository } from './modules/prospects/infra/repositories/prospect-search-cache.mongoose.repository';
+import { ProspectSearchService } from './modules/prospects/domain/services/prospect-search.service';
 import { ProspectOutreachService } from './modules/prospects/infra/services/prospect-outreach.service';
 import { PlatformWhatsAppConnectionService } from './modules/whatsapp-connection/infra/platform-whatsapp-connection.service';
 import { PlatformWhatsAppConnectionController } from './modules/whatsapp-connection/presentation/platform-whatsapp-connection.controller';
@@ -903,7 +906,13 @@ server
     // specs/0123-prospeccao-restaurantes-google-maps / specs/0124-campanha-whatsapp-prospects —
     // painel da plataforma, mesmo acesso de PlatformController.
     new ProspectsController(
-      new GooglePlacesService(environment.googleMaps.placesApiKey),
+      // specs/0395 — resultado guardado, quadrantes sob pedido e limite próprio do dia/mês.
+      new ProspectSearchService(
+        new GooglePlacesService(environment.googleMaps.placesApiKey),
+        new ProspectSearchCacheMongooseRepository(),
+        new PlacesUsageMongooseRepository(),
+        { daily: environment.googleMaps.placesDailyLimit, monthly: environment.googleMaps.placesMonthlyLimit },
+      ),
       prospectRepository,
       buildPlatformAdminMiddleware(parsePlatformAdminEmails(process.env.PLATFORM_ADMIN_EMAILS)),
       prospectOutreachService,

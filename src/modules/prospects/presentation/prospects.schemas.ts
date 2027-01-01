@@ -9,6 +9,9 @@ export const searchProspectsQuerySchema = z.object({
   longitude: z.coerce.number().min(-180).max(180),
   radiusMeters: z.coerce.number().positive().max(MAX_RADIUS_METERS),
   category: z.enum(PROSPECT_CATEGORY_VALUES as [string, ...string[]]),
+  // specs/0395 REQ-1/REQ-2 — vêm na query string ("true"/"false"); `z.coerce.boolean` trataria "false" como true.
+  refresh: z.enum(['true', 'false']).optional().transform((value) => value === 'true'),
+  expand: z.enum(['true', 'false']).optional().transform((value) => value === 'true'),
 });
 
 const saveProspectItemSchema = z.object({

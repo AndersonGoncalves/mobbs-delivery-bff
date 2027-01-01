@@ -2,6 +2,12 @@ import * as dotenv from 'dotenv';
 
 dotenv.config({ path: '.env' });
 
+/** Inteiro positivo da variável de ambiente, ou o padrão quando vazia/inválida. */
+function positiveIntOr(value: string | undefined, fallback: number): number {
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
 export const environment = {
   server: {
     port: Number(process.env.SERVER_PORT) || 3001,
@@ -35,6 +41,10 @@ export const environment = {
    * lança erro claro em runtime (REQ-8), nunca derruba o resto do painel da plataforma. */
   googleMaps: {
     placesApiKey: process.env.GOOGLE_PLACES_API_KEY,
+    // specs/0395-prospeccao-sem-custo-google REQ-3/D2 — chamadas à Places API por dia e por mês. A busca com
+    // telefone é "Text Search Enterprise" (1.000 grátis/mês): 900 fica dentro da faixa grátis com folga.
+    placesDailyLimit: positiveIntOr(process.env.GOOGLE_PLACES_DAILY_LIMIT, 30),
+    placesMonthlyLimit: positiveIntOr(process.env.GOOGLE_PLACES_MONTHLY_LIMIT, 900),
   },
   /** specs/0101-integracao-asaas (fase 1, só Pix) — `apiKey` é da conta MÃE/plataforma, usada só
    * pra criar a subconta de cada restaurante (`POST /v3/accounts`); depois disso, toda chamada

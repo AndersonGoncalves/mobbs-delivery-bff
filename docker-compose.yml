@@ -38,6 +38,10 @@ services:
       # specs/0123-prospeccao-restaurantes-google-maps — chave de SERVIDOR (Places API New). Sem ela,
       # a busca de prospects lança erro claro (REQ-8), o resto do BFF continua funcionando normalmente.
       - GOOGLE_PLACES_API_KEY=${GOOGLE_PLACES_API_KEY}
+      # specs/0395-prospeccao-sem-custo-google — limite próprio de chamadas à Places API (padrão 30/dia e
+      # 900/mês, dentro das 1.000 grátis por mês da Google). Vazio = padrão.
+      - GOOGLE_PLACES_DAILY_LIMIT=${GOOGLE_PLACES_DAILY_LIMIT:-30}
+      - GOOGLE_PLACES_MONTHLY_LIMIT=${GOOGLE_PLACES_MONTHLY_LIMIT:-900}
       # specs/0101-integracao-asaas — chave da conta MÃE/plataforma (cria subcontas por
       # restaurante, nunca a chave de um restaurante específico). Sem ela, o cadastro de
       # subconta falha com erro claro (AsaasOnboardingController). O valor em `.env` precisa
