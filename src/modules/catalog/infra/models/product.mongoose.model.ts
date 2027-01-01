@@ -86,6 +86,9 @@ const productSchema = new Schema(
     cestCode: { type: String },
     gtin: { type: String },
     unit: { type: String, enum: ['UN', 'KG', 'L', 'CX', 'PC', 'M'], required: true, default: 'UN' },
+    // specs/0379 REQ-1/D8 — venda por peso (preço do quilo) e cobrança mínima em kg.
+    soldByWeight: { type: Boolean },
+    minimumChargeKg: { type: Number, min: 0 },
     activeDays: { type: [String], default: [] },
     isAlcoholic: { type: Boolean, required: true, default: false },
     // specs/0287 REQ-1 — produto antigo sem o campo é lido como `true` (`?? true` nos repositórios).

@@ -1,4 +1,6 @@
 import type { PendingMercadoPagoPixCanceller } from '../../orders/domain/services/pending-mercado-pago-pix-canceller';
+import { recordAudit } from '../../audit-log/domain/audit-recorder';
+import { formatKg } from '../../orders/domain/format-order-item-quantity';
 import {
   canSeeCustomerData,
   customerNameForRestaurant,
@@ -27,6 +29,7 @@ import { resolveInitialOrderStatus } from '../../orders/domain/resolve-initial-o
 import { findOrderItemPriceMismatches } from '../../orders/domain/validate-order-item-price';
 import { findInvalidSelectionGroup, selectionRuleMessage } from '../../orders/domain/find-invalid-selection-group';
 import { resolveOrderItemFromCatalog } from '../../orders/domain/resolve-order-item-linked-products';
+import { assertOrderItemQuantities } from '../../orders/domain/order-item-quantity';
 import { IProduct } from '../../catalog/domain/entities/product.entity';
 import { IOrder, IOrderItem, OrderType, PaymentMethod } from '../../orders/domain/entities/order.entity';
 import { IOrderRepository } from '../../orders/domain/repositories/order.repository.interface';
@@ -48,6 +51,7 @@ import { applyManualAdjustment } from '../domain/apply-manual-adjustment';
 import { IOperatorDraft, OperatorDraftModality } from '../domain/entities/operator-draft.entity';
 import { validateDraftForFinalize } from '../domain/validate-draft-for-finalize';
 import { ORDER_PIX_EXPIRATION_MINUTES, OrderPixChargeService } from '../../orders/domain/services/order-pix-charge.service';
+import { buildOrderPixCode } from '../../orders/domain/build-order-pix-code';
 import type { IPlatformConfigRepository } from '../../platform-config/domain/platform-config.repository.interface';
 import { IOperatorDraftRepository } from '../domain/repositories/operator-draft.repository.interface';
 import {
@@ -58,6 +62,8 @@ import {
   quickCreateCustomerSchema,
   saveOperatorDraftSchema,
 } from './operator-drafts.schemas';
+import { cashMovementOperatorFrom } from '../../financeiro/domain/cash-movement-operator';
+import type { CashMovementOperator } from '../../financeiro/domain/repositories/cash-register.repository.interface';
 
 type AsyncHandler = (req: Request, res: Response) => Promise<void>;
 
@@ -189,7 +195,7 @@ export class OperatorDraftsController extends BaseRouter {
         && (order.source === 'operador-web' || order.source === 'operador-extensao')
         && order.status !== 'entregue' && order.status !== 'cancelado';
       if (!isOpenCounter || !this.tableOrderService) throw new NotFoundError('Venda de balcão aberta não encontrada');
-      res.json(200, await this.tableOrderService.cancelOrder(req.restaurantId!, order!.id, 'Cliente desistiu do Pix no balcão', req.operatorId!));
+      res.json(200, await this.tableOrderService.cancelOrder(req.restaurantId!, order!.id, 'Cliente desistiu do Pix no balcão', req.operatorId!, cashMovementOperatorFrom(req)));
     });
 
     // REQ-14/REQ-15 — busca por telefone (normalizado, sem duplicar por formatação), escopada ao
@@ -300,6 +306,21 @@ export class OperatorDraftsController extends BaseRouter {
     }
   }
 
+  /**
+   * specs/0337 REQ-8 — loja sem Mercado Pago, com chave Pix: copia e cola da chave manual com o valor do pedido (o mesmo
+   * BR Code do app e do WhatsApp). Não confirma sozinho (`manual: true`, sem validade). `undefined` sem chave ou se o
+   * código não puder ser montado — nunca derruba o finalize.
+   */
+  private manualPix(order: IOrder, restaurant: IRestaurant): { code: string; manual: true } | undefined {
+    try {
+      const code = buildOrderPixCode(restaurant, order);
+      return code ? { code, manual: true } : undefined;
+    } catch (error) {
+      console.error(`[operator-drafts] erro montando o Pix da chave manual do pedido ${order.id}:`, error);
+      return undefined;
+    }
+  }
+
   /** specs/0271 REQ-1 / specs/0337 REQ-1 — loja com Mercado Pago conectado e a integração ligada na plataforma. */
   private async canChargePix(restaurant: IRestaurant): Promise<boolean> {
     if (!this.orderPixChargeService || !restaurant.mercadoPagoAccessToken) return false;
@@ -406,7 +427,7 @@ export class OperatorDraftsController extends BaseRouter {
 
     try {
       const orderType = MODALITY_TO_ORDER_TYPE[current.modality];
-      const { subtotal } = computeOrderPricing({ items: current.items, deliveryFee: 0, discount: 0, cashbackUsed: 0 });
+      const { subtotal } = computeOrderPricing({ items: orderItems, deliveryFee: 0, discount: 0, cashbackUsed: 0 });
       const deliveryFee = resolveDeliveryFee(restaurant, { orderType, deliveryNeighborhood: current.deliveryNeighborhood });
 
       let discount = 0;
@@ -423,7 +444,7 @@ export class OperatorDraftsController extends BaseRouter {
         couponCode = coupon!.code;
       }
 
-      const { total: totalBeforeAdjustment } = computeOrderPricing({ items: current.items, deliveryFee, discount, cashbackUsed: 0 });
+      const { total: totalBeforeAdjustment } = computeOrderPricing({ items: orderItems, deliveryFee, discount, cashbackUsed: 0 });
       const total = applyManualAdjustment(totalBeforeAdjustment, current.adjustment);
 
       // REQ-21/AC-14 — "R$ 40,00 é rejeitado" quando o total é R$ 45,00: troco informado nunca
@@ -450,6 +471,8 @@ export class OperatorDraftsController extends BaseRouter {
       const initialStatus = resolveInitialOrderStatus(current.paymentMethod!, restaurant);
       // specs/0337 REQ-1 — balcão com Pix e Mercado Pago: a venda espera o pagamento (precisa do `Payment` para o Pix).
       const counterAwaitsPix = current.modality === 'counter' && current.paymentMethod === 'pix' && (await this.canChargePix(restaurant));
+      // specs/0337 REQ-8 — sem Mercado Pago, com chave Pix: o balcão também espera ("Já recebi o pagamento" fecha).
+      const counterAwaitsManualPix = current.modality === 'counter' && current.paymentMethod === 'pix' && !counterAwaitsPix && !!restaurant.pixKey;
       const order = await this.orderRepository.create({
         id: orderId,
         idempotencyKey: payload.clientRequestId,
@@ -472,6 +495,17 @@ export class OperatorDraftsController extends BaseRouter {
         trackPayment: counterAwaitsPix,
       });
 
+      // specs/0379 D3 — peso digitado à mão (balança desligada ou com defeito) fica no registro de atividades.
+      const manualWeights = order.items.filter((item) => item.soldByWeight && item.weightSource === 'manual');
+      if (manualWeights.length > 0) {
+        recordAudit(req, {
+          area: 'pedidos',
+          action: 'order.item.weight_manual',
+          description: `Digitou o peso à mão no pedido #${order.orderNumber}: ${manualWeights.map((item) => `${item.productName} ${formatKg(item.weighedKg ?? item.quantity)} kg`).join(', ')}`,
+          target: { type: 'order', id: order.id, label: `Pedido #${order.orderNumber}` },
+        });
+      }
+
       // specs/0249 S44 — ver `StockReservationService.labelOrderReservations`.
       if (restaurant.stockControlEnabled && this.stockReservationService) {
         await this.stockReservationService.labelOrderReservations(restaurantId, orderId, order.orderNumber, order.items);
@@ -486,17 +520,21 @@ export class OperatorDraftsController extends BaseRouter {
       // specs/0337 REQ-1/REQ-6 — balcão com Pix do Mercado Pago fica aberto aguardando o pagamento (o aviso do Mercado
       // Pago fecha, REQ-3); se o Pix não saiu, cancela o `Payment` e fecha na hora, como antes.
       let finalOrder = order;
-      let pix: Awaited<ReturnType<OperatorDraftsController['tryChargePix']>>;
-      if (counterAwaitsPix) {
+      let pix: Awaited<ReturnType<OperatorDraftsController['tryChargePix']>> | ReturnType<OperatorDraftsController['manualPix']>;
+      if (counterAwaitsManualPix) {
+        pix = this.manualPix(order, restaurant);
+        if (!pix) finalOrder = await this.closeCounterOrder(order, operatorId, payload.clientRequestId, cashMovementOperatorFrom(req));
+      } else if (counterAwaitsPix) {
         pix = await this.tryChargePix(order, restaurant);
         if (!pix || 'error' in pix) {
           // `closeOrder` cancela o `Payment` pendente e a cobrança que tenha ficado no Mercado Pago (specs/0337 REQ-5).
-          finalOrder = await this.closeCounterOrder(order, operatorId, payload.clientRequestId);
+          finalOrder = await this.closeCounterOrder(order, operatorId, payload.clientRequestId, cashMovementOperatorFrom(req));
           pix = { error: true };
         }
       } else {
-        if (current.modality === 'counter') finalOrder = await this.closeCounterOrder(order, operatorId, payload.clientRequestId);
-        pix = current.modality === 'counter' ? undefined : await this.tryChargePix(order, restaurant);
+        if (current.modality === 'counter') finalOrder = await this.closeCounterOrder(order, operatorId, payload.clientRequestId, cashMovementOperatorFrom(req));
+        // specs/0337 REQ-8 — delivery/retirada sem Mercado Pago: QR da chave manual (confirma pelo "Pix recebido").
+        pix = current.modality === 'counter' ? undefined : (await this.tryChargePix(order, restaurant)) ?? (order.paymentMethod === 'pix' && !(await this.canChargePix(restaurant)) ? this.manualPix(order, restaurant) : undefined);
       }
       await this.markEncomendaConverted(current, order);
 
@@ -538,12 +576,20 @@ export class OperatorDraftsController extends BaseRouter {
     console.warn(`[operator-drafts] finalização interrompida, pedido ${order.id} já criado — espaço liberado`);
     const clientRequestId = draft.claimedClientRequestId ?? order.id;
     // specs/0337 REQ-1 — balcão aguardando o Pix do Mercado Pago fica aberto: quem fecha é o aviso de pagamento.
-    const awaitingPix = !!this.pendingPixCanceller && (await this.pendingPixCanceller.hasPendingPix(order.id));
+    const awaitingPix = (!!this.pendingPixCanceller && (await this.pendingPixCanceller.hasPendingPix(order.id)))
+      || (draft.modality === 'counter' && (await this.awaitsManualPix(order)));
     if (draft.modality === 'counter' && !awaitingPix && order.status !== 'entregue' && order.status !== 'cancelado') {
       await this.closeCounterOrder(order, operatorId, clientRequestId);
     }
     await this.markEncomendaConverted(draft, order);
     return this.operatorDraftRepository.releaseClaim(restaurantId, operatorId, slot, { orderId: order.id, clientRequestId });
+  }
+
+  /** specs/0337 REQ-8 — balcão com Pix da chave manual fica aberto: quem fecha é o "Já recebi o pagamento". */
+  private async awaitsManualPix(order: IOrder): Promise<boolean> {
+    if (order.paymentMethod !== 'pix') return false;
+    const restaurant = await this.restaurantRepository.findById(order.restaurantId);
+    return !!restaurant?.pixKey && !(await this.canChargePix(restaurant));
   }
 
   /** specs/0250 REQ-8 — nunca falha a finalização: o pedido já existe; no pior caso a encomenda
@@ -557,7 +603,7 @@ export class OperatorDraftsController extends BaseRouter {
     }
   }
 
-  private async closeCounterOrder(order: IOrder, operatorId: string, clientRequestId: string): Promise<IOrder> {
+  private async closeCounterOrder(order: IOrder, operatorId: string, clientRequestId: string, cashOperator?: CashMovementOperator): Promise<IOrder> {
     if (!this.tableOrderService) return order;
     try {
       return await this.tableOrderService.closeOrder(
@@ -566,6 +612,8 @@ export class OperatorDraftsController extends BaseRouter {
         [{ method: order.paymentMethod, amount: order.total }],
         operatorId,
         clientRequestId,
+        // specs/0387 REQ-2 — quem finalizou a venda no PDV.
+        cashOperator,
       );
     } catch (error) {
       console.error(`[operator-drafts] erro inesperado fechando automaticamente o pedido de balcão ${order.id}:`, error);
@@ -591,6 +639,8 @@ export class OperatorDraftsController extends BaseRouter {
       const description = mismatches.map((mismatch) => `${mismatch.productName} (enviado R$ ${mismatch.sentUnitPrice})`).join(', ');
       throw new BadRequestError(`Preço divergente do catálogo atual: ${description}`);
     }
+    // specs/0379 REQ-11 — PDV (web e extensão) é o único canal que vende por peso.
+    assertOrderItemQuantities(items, productsById, { allowWeighed: true });
 
     return items.map((item) => {
       const product = productsById.get(item.productId)!;

@@ -1,4 +1,6 @@
 import { IOrder, PaymentMethod } from '../../orders/domain/entities/order.entity';
+import { countOrderItems, weighedItemDetailLines } from '../../orders/domain/format-order-item-quantity';
+import { orderItemLineTotal } from '../../orders/domain/line-total';
 import { IRestaurant } from '../../restaurants/domain/entities/restaurant.entity';
 import { ICustomer } from '../../customers/domain/entities/customer.entity';
 import { formatBrasiliaDateTime } from '../../../shared/utils/brasilia-date-time';
@@ -103,7 +105,7 @@ const PAYMENT_LABELS: Record<PaymentMethod, string> = {
  */
 export function buildFiscalReceiptLines(order: IOrder, restaurant: IRestaurant, customer: ICustomer | null): ReceiptLine[] {
   const fiscal = order.fiscal!;
-  const itemCount = order.items.reduce((sum, item) => sum + item.quantity, 0);
+  const itemCount = countOrderItems(order.items);
   const lines: ReceiptLine[] = [];
 
   // Pedido explícito do usuário (16/11/2026) — cabeçalho inteiro vem do XML da nota (dados reais
@@ -148,7 +150,10 @@ export function buildFiscalReceiptLines(order: IOrder, restaurant: IRestaurant, 
   // Pedido explícito do usuário (17/11/2026) — cada item em duas colunas (descrição à esquerda,
   // valor na ponta direita), mesmo padrão já usado em TOTAL/Forma de pagamento.
   for (const item of order.items) {
-    lines.push({ text: twoColumn(`# ${item.quantity}x ${stripAccents(item.productName)}`, money(item.unitPrice * item.quantity)) });
+    // specs/0379 REQ-8 — item por peso: nome + valor e, embaixo, "0,452 kg x R$59,90/kg".
+    const prefix = item.soldByWeight ? '' : `${item.quantity}x `;
+    lines.push({ text: twoColumn(`# ${prefix}${stripAccents(item.productName)}`, money(orderItemLineTotal(item))) });
+    for (const detail of weighedItemDetailLines(item)) lines.push({ text: `  ${detail}` });
   }
   if (order.deliveryFee > 0) {
     lines.push({ text: twoColumn('# Taxa de entrega', money(order.deliveryFee)) });

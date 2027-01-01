@@ -1,5 +1,14 @@
 import { CashMovementType, ICashMovementEntry, ICashRegisterSession } from '../entities/cash-register.entity';
 
+/** specs/0387 REQ-1 — usuário do movimento: `id` do operador e o nome (ou e-mail) no momento. */
+export interface CashMovementOperator {
+  id?: string;
+  name: string;
+}
+
+/** specs/0387 REQ-3 — movimento sem pessoa por trás (banco, marketplace, abertura/fechamento automático). */
+export const AUTOMATIC_CASH_OPERATOR_NAME = 'Automático';
+
 export interface NewCashMovementInput {
   type: CashMovementType;
   amount: number;
@@ -8,6 +17,8 @@ export interface NewCashMovementInput {
   orderId?: string;
   paymentMethod?: string;
   paymentId?: string;
+  /** specs/0387 REQ-1 — quem fez o movimento; ausente = "Automático" (ver `CashMovementOperator`). */
+  operator?: CashMovementOperator;
   /** QA B17 (04/12/2026) — só a reconstrução (`syncOpenSession`): o horário em que a venda aconteceu, não o de agora. */
   createdAt?: Date;
 }
@@ -56,6 +67,8 @@ export interface ICashRegisterRepository {
    * concorrente). */
   reopen(sessionId: string, reopenedBy?: string, now?: Date): Promise<ICashRegisterSession>;
   /** specs/0342 REQ-3 — grava o fundo de troco conferido de um caixa aberto (ConflictError se já fechado). */
+  /** specs/0380 REQ-9 — marca o fechamento automático adiado, só na primeira vez por sessão (`true` = marcou agora). */
+  markAutoCloseBlocked(sessionId: string, summary: string, now?: Date): Promise<boolean>;
   confirmOpeningBalance(sessionId: string, openingBalance: number, confirmedBy?: string, now?: Date): Promise<ICashRegisterSession>;
   /** Pedido explícito do usuário (18/11/2026) — tela de suporte da plataforma: acha o caixa
    * fechado mais recente do restaurante pra reabrir sem o admin precisar saber o `sessionId`

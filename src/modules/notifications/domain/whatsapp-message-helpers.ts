@@ -1,4 +1,6 @@
 import { IOrderItem, IOrderItemSelection, PaymentMethod } from '../../orders/domain/entities/order.entity';
+import { orderItemQuantityPrefix } from '../../orders/domain/format-order-item-quantity';
+import { orderItemLineTotal } from '../../orders/domain/line-total';
 import { environment } from '../../../shared/config/environment';
 
 /**
@@ -83,7 +85,7 @@ export function renderSelections(selections: IOrderItemSelection[] | undefined, 
 }
 
 export function renderItem(item: IOrderItem): string {
-  const lines = [`${item.quantity}x ${item.productName} — ${formatCurrency(item.unitPrice * item.quantity)}`];
+  const lines = [`${orderItemQuantityPrefix(item)} ${item.productName} — ${formatCurrency(orderItemLineTotal(item))}`];
   const selections = renderSelections(item.selections, '  ');
   if (selections) lines.push(selections);
   if (item.notes) lines.push(`  Obs.: ${item.notes}`);

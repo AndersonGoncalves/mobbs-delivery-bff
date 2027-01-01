@@ -47,6 +47,15 @@ export interface IOrderItem {
   unitPrice: number;
   notes?: string;
   stockReservations?: IOrderItemStockReservation[];
+  /** specs/0379 REQ-12 — cópia do produto na venda: item vendido por peso. `quantity` é o peso cobrado em kg
+   * (até 3 casas) e `unitPrice` o preço do quilo. Ausente = item por unidade (quantidade inteira). */
+  soldByWeight?: boolean;
+  /** specs/0379 REQ-12 — unidade comercial do produto na venda (NFC-e usa esta cópia, não o produto atual). */
+  unit?: 'UN' | 'KG' | 'L' | 'CX' | 'PC' | 'M';
+  /** specs/0379 D8 — peso real da balança quando a cobrança mínima foi aplicada (menor que `quantity`). */
+  weighedKg?: number;
+  /** specs/0379 D3 — de onde veio o peso: balança, digitado à mão ou etiqueta. */
+  weightSource?: 'scale' | 'manual' | 'label';
 }
 
 export interface IOrderItemStockReservation {
@@ -148,6 +157,10 @@ export interface IOrder {
   /** specs/0120 — snapshot de mesa/balcão e garçom informativo do pedido de salão. */
   tableId?: string;
   tableName?: string;
+  /** specs/0379 REQ-20/REQ-29 — número do cartão de comanda (self-service "paga na saída"); pedido de mesa sem
+   * `tableId`, que não é mesa nem balcão. `comandaTable`: mesa onde o cliente sentou, opcional (REQ-30). */
+  comandaNumber?: number;
+  comandaTable?: string;
   tableWaiter?: { id: string; name: string };
   serviceChargePercent?: number;
   serviceChargeAmount?: number;

@@ -16,4 +16,9 @@ export interface IRestaurantTableRepository {
   claimForOrder(id: string, restaurantId: string, orderId: string): Promise<boolean>;
   releaseFromOrder(id: string, restaurantId: string, orderId: string): Promise<boolean>;
   updatePosition(id: string, restaurantId: string, position: TablePosition): Promise<RestaurantTable | null>;
+  /** specs/0379 REQ-29 — pedido que está com a comanda `number` (pode estar velho: quem chama confere). */
+  findComandaOrderId(restaurantId: string, number: number): Promise<string | null>;
+  /** Prende a comanda ao pedido. Com `staleOrderId`, só troca se a trava ainda for desse pedido velho. */
+  claimComanda(restaurantId: string, number: number, orderId: string, staleOrderId?: string): Promise<boolean>;
+  releaseComanda(restaurantId: string, number: number, orderId: string): Promise<void>;
 }

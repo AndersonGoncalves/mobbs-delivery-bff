@@ -556,6 +556,19 @@ describe('OperatorDraftsController (specs/0174-pdv-extensao-chrome-lateral)', ()
         expect(orderRepository.create).not.toHaveBeenCalled();
       });
 
+      it.each([
+        ['com chave Pix (aguarda o "Já recebi")', 'pix@exemplo.com', false],
+        ['sem chave Pix (fecha como antes)', undefined, true],
+      ])('specs/0337 AC-6: finalização interrompida de balcão com Pix sem Mercado Pago, %s', async (_label, pixKey, closes) => {
+        const findById = jest.fn().mockResolvedValue({ id: 'o-x', restaurantId: 'r-1', orderType: 'table', status: 'aguardandoConfirmacao', paymentMethod: 'pix', total: 20, items: [], tablePayments: [] });
+        const { routes, orderRepository } = setup(
+          { status: 'finalizing', claimedOrderId: 'o-x', claimedClientRequestId: 'a', updatedAt: oldDate(), paymentMethod: 'pix' },
+          { orderRepository: { findById }, enableTableOrderService: true, restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ name: 'Pizzaria Teste', pixKey })) } },
+        );
+        expect((await run(routes, GET)).body.status).toBe('draft');
+        expect(orderRepository.closeTableOrder).toHaveBeenCalledTimes(closes ? 1 : 0);
+      });
+
       it('finalização recente (menos de 2 min) não é mexida', async () => {
         const { routes } = setup({ status: 'finalizing', claimedOrderId: 'o-x', updatedAt: new Date().toISOString() });
         expect((await run(routes, GET)).body.status).toBe('finalizing');
@@ -893,13 +906,13 @@ describe('OperatorDraftsController (specs/0174-pdv-extensao-chrome-lateral)', ()
 
     async function finalize(
       modality: 'pickup' | 'counter',
-      options: { charge?: jest.Mock; mercadoPagoAccessToken?: string; integrationEnabled?: boolean; paymentMethod?: string } = {},
+      options: { charge?: jest.Mock; mercadoPagoAccessToken?: string; integrationEnabled?: boolean; paymentMethod?: string; pixKey?: string } = {},
     ) {
       const charge = options.charge ?? jest.fn().mockResolvedValue('000201-pix-mp');
       const isMercadoPagoIntegrationEnabled = jest.fn().mockResolvedValue(options.integrationEnabled ?? true);
       const { routes } = buildController({
         restaurantRepository: {
-          findById: jest.fn().mockResolvedValue(buildRestaurant({ mercadoPagoAccessToken: 'mercadoPagoAccessToken' in options ? options.mercadoPagoAccessToken : 'token-loja' })),
+          findById: jest.fn().mockResolvedValue(buildRestaurant({ name: 'Pizzaria Teste', pixKey: options.pixKey, mercadoPagoAccessToken: 'mercadoPagoAccessToken' in options ? options.mercadoPagoAccessToken : 'token-loja' })),
         },
         orderPixChargeService: { charge },
         platformConfigRepository: { isMercadoPagoIntegrationEnabled },
@@ -942,19 +955,44 @@ describe('OperatorDraftsController (specs/0174-pdv-extensao-chrome-lateral)', ()
     });
   });
 
+  // specs/0337 REQ-8 — delivery/retirada sem Mercado Pago: QR da chave manual (confirma pelo "Pix recebido").
+  describe('POST .../finalize — specs/0337 REQ-8 Pix da chave manual na retirada', () => {
+    function req(body: Record<string, unknown>) {
+      return { ...baseReq, params: { slot: '1' }, body };
+    }
+    it.each<[string, { mercadoPagoAccessToken?: string; integrationEnabled?: boolean }]>([
+      ['sem Mercado Pago', { mercadoPagoAccessToken: undefined }],
+      ['integração desligada na plataforma', { integrationEnabled: false }],
+    ])('specs/0337 AC-6: retirada com Pix, %s e chave Pix — devolve o Pix manual', async (_label, options) => {
+      const { routes } = buildController({
+        restaurantRepository: { findById: jest.fn().mockResolvedValue(buildRestaurant({ name: 'Pizzaria Teste', pixKey: 'pix@exemplo.com', mercadoPagoAccessToken: 'mercadoPagoAccessToken' in options ? options.mercadoPagoAccessToken : 'token-loja' })) },
+        orderPixChargeService: { charge: jest.fn() },
+        platformConfigRepository: { isMercadoPagoIntegrationEnabled: jest.fn().mockResolvedValue(options.integrationEnabled ?? true) },
+      });
+      await runOperatorChain(
+        routes['PUT /restaurants/me/operator-drafts/:slot'],
+        req({ revision: 0, modality: 'pickup', items: [buildItem()], paymentMethod: 'pix', customerName: 'Ana', customerPhone: '5511999999999' }),
+        { json: jest.fn() },
+      );
+      const res = { json: jest.fn() };
+      await runOperatorChain(routes['POST /restaurants/me/operator-drafts/:slot/finalize'], req({ revision: 1, clientRequestId: 'req-manual' }), res);
+      expect((res.json as jest.Mock).mock.calls[0][1].pix).toEqual({ code: expect.stringContaining('pix@exemplo.com'), manual: true });
+    });
+  });
+
   // specs/0337 — Pix do Mercado Pago no balcão: a venda espera o pagamento em vez de fechar na hora.
   describe('POST .../finalize — specs/0337 Pix no balcão', () => {
     function req(body: Record<string, unknown>) {
       return { ...baseReq, params: { slot: '1' }, body };
     }
 
-    async function finalizeCounter(options: { charge?: jest.Mock; mercadoPagoAccessToken?: string; paymentMethod?: string } = {}) {
+    async function finalizeCounter(options: { charge?: jest.Mock; mercadoPagoAccessToken?: string; paymentMethod?: string; pixKey?: string } = {}) {
       const charge = options.charge ?? jest.fn().mockResolvedValue('000201-pix-balcao');
       const pendingPixCanceller = { cancel: jest.fn().mockResolvedValue(undefined), hasPendingPix: jest.fn().mockResolvedValue(false) };
       const built = buildController({
         enableTableOrderService: true,
         restaurantRepository: {
-          findById: jest.fn().mockResolvedValue(buildRestaurant({ mercadoPagoAccessToken: 'mercadoPagoAccessToken' in options ? options.mercadoPagoAccessToken : 'token-loja' })),
+          findById: jest.fn().mockResolvedValue(buildRestaurant({ name: 'Pizzaria Teste', pixKey: options.pixKey, mercadoPagoAccessToken: 'mercadoPagoAccessToken' in options ? options.mercadoPagoAccessToken : 'token-loja' })),
         },
         orderPixChargeService: { charge },
         platformConfigRepository: { isMercadoPagoIntegrationEnabled: jest.fn().mockResolvedValue(true) },
@@ -997,6 +1035,23 @@ describe('OperatorDraftsController (specs/0174-pdv-extensao-chrome-lateral)', ()
       expect(body.pix).toBeUndefined();
       expect(body.order.status).toBe('entregue');
       expect(orderRepository.create).toHaveBeenCalledWith(expect.objectContaining({ trackPayment: false }));
+    });
+
+    it('specs/0337 AC-6/REQ-8: sem Mercado Pago, com chave Pix — devolve o Pix da chave manual e NÃO fecha a venda', async () => {
+      const { body, charge, orderRepository } = await finalizeCounter({ mercadoPagoAccessToken: undefined, pixKey: 'pix@exemplo.com' });
+
+      expect(charge).not.toHaveBeenCalled();
+      expect(body.pix).toEqual({ code: expect.stringContaining('pix@exemplo.com'), manual: true });
+      expect(body.order.status).not.toBe('entregue');
+      expect(orderRepository.create).toHaveBeenCalledWith(expect.objectContaining({ trackPayment: false }));
+      expect(orderRepository.closeTableOrder).not.toHaveBeenCalled();
+    });
+
+    it('specs/0337 AC-6: Mercado Pago conectado continua com o Pix dele mesmo tendo chave manual', async () => {
+      const { body } = await finalizeCounter({ pixKey: 'pix@exemplo.com' });
+
+      expect(body.pix.code).toBe('000201-pix-balcao');
+      expect(body.pix.manual).toBeUndefined();
     });
 
     it('specs/0337 AC-3: "Cancelar venda" cancela o balcão aberto e a cobrança pendente', async () => {

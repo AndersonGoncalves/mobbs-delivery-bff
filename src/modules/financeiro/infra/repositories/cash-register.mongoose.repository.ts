@@ -5,6 +5,7 @@ import {
   ICashRegisterSession,
 } from '../../domain/entities/cash-register.entity';
 import {
+  AUTOMATIC_CASH_OPERATOR_NAME,
   CloseCashRegisterResult,
   ICashRegisterRepository,
   NewCashMovementInput,
@@ -35,6 +36,8 @@ interface SessionLeanDocument {
   reopenedAt?: Date;
   openingConfirmedBy?: string;
   openingConfirmedAt?: Date;
+  autoCloseBlockedAt?: Date;
+  autoCloseBlockedSummary?: string;
 }
 
 interface MovementLeanDocument {
@@ -46,6 +49,8 @@ interface MovementLeanDocument {
   orderId?: string;
   paymentMethod?: string;
   paymentId?: string;
+  operatorId?: string;
+  operatorName?: string;
   createdAt: Date;
 }
 
@@ -69,6 +74,7 @@ function toSessionEntity(doc: SessionLeanDocument): ICashRegisterSession {
     reopenedAt: doc.reopenedAt?.toISOString(),
     openingConfirmedBy: doc.openingConfirmedBy,
     openingConfirmedAt: doc.openingConfirmedAt?.toISOString(),
+    ...(doc.autoCloseBlockedAt ? { autoCloseBlockedAt: doc.autoCloseBlockedAt.toISOString(), autoCloseBlockedSummary: doc.autoCloseBlockedSummary } : {}),
   };
 }
 
@@ -82,6 +88,8 @@ function toMovementEntity(doc: MovementLeanDocument): ICashMovementEntry {
     orderId: doc.orderId,
     paymentMethod: doc.paymentMethod,
     paymentId: doc.paymentId,
+    ...(doc.operatorName ? { operatorName: doc.operatorName } : {}),
+    ...(doc.operatorId ? { operatorId: doc.operatorId } : {}),
     createdAt: doc.createdAt.toISOString(),
   };
 }
@@ -237,6 +245,9 @@ export class CashRegisterMongooseRepository implements ICashRegisterRepository {
         orderId: input.orderId,
         paymentMethod: input.paymentMethod,
         paymentId: input.paymentId,
+        // specs/0387 REQ-1/REQ-3 — sem usuário informado = "Automático".
+        operatorId: input.operator?.id,
+        operatorName: input.operator?.name || AUTOMATIC_CASH_OPERATOR_NAME,
         // QA B17 — reconstrução grava o horário da venda (o `timestamps` do Mongoose só preenche quando ausente).
         ...(input.createdAt ? { createdAt: input.createdAt } : {}),
       });
@@ -367,6 +378,15 @@ export class CashRegisterMongooseRepository implements ICashRegisterRepository {
     ).lean<SessionLeanDocument>();
     if (!doc) throw new ConflictError('O caixa já foi fechado — atualize a página');
     return toSessionEntity(doc);
+  }
+
+  /** specs/0380 REQ-9 — grava só na primeira vez por sessão (o filtro exige o campo ausente); `true` = gravou agora. */
+  async markAutoCloseBlocked(sessionId: string, summary: string, now: Date = new Date()): Promise<boolean> {
+    const result = await CashRegisterSessionModel.updateOne(
+      { _id: sessionId, status: 'aberto', autoCloseBlockedAt: { $exists: false } },
+      { $set: { autoCloseBlockedAt: now, autoCloseBlockedSummary: summary } },
+    );
+    return result.modifiedCount > 0;
   }
 
   /** specs/0118-controle-caixa-automatico-redes-sociais REQ-10. */

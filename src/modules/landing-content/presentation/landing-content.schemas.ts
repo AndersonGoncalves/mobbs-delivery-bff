@@ -23,7 +23,8 @@ const featureGroupSchema = z.object({
 
 const howItWorksSchema = z.object({
   id: itemId,
-  title: z.string().trim().min(1, 'Informe o título').max(120),
+  // specs/0369 T045 (26/12/2026) — título opcional: vazio, a página não mostra a linha "1. título".
+  title: z.string().trim().max(120).default(''),
   description: z.string().trim().max(1000).default(''),
   mediaType: z.enum(['youtube', 'image']),
   mediaUrl: z.string().trim().min(1, 'Informe o vídeo ou a imagem').max(2048),

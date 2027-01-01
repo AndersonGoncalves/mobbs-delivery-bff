@@ -23,7 +23,7 @@ export const HELP_VIDEOS: Record<number, HelpArticleVideo> = {
   5: {
     number: 5,
     title: 'Onde ficam as configurações gerais (pedido mínimo, cancelamento, mesas)?',
-    url: `${VIDEO_BASE}/05-onde-ficam-as-configuracoes-gerais.mp4`,
+    url: `${VIDEO_BASE}/05-onde-ficam-as-configuracoes-gerais-v2.mp4`,
   },
   6: {
     number: 6,
@@ -65,7 +65,7 @@ export const HELP_VIDEOS: Record<number, HelpArticleVideo> = {
     title: 'Como criar e organizar as categorias do cardápio?',
     url: `${VIDEO_BASE}/13-como-criar-e-organizar-as-categorias-do-cardapio.mp4`,
   },
-  14: { number: 14, title: 'Como cadastrar um produto com foto?', url: `${VIDEO_BASE}/14-como-cadastrar-um-produto-com-foto.mp4` },
+  14: { number: 14, title: 'Como cadastrar um produto com foto?', url: `${VIDEO_BASE}/14-como-cadastrar-um-produto-com-foto-v2.mp4` },
   15: {
     number: 15,
     title: 'Como pausar um produto ou vender só em alguns dias e horários?',
@@ -169,17 +169,17 @@ export const HELP_VIDEOS: Record<number, HelpArticleVideo> = {
   35: {
     number: 35,
     title: 'Como abrir o caixa e lançar sangria ou suprimento?',
-    url: `${VIDEO_BASE}/35-como-abrir-o-caixa-e-lancar-sangria-ou-suprimento.mp4`,
+    url: `${VIDEO_BASE}/35-como-abrir-o-caixa-e-lancar-sangria-ou-suprimento-v2.mp4`,
   },
   36: {
     number: 36,
     title: 'Como fechar o caixa e conferir o dinheiro?',
-    url: `${VIDEO_BASE}/36-como-fechar-o-caixa-e-conferir-o-dinheiro.mp4`,
+    url: `${VIDEO_BASE}/36-como-fechar-o-caixa-e-conferir-o-dinheiro-v2.mp4`,
   },
   37: {
     number: 37,
     title: 'O que fazer com caixa pendente, como reabrir e como deixar o caixa automático?',
-    url: `${VIDEO_BASE}/37-o-que-fazer-com-caixa-pendente-como-reabrir-e-como-deixar-o-caixa-automatico.mp4`,
+    url: `${VIDEO_BASE}/37-o-que-fazer-com-caixa-pendente-como-reabrir-e-como-deixar-o-caixa-automatico-v2.mp4`,
   },
   38: {
     number: 38,
@@ -209,7 +209,7 @@ export const HELP_VIDEOS: Record<number, HelpArticleVideo> = {
   43: {
     number: 43,
     title: 'Como emitir, reimprimir e cancelar uma nota fiscal?',
-    url: `${VIDEO_BASE}/43-como-emitir-reimprimir-e-cancelar-uma-nota-fiscal.mp4`,
+    url: `${VIDEO_BASE}/43-como-emitir-reimprimir-e-cancelar-uma-nota-fiscal-v2.mp4`,
   },
   44: {
     number: 44,
@@ -256,12 +256,12 @@ export const HELP_VIDEOS: Record<number, HelpArticleVideo> = {
   52: {
     number: 52,
     title: 'Como tirar os relatórios de vendas, caixa e contas?',
-    url: `${VIDEO_BASE}/52-como-tirar-os-relatorios-de-vendas-caixa-e-contas.mp4`,
+    url: `${VIDEO_BASE}/52-como-tirar-os-relatorios-de-vendas-caixa-e-contas-v2.mp4`,
   },
   53: {
     number: 53,
     title: 'Como ver os gráficos de vendas e faturamento?',
-    url: `${VIDEO_BASE}/53-como-ver-os-graficos-de-vendas-e-faturamento.mp4`,
+    url: `${VIDEO_BASE}/53-como-ver-os-graficos-de-vendas-e-faturamento-v2.mp4`,
   },
   54: {
     number: 54,
@@ -278,6 +278,69 @@ export const HELP_VIDEOS: Record<number, HelpArticleVideo> = {
     number: 56,
     title: 'Como receber pedidos agendados e mostrar o cardápio do dia?',
     url: `${VIDEO_BASE}/56-como-receber-pedidos-agendados-e-mostrar-o-cardapio-do-dia.mp4`,
+  },
+  // specs/0371 (26/12/2026) — importar o cardápio por planilha.
+  57: {
+    number: 57,
+    title: 'Como importar o cardápio por uma planilha?',
+    url: `${VIDEO_BASE}/57-como-importar-o-cardapio-por-uma-planilha.mp4`,
+  },
+  // specs/0381 (31/12/2026) — self-service, balança, comandas e caixa. 05, 14, 35, 36, 37, 43, 52 e 53 regravados
+  // com as telas novas, em arquivos "-v2" (os antigos continuam no S3 para a produção até o deploy dessas specs).
+  58: {
+    number: 58,
+    title: 'Como cadastrar um produto vendido por peso?',
+    url: `${VIDEO_BASE}/58-como-cadastrar-um-produto-vendido-por-peso.mp4`,
+  },
+  59: {
+    number: 59,
+    title: 'Como configurar a balança neste computador?',
+    url: `${VIDEO_BASE}/59-como-configurar-a-balanca-neste-computador.mp4`,
+  },
+  60: {
+    number: 60,
+    title: 'Como configurar o self-service?',
+    url: `${VIDEO_BASE}/60-como-configurar-o-self-service.mp4`,
+  },
+  61: {
+    number: 61,
+    title: 'PDV: como vender por quilo no balcão?',
+    url: `${VIDEO_BASE}/61-pdv-como-vender-por-quilo-no-balcao.mp4`,
+  },
+  62: {
+    number: 62,
+    title: 'PDV: como lançar na comanda do cliente?',
+    url: `${VIDEO_BASE}/62-pdv-como-lancar-na-comanda-do-cliente.mp4`,
+  },
+  63: {
+    number: 63,
+    title: 'Como atender comandas no Atendimento de mesas?',
+    url: `${VIDEO_BASE}/63-como-atender-comandas-no-atendimento-de-mesas.mp4`,
+  },
+  64: {
+    number: 64,
+    title: 'Como receber a comanda no caixa?',
+    url: `${VIDEO_BASE}/64-como-receber-a-comanda-no-caixa.mp4`,
+  },
+  65: {
+    number: 65,
+    title: 'Tablet do garçom: como usar as comandas?',
+    url: `${VIDEO_BASE}/65-tablet-do-garcom-como-usar-as-comandas.mp4`,
+  },
+  66: {
+    number: 66,
+    title: 'Como receber Pix pela chave da loja no PDV?',
+    url: `${VIDEO_BASE}/66-como-receber-pix-pela-chave-da-loja-no-pdv.mp4`,
+  },
+  67: {
+    number: 67,
+    title: 'Por que o caixa não fecha com mesa, balcão ou comanda aberta?',
+    url: `${VIDEO_BASE}/67-por-que-o-caixa-nao-fecha-com-mesa-balcao-ou-comanda-aberta.mp4`,
+  },
+  68: {
+    number: 68,
+    title: 'Como ver quem lançou cada movimento do caixa?',
+    url: `${VIDEO_BASE}/68-como-ver-quem-lancou-cada-movimento-do-caixa.mp4`,
   },
 };
 

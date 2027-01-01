@@ -52,6 +52,9 @@ export function toLalamovePublicView(config: ILalamoveConfig | null) {
  * (o kanban decide se mostra "Despachar via Lalamove"), escrita só para o dono. Com o switch global
  * desligado, a leitura devolve "não conectado" (o card esconde o botão) e a escrita é recusada.
  */
+/** specs/0307 T023 — veículo padrão ao conectar: moto (documentos, pacotes pequenos e comida). */
+const DEFAULT_LALAMOVE_SERVICE = 'LALAGO';
+
 export class LalamoveConfigController extends BaseRouter {
   constructor(
     private readonly configRepository: ILalamoveConfigRepository,
@@ -137,7 +140,10 @@ export class LalamoveConfigController extends BaseRouter {
       if (!point) throw new UnprocessableEntityError('Não foi possível localizar o endereço de coleta. Confira o endereço.');
 
       const availableKeys = (city?.services ?? []).map((service) => service.key);
-      const serviceType = input.serviceType || (existing?.apiKey === input.apiKey ? existing.serviceType : '') || availableKeys[0] || 'LALAGO';
+      // specs/0307 T023 (30/12/2026) — ao conectar, a moto (LALAGO) vem marcada quando a cidade tem; senão o 1º da lista.
+      // Antes era sempre o 1º da Lalamove (em Fortaleza, CAR).
+      const defaultServiceType = availableKeys.includes(DEFAULT_LALAMOVE_SERVICE) ? DEFAULT_LALAMOVE_SERVICE : availableKeys[0];
+      const serviceType = input.serviceType || (existing?.apiKey === input.apiKey ? existing.serviceType : '') || defaultServiceType || DEFAULT_LALAMOVE_SERVICE;
       if (city && input.serviceType && !availableKeys.includes(input.serviceType)) {
         throw new BadRequestError('Esse veículo não está disponível na cidade do restaurante');
       }

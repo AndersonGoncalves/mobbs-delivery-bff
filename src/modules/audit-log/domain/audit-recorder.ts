@@ -72,6 +72,26 @@ export function recordPlatformAudit(restaurantId: string, adminEmail: string | u
   });
 }
 
+/** specs/0380 REQ-9 — ação do próprio sistema (worker sem requisição), ex.: fechamento automático do caixa adiado. */
+export const SYSTEM_OPERATOR_ID = 'automatico';
+
+export function recordSystemAudit(restaurantId: string, input: Omit<AuditInput, 'onlyIfChanged'>): void {
+  if (!repository) return;
+  const event = {
+    restaurantId,
+    occurredAt: new Date(),
+    actor: { operatorId: SYSTEM_OPERATOR_ID, name: 'Automático', role: 'dono' as const },
+    area: input.area,
+    action: input.action,
+    description: input.description,
+    ...(input.target ? { target: input.target } : {}),
+    ...(input.reason ? { reason: input.reason } : {}),
+  };
+  repository.create(event).catch((error: unknown) => {
+    console.error('[audit-log] falha ao gravar registro de atividade do sistema:', error);
+  });
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Diferença entre "antes" e "depois" (REQ-1, REQ-4, REQ-5)
 // ---------------------------------------------------------------------------------------------------------------

@@ -8,6 +8,8 @@ import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middl
 import { parseBody } from '../../../shared/http/validate';
 import { signupRejected } from '../../../shared/http/signup-rejected.error';
 import { isDisposableEmail } from '../../../shared/utils/disposable-email';
+import { signupAccountRateLimitMiddleware } from '../../../shared/http/rate-limits';
+import { type IFirebaseAccountService, withNewFirebaseAccount } from '../../../shared/auth/firebase-account.service';
 import { IRestaurantRepository } from '../../restaurants/domain/repositories/restaurant.repository.interface';
 import { IResellerRepository } from '../domain/repositories/reseller.repository.interface';
 import { IResellerProspectRepository } from '../domain/repositories/reseller-prospect.repository.interface';
@@ -17,6 +19,7 @@ import { generateUniqueResellerCode } from '../domain/generate-reseller-code';
 import {
   resellerProspectInputSchema,
   resellerSignupSchema,
+  resellerSignupWithAccountSchema,
   resellerSupportAddendumSchema,
   resellerSupportContactSchema,
   updateResellerPixKeySchema,
@@ -45,6 +48,8 @@ export class ResellerController extends BaseRouter {
     // specs/0309 — suporte pelo revendedor.
     private readonly supportAgreementRepository: IResellerSupportAgreementRepository,
     private readonly supportService: ResellerSupportService,
+    // specs/0378 — opcional: sem ele (testes antigos), só a rota antiga (com login) funciona.
+    private readonly firebaseAccounts?: IFirebaseAccountService,
   ) {
     super();
   }
@@ -67,25 +72,17 @@ export class ResellerController extends BaseRouter {
     application.post('/reseller/signup', firebaseAuthMiddleware, async (req: Request, res: Response) => {
       const input = parseBody(resellerSignupSchema, req.body);
       const email = req.user!.email!;
-      // specs/0361 REQ-8 — caixa de e-mail descartável não vira revendedor.
-      if (isDisposableEmail(email)) {
-        throw signupRejected('DISPOSABLE_EMAIL');
-      }
-      const existing = await this.resellerRepository.findByEmail(email);
-      if (existing) {
-        throw new ConflictError('Este e-mail já está cadastrado como revendedor — entre normalmente em vez de se cadastrar de novo.');
-      }
-      const code = await generateUniqueResellerCode(this.resellerRepository);
-      // REQ-17 — zod já garantiu contractAccepted === true (REQ-18); a data do aceite é gravada
-      // aqui, no momento exato em que o cadastro é efetivado.
-      const reseller = await this.resellerRepository.create({
-        name: input.name, email, phone: input.phone, code, contractAcceptedAt: new Date(),
-        // specs/0361 REQ-1 — esta conta é a dona da revenda: entra nela mesmo antes de confirmar o e-mail.
-        signupUid: req.user!.uid,
-        // specs/0361 REQ-19 — o painel só libera depois da aprovação do admin (Plataforma → Revendedores).
-        approvalStatus: 'pendente',
-      });
-      res.json(201, { ...reseller, referralLink: `${REFERRAL_LINK_BASE}${reseller.code}` });
+      await this.checkResellerSignup(email);
+      await this.registerReseller(res, input, email, req.user!.uid);
+    });
+
+    // specs/0378 REQ-2/REQ-3/REQ-4/REQ-9 — cadastro sem login: travas antes; só aprovado o BFF cria a conta no Firebase
+    // (Admin SDK) e o revendedor. Falha depois de criar a conta → conta apagada.
+    application.post('/reseller/signup/account', signupAccountRateLimitMiddleware, async (req: Request, res: Response) => {
+      const { email, password, ...input } = parseBody(resellerSignupWithAccountSchema, req.body);
+      if (!this.firebaseAccounts) throw new Error('Cadastro com criação de conta indisponível (serviço do Firebase não configurado).');
+      await this.checkResellerSignup(email);
+      await withNewFirebaseAccount(this.firebaseAccounts, email, password, (uid) => this.registerReseller(res, input, email, uid));
     });
 
     // REQ-9 — dados do revendedor + link de indicação pronto.
@@ -206,5 +203,30 @@ export class ResellerController extends BaseRouter {
       if (error instanceof ResellerSupportError) throw new ConflictError(error.message);
       throw error;
     }
+  }
+  /** specs/0361 REQ-8 + specs/0378 REQ-2 — o que recusa o cadastro de revendedor, antes de criar qualquer coisa. */
+  private async checkResellerSignup(email: string): Promise<void> {
+    // specs/0361 REQ-8 — caixa de e-mail descartável não vira revendedor.
+    if (isDisposableEmail(email)) {
+      throw signupRejected('DISPOSABLE_EMAIL');
+    }
+    const existing = await this.resellerRepository.findByEmail(email);
+    if (existing) {
+      throw new ConflictError('Este e-mail já está cadastrado como revendedor — entre normalmente em vez de se cadastrar de novo.');
+    }
+  }
+
+  private async registerReseller(res: Response, input: { name: string; phone: string }, email: string, uid: string): Promise<void> {
+    const code = await generateUniqueResellerCode(this.resellerRepository);
+    // REQ-17 — zod já garantiu contractAccepted === true (REQ-18); a data do aceite é gravada
+    // aqui, no momento exato em que o cadastro é efetivado.
+    const reseller = await this.resellerRepository.create({
+      name: input.name, email, phone: input.phone, code, contractAcceptedAt: new Date(),
+      // specs/0361 REQ-1 — esta conta é a dona da revenda: entra nela mesmo antes de confirmar o e-mail.
+      signupUid: uid,
+      // specs/0361 REQ-19 — o painel só libera depois da aprovação do admin (Plataforma → Revendedores).
+      approvalStatus: 'pendente',
+    });
+    res.json(201, { ...reseller, referralLink: `${REFERRAL_LINK_BASE}${reseller.code}` });
   }
 }

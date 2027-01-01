@@ -10,6 +10,8 @@ import { requireOperatorRole, requireOwnerRole } from '../../../shared/http/requ
 import { diffFields, recordAudit } from '../../audit-log/domain/audit-recorder';
 import { IEmailService } from '../../../shared/email/i-email-service';
 import { IRestaurantOperatorRepository } from '../domain/repositories/restaurant-operator.repository.interface';
+import { duplicateOperatorNameIds } from '../domain/operator-name';
+import { assertOperatorNameAvailable } from './assert-operator-name';
 import {
   addOperatorSchema,
   updateOperatorFullAccessSchema,
@@ -28,6 +30,7 @@ function operatorLabel(operator: { name?: string; email: string }): string {
 }
 
 type AsyncHandler = (req: Request, res: Response) => Promise<void>;
+
 
 /**
  * specs/0010-configuracao-restaurante REQ-12/REQ-13 — gestão da allowlist de e-mails com acesso à
@@ -125,7 +128,9 @@ export class RestaurantOperatorsController extends BaseRouter {
 
     application.get('/restaurants/me/operators', ...operatorManagementAuthenticated, async (req: Request, res: Response) => {
       const operators = await this.operatorRepository.listByRestaurant(req.restaurantId!);
-      res.json(200, operators);
+      // specs/0389 REQ-5 — marca os nomes repetidos cadastrados antes da regra (a página avisa e pede o ajuste).
+      const duplicates = duplicateOperatorNameIds(operators);
+      res.json(200, operators.map((operator) => (duplicates.has(operator.id) ? { ...operator, duplicateName: true } : operator)));
     });
 
     // specs/0137-papeis-garcom-motoboy REQ-6 — seletor de motoboy do pedido (`OrdersController`,
@@ -192,6 +197,7 @@ export class RestaurantOperatorsController extends BaseRouter {
       if (activeElsewhere) {
         throw new ConflictError('Este e-mail já está associado a outro restaurante');
       }
+      await assertOperatorNameAvailable(this.operatorRepository, req.restaurantId!, name);
       const operator = await this.operatorRepository.create(req.restaurantId!, email, role, name, whatsapp, photoUrl);
       recordAudit(req, {
         area: 'operadores',
@@ -321,6 +327,7 @@ export class RestaurantOperatorsController extends BaseRouter {
         if (req.operatorRole === 'gerente' && target.role === 'dono') {
           throw new ForbiddenError('Gerentes não podem editar o perfil de um dono');
         }
+        await assertOperatorNameAvailable(this.operatorRepository, req.restaurantId!, profile.name, target.id);
         await this.operatorRepository.updateProfile(target.id, profile);
         recordAudit(req, {
           area: 'operadores',

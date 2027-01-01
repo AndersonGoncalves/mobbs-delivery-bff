@@ -1,4 +1,6 @@
+import type { CashRegisterCloseBlockersResponse } from '../cash-register-close-blockers';
 import { ICashMovementEntry, ICashRegisterSession } from '../entities/cash-register.entity';
+import type { CashMovementOperator } from '../repositories/cash-register.repository.interface';
 
 /**
  * specs/0014-financeiro REQ-5 — entrada usada pelo módulo `orders` ao marcar um pedido como
@@ -28,9 +30,16 @@ export interface AutomaticCashEntryInput {
    * marcam isso, mesmo sendo também `paymentId`-based — a descrição do movimento só destaca
    * "pagamento parcial" pro primeiro caso. */
   isPartialPayment?: boolean;
+  /** specs/0379 T073 — comanda do self-service ("paga na saída com comanda"): a descrição do movimento diz
+   * "Comanda N - pedido #X" em vez de "Mesa/balcão #X". Lojas sem comanda nunca mandam isso. */
+  comandaNumber?: number;
+  /** specs/0379 T074 — mesa onde o cliente da comanda sentou (opcional): "Comanda N (Mesa M) - pedido #X". */
+  comandaTable?: string;
   /** specs/0276 REQ-3 — `Order.source` (só pra descrição): cartão online de plataforma vira
    * "99Food (online)"/"iFood (online)"/"Keeta (online)" em vez de "Cartão (online)". */
   source?: string;
+  /** specs/0387 REQ-2/REQ-3 — quem fez a ação que lançou no caixa; ausente = "Automático" (banco, marketplace). */
+  operator?: CashMovementOperator;
 }
 
 /**
@@ -113,6 +122,8 @@ export interface ICashRegisterService {
    * (`cashRegisterAutoCloseTime`) já passou. Chamada por um worker periódico, nunca por uma rota
    * HTTP (diferente de `ensureAutomaticSchedule`, que é reativa). */
   closeDueAutomaticSessions(now?: Date): Promise<void>;
+  /** specs/0380 REQ-3 — mesas, balcão e comandas abertos (qualquer data) e se a trava da loja está ligada. */
+  getCloseBlockers(restaurantId: string): Promise<CashRegisterCloseBlockersResponse>;
 
   /** REQ-9 — saldo da sessão (aberta ou fechada) separado por forma de pagamento. */
   getBalanceByPaymentMethod(sessionId: string): Promise<CashBalanceByPaymentMethod>;

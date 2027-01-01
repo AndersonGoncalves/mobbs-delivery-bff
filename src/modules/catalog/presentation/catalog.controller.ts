@@ -1,4 +1,5 @@
 import { hasPricedAdditionals } from '../domain/has-priced-additionals';
+import { normalizeSoldByWeightProduct } from '../domain/sold-by-weight-product';
 import { parsePricingAt } from '../../../shared/utils/parse-pricing-at';
 import type { Request, Response, Server } from 'restify';
 import { BadRequestError, ConflictError, NotFoundError } from 'restify-errors';
@@ -23,7 +24,9 @@ import { resolveOriginalImageUrl } from '../../restaurants/domain/default-produc
 import { IStockMovementRepository } from '../../raw-materials/domain/repositories/stock-movement.repository.interface';
 import { stockAdjustmentSchema } from '../../raw-materials/presentation/raw-material.schemas';
 import { paginationQuerySchema, resolvePagination } from '../../../shared/http/pagination';
+import { describeImport, importCatalog } from '../domain/import-catalog';
 import {
+  importCatalogSchema,
   listProductsQuerySchema,
   menuCategoryNameSchema,
   menuCategoryUpdateSchema,
@@ -342,6 +345,21 @@ export class CatalogController extends BaseRouter {
       },
     );
 
+    // specs/0371 — importação do cardápio por planilha (dono/gerente). `dryRun: true` só devolve a prévia; sem `dryRun` e
+    // sem erros, grava. Com erro, nada é gravado (REQ-5) e a resposta traz a lista de erros por aba e linha.
+    application.post('/restaurants/me/catalog-import', ...authenticated, async (req: Request, res: Response) => {
+      const payload = parseBody(importCatalogSchema, req.body);
+      const summary = await importCatalog(req.restaurantId!, payload, {
+        menuCategoryRepository: this.menuCategoryRepository,
+        productRepository: this.productRepository,
+        additionalGroupTemplateRepository: this.additionalGroupTemplateRepository,
+      });
+      if (summary.applied) {
+        recordAudit(req, { area: 'cardapio', action: 'catalog.imported', description: describeImport(summary) });
+      }
+      res.json(200, summary);
+    });
+
     // REQ-2 (retaguarda): produtos completos (com `additionalGroups`) do restaurante do operador.
     // specs/0026-selecao-clonar-excluir-busca-web REQ-7 — `name`/`isAvailable` filtram no servidor.
     // Achado da auditoria pré-produção (31/10/2026) — "listas carregam tudo de uma vez;
@@ -364,7 +382,7 @@ export class CatalogController extends BaseRouter {
     });
 
     application.post('/restaurants/me/products', ...authenticated, async (req: Request, res: Response) => {
-      const payload = parseBody(saveProductSchema, req.body);
+      const payload = normalizeSoldByWeightProduct(parseBody(saveProductSchema, req.body));
       await this.rejectForeignAdditionalReferences(req.restaurantId!, payload.additionalGroups);
       const product = await this.productRepository.create(req.restaurantId!, payload);
       recordAudit(req, {
@@ -375,7 +393,7 @@ export class CatalogController extends BaseRouter {
     });
 
     application.put('/restaurants/me/products/:id', ...authenticated, async (req: Request, res: Response) => {
-      const payload = parseBody(updateProductSchema, req.body);
+      const payload = normalizeSoldByWeightProduct(parseBody(updateProductSchema, req.body));
       const existing = await this.findOwnedProduct(req.params.id, req.restaurantId!);
       await this.rejectForeignAdditionalReferences(req.restaurantId!, payload.additionalGroups);
       const product = await this.productRepository.update(req.params.id, payload);

@@ -7,6 +7,8 @@ import { IRestaurantRepository } from '../../../restaurants/domain/repositories/
 import { ICashMovementEntry } from '../../domain/entities/cash-register.entity';
 import { ICashRegisterRepository } from '../../domain/repositories/cash-register.repository.interface';
 import { cashRegisterDate, cashRegisterPeriodEnd, nextAutoCloseAt } from '../../domain/cash-register-date';
+import { CashRegisterCloseBlockersResponse, classifyOpenTables, describeCloseBlockers } from '../../domain/cash-register-close-blockers';
+import { recordSystemAudit } from '../../../audit-log/domain/audit-recorder';
 import {
   AutomaticCashEntryInput,
   CashBalanceByPaymentMethod,
@@ -158,6 +160,7 @@ export class CashRegisterService implements ICashRegisterService {
       description: `${SALE_REVERSAL_PREFIX}${input.orderNumber} (${methodLabel})`,
       orderId: input.orderId,
       paymentMethod: input.paymentMethod,
+      operator: input.operator,
     });
   }
 
@@ -208,6 +211,7 @@ export class CashRegisterService implements ICashRegisterService {
       description: `Troco a devolver - Mesa/balcão #${input.orderNumber} (${methodLabel})`,
       orderId: input.orderId,
       paymentMethod: input.paymentMethod,
+      operator: input.operator,
       paymentId: input.paymentId,
     });
   }
@@ -251,10 +255,11 @@ export class CashRegisterService implements ICashRegisterService {
       type: 'entrada',
       amount: input.amount,
       description: input.paymentId
-        ? `Mesa/balcão${input.isPartialPayment ? ' - pagamento parcial' : ''} #${input.orderNumber} (${methodLabel})`
+        ? tablePaymentDescription(input, methodLabel)
         : `Venda #${input.orderNumber} (${methodLabel})`,
       orderId: input.orderId,
       paymentMethod: input.paymentMethod,
+      operator: input.operator,
       paymentId: input.paymentId,
       createdAt: occurredAt,
     });
@@ -282,6 +287,7 @@ export class CashRegisterService implements ICashRegisterService {
             amount: payment.amount,
             paymentMethod: payment.method,
             paymentId: payment.id,
+            ...(order.comandaNumber !== undefined && order.comandaNumber !== null ? { comandaNumber: order.comandaNumber, comandaTable: order.comandaTable } : {}),
           }, paidAt);
         }
         continue;
@@ -445,9 +451,37 @@ export class CashRegisterService implements ICashRegisterService {
     const closeTime = restaurant.cashRegisterAutoCloseTime || '04:00';
     if (now.getTime() < nextAutoCloseAt(new Date(session.openedAt), closeTime).getTime()) return;
 
+    // specs/0380 REQ-8/REQ-9 — com a trava ligada (padrão), espera até não haver mesa, balcão nem comanda aberta;
+    // tenta de novo a cada ciclo do worker. Registra o motivo só na primeira vez por sessão.
+    if (restaurant.cashRegisterBlockOpenTables !== false) {
+      const blockers = classifyOpenTables(await this.orderRepository.findActiveByRestaurant(restaurant.id));
+      if (blockers.total > 0) {
+        const summary = describeCloseBlockers(blockers);
+        if (await this.cashRegisterRepository.markAutoCloseBlocked(session.id, summary, now)) {
+          console.warn(`[financeiro] fechamento automático do caixa ${session.id} (restaurante ${restaurant.id}) adiado: ${summary}`);
+          recordSystemAudit(restaurant.id, {
+            area: 'caixa',
+            action: 'cash_register.auto_close_blocked',
+            description: `Fechamento automático do caixa adiado: ${summary}`,
+            target: { type: 'cash_register_session', id: session.id, label: `Caixa de ${session.businessDate ?? cashRegisterDate(new Date(session.openedAt))}` },
+          });
+        }
+        return;
+      }
+    }
+
     // QA B08 — sem contagem física, o "contado" é o próprio dinheiro esperado (diferença zero).
     const expectedCash = await this.cashRegisterRepository.getExpectedCash(session.id);
     await this.cashRegisterRepository.close(session.id, expectedCash, AUTOMATIC_ACTOR, true);
+  }
+
+  /** specs/0380 REQ-3 — mesas, balcão e comandas abertos da loja (qualquer data, D1) e a trava (padrão ligada). */
+  async getCloseBlockers(restaurantId: string): Promise<CashRegisterCloseBlockersResponse> {
+    const [restaurant, orders] = await Promise.all([
+      this.restaurantRepository.findById(restaurantId),
+      this.orderRepository.findActiveByRestaurant(restaurantId),
+    ]);
+    return { ...classifyOpenTables(orders), blockEnabled: restaurant?.cashRegisterBlockOpenTables !== false };
   }
 
   async getBalanceByPaymentMethod(sessionId: string): Promise<CashBalanceByPaymentMethod> {
@@ -581,4 +615,15 @@ export class CashRegisterService implements ICashRegisterService {
 
     return { session, balanceByPaymentMethod, totalSales, calculatedBalance, difference, tableSales, deliverySales, lateMovements };
   }
+}
+
+/** specs/0379 T073 — entrada de mesa/balcão no caixa; a comanda do self-service diz o número dela. */
+function tablePaymentDescription(input: AutomaticCashEntryInput, methodLabel: string): string {
+  const partial = input.isPartialPayment ? ' - pagamento parcial' : '';
+  if (input.comandaNumber !== undefined && input.comandaNumber !== null) {
+    // T074 — com a mesa da comanda: "Comanda 1 (Mesa 5)"; sem mesa, só a comanda.
+    const table = input.comandaTable?.trim();
+    return `Comanda ${input.comandaNumber}${table ? ` (Mesa ${table})` : ''}${partial} - pedido #${input.orderNumber} (${methodLabel})`;
+  }
+  return `Mesa/balcão${partial} #${input.orderNumber} (${methodLabel})`;
 }

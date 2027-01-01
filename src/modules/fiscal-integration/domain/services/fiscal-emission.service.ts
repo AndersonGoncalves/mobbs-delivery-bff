@@ -1,4 +1,5 @@
 import { toBrasiliaIsoString } from '../../../../shared/utils/brasilia-date-time';
+import { orderItemLineTotal } from '../../../orders/domain/line-total';
 import { IOrder } from '../../../orders/domain/entities/order.entity';
 import { IOrderRepository } from '../../../orders/domain/repositories/order.repository.interface';
 import { IProductRepository } from '../../../catalog/domain/repositories/product.repository.interface';
@@ -75,7 +76,8 @@ export class FiscalEmissionService {
 
     const items: FocusNfeItemInput[] = order.items.map((item, index) => {
       const product = productById.get(item.productId);
-      const unit = product?.unit ?? GENERIC_UNIT;
+      // specs/0379 REQ-12 — cópia gravada no item na venda primeiro (item por peso = KG), depois o produto atual.
+      const unit = item.unit ?? product?.unit ?? GENERIC_UNIT;
       return {
         numero_item: index + 1,
         codigo_ncm: product?.ncmCode || GENERIC_NCM,
@@ -86,7 +88,7 @@ export class FiscalEmissionService {
         cfop: GENERIC_CFOP,
         valor_unitario_comercial: item.unitPrice,
         valor_unitario_tributavel: item.unitPrice,
-        valor_bruto: Math.round(item.unitPrice * item.quantity * 100) / 100,
+        valor_bruto: orderItemLineTotal(item),
         unidade_comercial: unit,
         unidade_tributavel: unit,
         icms_origem: GENERIC_ICMS_ORIGEM,

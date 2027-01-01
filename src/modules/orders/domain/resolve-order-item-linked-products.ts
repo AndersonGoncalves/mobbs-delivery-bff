@@ -1,5 +1,6 @@
 import { IProduct, IProductAdditionalGroup } from '../../catalog/domain/entities/product.entity';
 import { IOrderItem, IOrderItemSelection } from './entities/order.entity';
+import { applyOrderItemWeight } from './order-item-quantity';
 
 /**
  * specs/0047-ajustes-diversos-onboarding-estoque-pagamento REQ-16 — resolve `linkedProductId`
@@ -40,7 +41,8 @@ export function resolveOrderItemLinkedProducts(
  * nunca do client (dava para pedir uma água e gravar "Pizza Calabresa" no pedido, na comanda e na nota).
  */
 export function resolveOrderItemFromCatalog(item: IOrderItem, product: IProduct): IOrderItem {
-  const resolved = { ...item, productName: product.name };
+  // specs/0379 REQ-12/D8 — peso cobrado, cópia de `soldByWeight`/`unit` e origem do peso.
+  const resolved = { ...applyOrderItemWeight(item, product), productName: product.name };
   if (!item.selections || item.selections.length === 0) return resolved;
   return { ...resolved, selections: resolveOrderItemLinkedProducts(item.selections, product.additionalGroups ?? []) };
 }

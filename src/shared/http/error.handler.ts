@@ -10,10 +10,17 @@ interface RestifyHandledError extends Error {
   toJSON?: () => Record<string, unknown>;
 }
 
+/**
+ * `configurable`/`writable` (specs/0307 T022, 30/12/2026): o restify reaproveita o MESMO objeto de erro entre
+ * requisições (o `acceptParser` cria um `NotAcceptableError` só, na inicialização). Sem isso, o 2º erro igual
+ * lançava "Cannot redefine property: toJSON" aqui dentro — exceção não tratada, a API caía e reiniciava.
+ */
 function defineToJSON(err: RestifyHandledError, body: Record<string, unknown>): void {
   Object.defineProperty(err, 'toJSON', {
     value: () => ({ message: err.message, ...body }),
     enumerable: false,
+    configurable: true,
+    writable: true,
   });
 }
 
@@ -70,6 +77,14 @@ export const handleError = (
     // specs/0361 REQ-6/REQ-7/REQ-8 — recusa do cadastro: o `code` diz à web em que campo mostrar a mensagem.
     case 'SignupRejectedError':
       defineToJSON(err, { message: err.message, code: (err as RestifyHandledError & { signupCode?: string }).signupCode });
+      break;
+    // specs/0380 REQ-4 — caixa com mesa, balcão ou comanda aberta: a web mostra a lista dentro do diálogo.
+    case 'CashRegisterHasOpenTablesError':
+      defineToJSON(err, {
+        message: err.message,
+        code: 'CASH_REGISTER_HAS_OPEN_TABLES',
+        blockers: (err as RestifyHandledError & { blockers?: unknown }).blockers,
+      });
       break;
     // specs/0254 REQ-7 — suporte sem restaurante escolhido: a retaguarda abre a escolha.
     case 'SupportRestaurantRequiredError':

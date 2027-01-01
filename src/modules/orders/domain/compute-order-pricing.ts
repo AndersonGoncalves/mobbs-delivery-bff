@@ -1,4 +1,5 @@
 import { IOrderItem } from './entities/order.entity';
+import { orderItemLineTotal, roundCents } from './line-total';
 
 export interface OrderPricingInput {
   items: Pick<IOrderItem, 'unitPrice' | 'quantity'>[];
@@ -20,7 +21,8 @@ export interface OrderPricingResult {
  * congelados em cada item.
  */
 export function computeOrderPricing(input: OrderPricingInput): OrderPricingResult {
-  const subtotal = input.items.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
+  // specs/0379 REQ-7 — soma das linhas já arredondadas em centavos (mesma conta do cupom, da NFC-e e do caixa).
+  const subtotal = roundCents(input.items.reduce((sum, item) => sum + orderItemLineTotal(item), 0));
   const total = subtotal + input.deliveryFee - input.discount - input.cashbackUsed;
   return { subtotal, total };
 }

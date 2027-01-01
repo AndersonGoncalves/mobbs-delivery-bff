@@ -55,6 +55,21 @@ describe('LalamoveConfigController (specs/0307-integracao-lalamove)', () => {
     expect(findCity(CITIES, 'Campinas')).toBeUndefined();
   });
 
+  // specs/0307 T023 — ao conectar, a moto vem marcada mesmo que a Lalamove liste outro veículo antes.
+  it('T023: sem veículo escolhido, conecta com LALAGO mesmo quando a cidade lista CAR primeiro', async () => {
+    const cities = jest.fn().mockResolvedValue([{ locode: 'BR FOR', name: 'Fortaleza', services: [{ key: 'CAR' }, { key: 'HATCHBACK' }, { key: 'LALAGO' }] }]);
+    const { call, repository } = setup({ cities, restaurantCity: 'Fortaleza' });
+    await call('PUT /restaurants/me/lalamove-config', { apiKey: 'pk_test_1', apiSecret: 'sk_test_SEGREDO' });
+    expect(repository.upsert).toHaveBeenCalledWith('r-1', expect.objectContaining({ serviceType: 'LALAGO', city: 'Fortaleza' }));
+  });
+
+  it('T023: cidade sem moto conecta com o 1º veículo da lista', async () => {
+    const cities = jest.fn().mockResolvedValue([{ locode: 'BR FOR', name: 'Fortaleza', services: [{ key: 'CAR' }, { key: 'UV_FIORINO' }] }]);
+    const { call, repository } = setup({ cities, restaurantCity: 'Fortaleza' });
+    await call('PUT /restaurants/me/lalamove-config', { apiKey: 'pk_test_1', apiSecret: 'sk_test_SEGREDO' });
+    expect(repository.upsert).toHaveBeenCalledWith('r-1', expect.objectContaining({ serviceType: 'CAR' }));
+  });
+
   it('AC-1: credenciais válidas salvam, geocodificam a coleta, escolhem o veículo e registram o webhook', async () => {
     const { call, repository, client } = setup();
     const json = await call('PUT /restaurants/me/lalamove-config', { apiKey: 'pk_test_1', apiSecret: 'sk_test_SEGREDO' });

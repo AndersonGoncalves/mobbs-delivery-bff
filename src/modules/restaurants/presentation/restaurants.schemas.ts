@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { normalizePhoneNumber } from '../../../shared/utils/normalize-phone-number';
 import { isValidCnpj } from '../domain/cnpj-validator';
+import { accountCredentialsSchema } from '../../../shared/auth/account-credentials.schema';
 import { BUSINESS_TYPES } from '../domain/business-type';
 
 // specs/0047-ajustes-diversos-onboarding-estoque-pagamento REQ-10 — reaproveita o mesmo enum já
@@ -155,10 +156,30 @@ export const restaurantProfileSchema = z
     cashRegisterAutoCloseTime: z.string().regex(/^\d{2}:\d{2}$/),
     // specs/0342 REQ-1 — fundo de troco da abertura automática.
     cashRegisterDefaultOpeningBalance: z.number().nonnegative().max(1_000_000),
+    // specs/0380 REQ-1/REQ-2 — trava do fechamento do caixa (só o dono muda, ver `owner-only-restaurant-fields`).
+    cashRegisterBlockOpenTables: z.boolean(),
     // Pedido explícito do usuário — liga/desliga global do bloqueio de clientes.
     customerBlockingEnabled: z.boolean(),
     // specs/0262 REQ-1 — chave "Tenho Drive-Thru" da tela Mesas.
     driveThruEnabled: z.boolean(),
+    // specs/0372 REQ-1 — colunas "Entregue" e "Cancelado" no quadro de pedidos.
+    kanbanShowClosedColumns: z.boolean(),
+    // specs/0373 REQ-23 — coluna "Aguardando confirmação" recolhe vazia e abre quando chega pedido.
+    kanbanAutoCollapseAwaiting: z.boolean(),
+    // specs/0379 REQ-17/REQ-18/REQ-25 — opcionais: forms que não conhecem o self-service não mandam e fica como está.
+    selfServicePaymentFlow: z.enum(['counter', 'table']).optional(),
+    // specs/0385 REQ-1 — atendimento nas mesas quando a loja usa comanda.
+    selfServiceTableMode: z.enum(['comandas-only', 'tables-and-comandas']).optional(),
+    // specs/0392 REQ-12 — lado do painel do Atendimento de mesas (opcional: quem não manda, fica como está).
+    tableServicePanelSide: z.enum(['right', 'left']).optional(),
+    scaleType: z.enum(['connected', 'label']).optional(),
+    scaleLabelContent: z.enum(['weight', 'price']).optional(),
+    scaleLabelProductCodeDigits: z.union([z.literal(4), z.literal(5)]).optional(),
+    // specs/0379 REQ-28/D9 — faixa das comandas (a conferência min ≤ max fica no refine do schema).
+    selfServiceComandaMin: z.number().int().min(1).max(99999).optional(),
+    selfServiceComandaMax: z.number().int().min(1).max(99999).optional(),
+    // specs/0386 REQ-1 — limite de consumo por comanda; `null` remove o limite.
+    selfServiceComandaSpendingLimit: z.number().positive().max(1_000_000).nullable().optional(),
     // specs/0139-impressao-automatica-bridge REQ-5 — a chave de API (`autoPrintApiKey`) não entra
     // aqui de propósito, só é gerada/trocada pela rota dedicada de regenerar.
     autoPrintEnabled: z.boolean(),
@@ -231,6 +252,10 @@ export const restaurantProfileSchema = z
   })
   .partial()
   .superRefine((data, ctx) => {
+    // specs/0379 REQ-28/D9 — faixa das comandas: "de" não pode passar de "até" (enviados juntos pela tela).
+    if (data.selfServiceComandaMin !== undefined && data.selfServiceComandaMax !== undefined && data.selfServiceComandaMin > data.selfServiceComandaMax) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['selfServiceComandaMax'], message: 'O último número da comanda deve ser maior ou igual ao primeiro' });
+    }
     // specs/0151-confirmacao-automatica-por-forma-pagamento REQ-2 — validado de verdade no BFF,
     // não só confiar na UI (mesmo padrão de `businessHourSchema` acima): toda forma marcada pra
     // confirmar automaticamente também precisa estar marcada como aceita, no mesmo payload (o
@@ -287,6 +312,9 @@ export const signupSchema = z.object({
   whatsapp: z.string().min(1).transform(normalizePhoneNumber),
   businessType: z.enum(BUSINESS_TYPES),
 });
+
+/** specs/0378 REQ-1 — cadastro de loja que também cria a conta no Firebase (rota pública). */
+export const signupWithAccountSchema = signupSchema.merge(accountCredentialsSchema);
 
 export const updateSlugSchema = z.object({
   slug: z

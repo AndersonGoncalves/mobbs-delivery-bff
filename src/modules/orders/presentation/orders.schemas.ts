@@ -34,10 +34,22 @@ export const orderItemSchema = z.object({
   id: z.string().min(1),
   productId: z.string().min(1),
   productName: z.string().min(1),
-  quantity: z.number().int().min(1),
+  // specs/0379 REQ-11 — decimal (até 3 casas) só passa aqui; "inteiro para item por unidade, 0,001 a 50 kg para
+  // item por peso" depende do produto e é conferido no domínio (`assertOrderItemQuantities`).
+  quantity: z
+    .number()
+    .positive()
+    .refine((value) => Math.abs(Math.round(value * 1000) - value * 1000) < 1e-6, 'Quantidade com no máximo 3 casas decimais'),
   unitPrice: z.number().nonnegative(),
   selections: z.array(orderItemSelectionSchema).default([]),
   notes: optionalString(z.string()),
+  // specs/0379 D3/D8 — só aproveitados em item de produto vendido por peso (ignorados nos demais). `soldByWeight`/
+  // `unit` só servem para o rascunho do PDV lembrar como mostrar a linha: na finalização o BFF recalcula tudo pelo
+  // produto (`applyOrderItemWeight`), nunca confia neles.
+  weighedKg: z.number().positive().max(50).optional(),
+  weightSource: z.enum(['scale', 'manual', 'label']).optional(),
+  soldByWeight: z.boolean().optional(),
+  unit: z.enum(['UN', 'KG', 'L', 'CX', 'PC', 'M']).optional(),
 });
 
 /**

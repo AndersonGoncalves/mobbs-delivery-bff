@@ -206,11 +206,30 @@ const restaurantSchema = new Schema(
     cashRegisterAutoCloseTime: { type: String, required: true, default: '04:00' },
     // specs/0342 REQ-1 — fundo de troco da abertura automática.
     cashRegisterDefaultOpeningBalance: { type: Number, min: 0 },
+    // specs/0380 REQ-1 — padrão ligado (lojas antigas sem o campo também: leitura `?? true`).
+    cashRegisterBlockOpenTables: { type: Boolean, default: true },
     // Pedido explícito do usuário — default desligado preserva o comportamento atual (sem
     // nenhuma restrição) de todo restaurante já existente.
     customerBlockingEnabled: { type: Boolean, required: true, default: false },
     // specs/0262 REQ-1 — só restaurante que informa ter drive-thru vê o quadro em Atendimento de mesas.
     driveThruEnabled: { type: Boolean, required: true, default: false },
+    // specs/0372 REQ-2 — desligado por padrão: as colunas "Entregue" e "Cancelado" somem do quadro.
+    kanbanShowClosedColumns: { type: Boolean, required: true, default: false },
+    // specs/0373 REQ-23 — ligado por padrão.
+    kanbanAutoCollapseAwaiting: { type: Boolean, required: true, default: false },
+    // specs/0379 REQ-17/REQ-18/REQ-25 — self-service por peso.
+    selfServicePaymentFlow: { type: String, enum: ['counter', 'table'], required: true, default: 'counter' },
+    // specs/0385 REQ-2 — sem valor gravado lê 'comandas-only' (no repositório).
+    selfServiceTableMode: { type: String, enum: ['comandas-only', 'tables-and-comandas'] },
+    // specs/0392 REQ-12 — lado do painel do Atendimento de mesas.
+    tableServicePanelSide: { type: String, enum: ['right', 'left'], required: true, default: 'right' },
+    scaleType: { type: String, enum: ['connected', 'label'], required: true, default: 'connected' },
+    scaleLabelContent: { type: String, enum: ['weight', 'price'], required: true, default: 'weight' },
+    scaleLabelProductCodeDigits: { type: Number, enum: [4, 5], required: true, default: 4 },
+    selfServiceComandaMin: { type: Number, min: 1, required: true, default: 1 },
+    selfServiceComandaMax: { type: Number, min: 1, required: true, default: 999 },
+    // specs/0386 REQ-1 — sem valor (ou null) = sem limite.
+    selfServiceComandaSpendingLimit: { type: Number },
     // specs/0139-impressao-automatica-bridge REQ-5/REQ-6 — default desligado preserva o
     // comportamento atual (sem bridge nenhum) de todo restaurante já existente.
     autoPrintEnabled: { type: Boolean, required: true, default: false },

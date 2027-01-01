@@ -1,5 +1,5 @@
 /**
- * specs/0105-modulo-ajuda-retaguarda — Fase 9 (grupo "Acessórios", 6 itens). Mesmo molde de
+ * specs/0105-modulo-ajuda-retaguarda — Fase 9 (grupo "Acessórios", 7 itens desde a specs/0371). Mesmo molde de
  * `seed-help-articles-restaurante.ts`. Idempotente via `_id` determinístico.
  *
  * Uso: npm run seed:help-articles-acessorios
@@ -38,9 +38,39 @@ const ARTICLES = [
     ],
     relacao: ['Cardápio > Cardápio: a ordem das categorias do PDF.', 'Cardápio > Produtos: aba "Disponibilidade", em "Em quais cardápios aparece".'],
   }),
+  // specs/0371 (26/12/2026) — importar o cardápio por planilha (capturas da loja Açaí da Praia em v2/acessorios, vídeo 57).
+  articleV2({
+    id: `help-retaguarda-${MODULE_KEY}-importar-cardapio`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
+    itemOrder: 2, itemLabel: 'Importar cardápio', linkTo: '/menu/import', title: 'Importar cardápio (planilha do Excel)',
+    slug: 'importar-cardapio', videos: helpVideos(57),
+    para: 'Cadastra o cardápio inteiro de uma vez por uma planilha do Excel: categorias, produtos, preços e grupos de adicionais. Também serve para atualizar preços de muitos produtos de uma vez.',
+    quem: ['Dono e gerente.'],
+    passos: [
+      { t: 'No menu, abra Acessórios > Importar cardápio.', img: 'importar-cardapio' },
+      { t: 'Clique em "Baixar planilha modelo". O arquivo vem com as abas "Como preencher", "Produtos" e "Adicionais", já com linhas de exemplo.' },
+      { t: 'Na aba "Produtos", preencha uma linha por produto. As colunas com * são obrigatórias: "Categoria", "Nome" e "Preço" (com vírgula nos centavos, ex.: 29,90). "Vende no delivery", "Vende no salão" e "Disponível" aceitam Sim ou Não; vazio = Sim.' },
+      { t: 'Na coluna "Grupos de adicionais", escreva os nomes dos grupos da aba "Adicionais", separados por ponto e vírgula (;).' },
+      { t: 'Na aba "Adicionais", preencha uma linha por opção, repetindo o nome do grupo. "Mínimo" e "Máximo" valem para o grupo inteiro: basta preencher na primeira linha. Mínimo 1 ou mais = o cliente é obrigado a escolher.' },
+      { t: 'Apague as linhas de exemplo, salve a planilha e clique em "Enviar planilha".' },
+      { t: 'Aparece a "Prévia da importação": quantas categorias, produtos e grupos serão criados ou atualizados. Se houver erro, ele aparece com a aba e a linha (ex.: "Produtos, linha 4: preço obrigatório"), o botão "Importar cardápio" fica desligado e nada é gravado.', img: 'importar-cardapio-previa' },
+      { t: 'Sem erros, confira os números e clique em "Importar cardápio". No fim, clique em "Ver produtos" para conferir.' },
+    ],
+    dicas: [
+      'Produto com o mesmo nome na mesma categoria de um que já existe é atualizado, nunca duplicado. Dá para mandar a planilha de novo só com os preços novos.',
+      'Célula opcional vazia mantém o valor que o produto já tem.',
+      'Os produtos entram sem foto: depois, abra cada um em Cardápio > Produtos e coloque a foto.',
+    ],
+    avisos: [
+      'A importação não apaga nada: categorias, produtos e grupos que não estão na planilha continuam como estão.',
+      '"A planilha precisa ter a aba "Produtos"": use a planilha modelo, sem mudar o nome das abas nem dos títulos das colunas.',
+      '"Não foi possível ler o arquivo": salve a planilha no formato do Excel (.xlsx) e envie de novo.',
+      'No máximo 2.000 produtos e 2.000 opções de adicionais por planilha.',
+    ],
+    relacao: ['Cardápio > Produtos: fotos, disponibilidade e o restante de cada produto.', 'Cardápio > Grupos de Adicionais: os grupos criados pela planilha aparecem lá.'],
+  }),
   articleV2({
     id: `help-retaguarda-${MODULE_KEY}-qr-code-app`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
-    itemOrder: 2, itemLabel: 'QR Code do app', linkTo: '/settings/qr-code', title: 'QR Code do app',
+    itemOrder: 3, itemLabel: 'QR Code do app', linkTo: '/settings/qr-code', title: 'QR Code do app',
     slug: 'qr-code-do-app', videos: helpVideos(20),
     para: 'O QR code que abre o cardápio da sua loja no celular do cliente, para pedidos de entrega e de retirada no balcão.',
     quem: ['Dono, gerente, financeiro e garçom.'],
@@ -57,7 +87,7 @@ const ARTICLES = [
   // antiga: a página do QR de mesa (`PublicTableMenuPage`) só mostra o cardápio; o cliente não escolhe mesa nem faz pedido.
   articleV2({
     id: `help-retaguarda-${MODULE_KEY}-qr-code-mesa`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
-    itemOrder: 3, itemLabel: 'QR Code de mesa', linkTo: '/settings/table-qr-code', title: 'QR Code de mesa',
+    itemOrder: 4, itemLabel: 'QR Code de mesa', linkTo: '/settings/table-qr-code', title: 'QR Code de mesa',
     slug: 'qr-code-de-mesa', videos: helpVideos(31),
     para: 'O QR code que abre o cardápio da loja no celular do cliente, para ele consultar na mesa. Não precisa de login nem do app.',
     quem: ['Dono, gerente, financeiro e garçom.'],
@@ -76,7 +106,7 @@ const ARTICLES = [
   }),
   articleV2({
     id: `help-retaguarda-${MODULE_KEY}-ima-geladeira`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
-    itemOrder: 4, itemLabel: 'Ímã de geladeira', linkTo: '/fridge-magnet', title: 'Ímã de geladeira',
+    itemOrder: 5, itemLabel: 'Ímã de geladeira', linkTo: '/fridge-magnet', title: 'Ímã de geladeira',
     slug: 'ima-de-geladeira', videos: helpVideos(20),
     para: 'Monta a arte de um ímã de geladeira com o QR code do cardápio, para imprimir e entregar junto com o pedido.',
     quem: ['Dono, gerente, financeiro e garçom.'],
@@ -96,7 +126,7 @@ const ARTICLES = [
   // specs/0244 (13/12/2026) — versão 2 (captura em v2/acessorios e slug público; sem vídeo).
   articleV2({
     id: `help-retaguarda-${MODULE_KEY}-automacao-instagram`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
-    itemOrder: 5, itemLabel: 'Automação Instagram', linkTo: '/settings/instagram-automation', title: 'Automação Instagram (postagens agendadas)',
+    itemOrder: 6, itemLabel: 'Automação Instagram', linkTo: '/settings/instagram-automation', title: 'Automação Instagram (postagens agendadas)',
     slug: 'automacao-instagram',
     para: 'Agenda postagens no Instagram da loja. Você escolhe a imagem, o texto e o horário, e a postagem sai sozinha na hora marcada.',
     quem: ['Dono e gerente.'],
@@ -119,7 +149,7 @@ const ARTICLES = [
   }),
   articleV2({
     id: `help-retaguarda-${MODULE_KEY}-sugestao-impressoras`, moduleKey: MODULE_KEY, moduleLabel: MODULE_LABEL, moduleOrder: MODULE_ORDER,
-    itemOrder: 6, itemLabel: 'Sugestão de Impressoras', linkTo: '/printer-suggestions', title: 'Sugestão de Impressoras',
+    itemOrder: 7, itemLabel: 'Sugestão de Impressoras', linkTo: '/printer-suggestions', title: 'Sugestão de Impressoras',
     slug: 'sugestao-de-impressoras',
     para: 'Mostra modelos de impressora térmica usados por outras lojas, com o link para comprar.',
     quem: ['Dono, gerente, financeiro e garçom.'],

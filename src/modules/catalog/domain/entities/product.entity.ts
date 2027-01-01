@@ -179,6 +179,11 @@ export interface IProduct {
    * `'UN'` (migração/backfill via `default` do schema Mongoose, nunca fica inválido). Usada em
    * `unidade_comercial`/`unidade_tributavel` na emissão (REQ-13) em vez do valor fixo de hoje. */
   unit: ProductCommercialUnit;
+  /** specs/0379 REQ-1 — "Vendido por peso (kg)": `price` passa a ser o preço do quilo, `unit` é sempre `'KG'`,
+   * sem controle de estoque e fora dos cardápios do app/salão/totem (D7). Ausente = vendido por unidade. */
+  soldByWeight?: boolean;
+  /** specs/0379 D8 — cobrança mínima em kg (ex.: 0,3): pesagem menor é cobrada por este peso. Só com `soldByWeight`. */
+  minimumChargeKg?: number;
   /** specs/0116-ajustes-cadastro-produto REQ-6/REQ-7 — mesma mecânica de
    * `MenuCategory.activeDays` (`specs/0115`): ausente/vazio = todos os dias; filtro roda
    * client-side (`MenuPageController.load()`, app). */

@@ -21,6 +21,8 @@ export const OWNER_ONLY_RESTAURANT_FIELDS = [
   'pixKeyType',
   'pixBeneficiaryName',
   'stockControlEnabled',
+  // specs/0380 REQ-2 — trava do fechamento do caixa: só o dono muda.
+  'cashRegisterBlockOpenTables',
   'document',
   'phone',
 ] as const;
@@ -42,6 +44,8 @@ export function changedOwnerOnlyFields(patch: Record<string, unknown>, current: 
     const before = normalize(field, (current as Record<string, unknown> | null)?.[field]);
     const after = normalize(field, patch[field]);
     if (field === 'stockControlEnabled') return Boolean(before) !== Boolean(after);
+    // specs/0380 — ausente vale ligado (padrão).
+    if (field === 'cashRegisterBlockOpenTables') return (before ?? true) !== (after ?? true);
     return before !== after;
   });
 }

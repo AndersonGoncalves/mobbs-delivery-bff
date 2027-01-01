@@ -8,6 +8,7 @@ import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middl
 import { requireOperatorRole } from '../../../shared/http/require-operator-role.middleware';
 import { markSuccessLog } from '../../../shared/http/request-log';
 import { formatAuditValue, recordAudit } from '../../audit-log/domain/audit-recorder';
+import { formatKg } from '../../orders/domain/format-order-item-quantity';
 import { normalizeTableName } from '../domain/normalize-table-name';
 import { IRestaurantTableRepository } from '../domain/repositories/table.repository.interface';
 import { ITableMapLayoutRepository } from '../domain/repositories/table-map-layout.repository.interface';
@@ -20,7 +21,7 @@ import { IRestaurantRepository } from '../../restaurants/domain/repositories/res
 import { IRestaurantOperatorRepository } from '../../restaurant-operators/domain/repositories/restaurant-operator.repository.interface';
 import { ICashRegisterService } from '../../financeiro/domain/services/i-cash-register.service';
 import { FiscalEmissionService } from '../../fiscal-integration/domain/services/fiscal-emission.service';
-import { OverpaymentRequiresConfirmationError, TableOrderService } from '../domain/services/table-order.service';
+import { OverpaymentRequiresConfirmationError, TableOrderService, WaiterChangeForbiddenError } from '../domain/services/table-order.service';
 import { isFiscalPrintMissed } from '../../orders/domain/is-fiscal-print-missed';
 import { isAutoPrintMissed } from '../../orders/domain/is-auto-print-missed';
 import {
@@ -28,9 +29,13 @@ import {
   addTablePaymentSchema,
   cancelTableOrderSchema,
   closeTableOrderSchema,
+  comandaNumberSchema,
+  openComandaSchema,
+  setComandaTableSchema,
   createTableRangeSchema,
   openTableOrderSchema,
   setTableOrderWaiterSchema,
+  setComandasWaiterSchema,
   saveTableMapLayoutSchema,
   saveTableSchema,
   tableOrderAdjustmentsSchema,
@@ -40,6 +45,7 @@ import {
   updateTableOrderItemQuantitySchema,
   updateTablePositionSchema,
 } from './table-service.schemas';
+import { cashMovementOperatorFrom } from '../../financeiro/domain/cash-movement-operator';
 
 type AsyncHandler = (req: Request, res: Response) => Promise<void>;
 
@@ -136,7 +142,32 @@ export class TableServiceController extends BaseRouter {
 
     application.post('/restaurants/me/table-orders/:id/items', ...authenticated, async (req: Request, res: Response) => {
       const input = parseBody(addTableOrderItemSchema, req.body);
-      res.json(200, await this.tableOrders.addItem(req.restaurantId!, req.params.id, input));
+      const order = await this.tableOrders.addItem(req.restaurantId!, req.params.id, input, { operatorId: req.operatorId, role: req.operatorRole });
+      // specs/0379 D3 — peso digitado à mão (sem balança) fica na auditoria, como no PDV.
+      const added = order.items.find((item) => item.id === input.operationId);
+      if (added?.soldByWeight && added.weightSource === 'manual') {
+        recordAudit(req, {
+          area: 'pedidos',
+          action: 'order.item.weight_manual',
+          description: `Digitou o peso à mão em ${order.tableName ?? `pedido #${order.orderNumber}`}: ${added.productName} ${formatKg(added.weighedKg ?? added.quantity)} kg`,
+          target: { type: 'order', id: order.id, label: `Pedido #${order.orderNumber}` },
+        });
+      }
+      res.json(200, order);
+    });
+
+    // specs/0379 REQ-20/REQ-28/REQ-29 — abre a comanda N (ou devolve a que já está aberta com esse número).
+    application.post('/restaurants/me/comandas/:number/open', ...authenticated, async (req: Request, res: Response) => {
+      const { number } = parseBody(comandaNumberSchema, req.params);
+      const { origin } = parseBody(openComandaSchema, req.body ?? {});
+      const order = await this.tableOrders.openComanda(req.restaurantId!, number, { origin }, { operatorId: req.operatorId, role: req.operatorRole });
+      res.json(200, order);
+    });
+
+    // specs/0379 REQ-30 — mesa onde o cliente da comanda sentou.
+    application.patch('/restaurants/me/table-orders/:id/comanda-table', ...authenticated, async (req: Request, res: Response) => {
+      const { table } = parseBody(setComandaTableSchema, req.body);
+      res.json(200, await this.tableOrders.setComandaTable(req.restaurantId!, req.params.id, table));
     });
 
     // specs/0214-estorno-sobrepagamento-mesa REQ-1/REQ-2 — `OverpaymentRequiresConfirmationError`
@@ -146,7 +177,7 @@ export class TableServiceController extends BaseRouter {
     application.patch('/restaurants/me/table-orders/:id/items/:itemId/quantity', ...authenticated, async (req: Request, res: Response) => {
       const { quantity, operationId, confirmed } = parseBody(updateTableOrderItemQuantitySchema, req.body);
       try {
-        res.json(200, await this.tableOrders.setItemQuantity(req.restaurantId!, req.params.id, req.params.itemId, quantity, operationId, confirmed));
+        res.json(200, await this.tableOrders.setItemQuantity(req.restaurantId!, req.params.id, req.params.itemId, quantity, operationId, confirmed, cashMovementOperatorFrom(req)));
       } catch (error) {
         if (error instanceof OverpaymentRequiresConfirmationError) {
           res.json(409, { requiresConfirmation: true, alreadyPaid: error.alreadyPaid, newTotal: error.newTotal, excess: error.excess });
@@ -163,7 +194,7 @@ export class TableServiceController extends BaseRouter {
     application.patch('/restaurants/me/table-orders/:id/adjustments', ...authenticated, async (req: Request, res: Response) => {
       const input = parseBody(tableOrderAdjustmentsSchema, req.body);
       try {
-        res.json(200, await this.tableOrders.updateAdjustments(req.restaurantId!, req.params.id, input));
+        res.json(200, await this.tableOrders.updateAdjustments(req.restaurantId!, req.params.id, input, cashMovementOperatorFrom(req)));
       } catch (error) {
         if (error instanceof OverpaymentRequiresConfirmationError) {
           res.json(409, { requiresConfirmation: true, alreadyPaid: error.alreadyPaid, newTotal: error.newTotal, excess: error.excess });
@@ -175,12 +206,12 @@ export class TableServiceController extends BaseRouter {
 
     application.post('/restaurants/me/table-orders/:id/payments', ...authenticated, async (req: Request, res: Response) => {
       const { method, amount } = parseBody(addTablePaymentSchema, req.body);
-      res.json(200, await this.tableOrders.addPartialPayment(req.restaurantId!, req.params.id, method, amount, req.user!.uid));
+      res.json(200, await this.tableOrders.addPartialPayment(req.restaurantId!, req.params.id, method, amount, req.user!.uid, cashMovementOperatorFrom(req)));
     });
 
     application.post('/restaurants/me/table-orders/:id/close', ...authenticated, async (req: Request, res: Response) => {
       const { payments, clientRequestId } = parseBody(closeTableOrderSchema, req.body);
-      res.json(200, await this.tableOrders.closeOrder(req.restaurantId!, req.params.id, payments, req.user!.uid, clientRequestId));
+      res.json(200, await this.tableOrders.closeOrder(req.restaurantId!, req.params.id, payments, req.user!.uid, clientRequestId, cashMovementOperatorFrom(req)));
     });
 
     application.post('/restaurants/me/table-orders/:id/transfer', ...authenticated, async (req: Request, res: Response) => {
@@ -199,7 +230,7 @@ export class TableServiceController extends BaseRouter {
     // financeiro/garçom pro resto do atendimento).
     application.patch('/restaurants/me/table-orders/:id/cancel', ...tableManagementAuthenticated, async (req: Request, res: Response) => {
       const { reason } = parseBody(cancelTableOrderSchema, req.body);
-      res.json(200, await this.tableOrders.cancelOrder(req.restaurantId!, req.params.id, reason, req.user!.uid));
+      res.json(200, await this.tableOrders.cancelOrder(req.restaurantId!, req.params.id, reason, req.user!.uid, cashMovementOperatorFrom(req)));
     });
 
     // specs/0249 S29 — define/troca o garçom de um pedido de mesa, inclusive já fechado (o aviso do repasse de garçom
@@ -211,11 +242,49 @@ export class TableServiceController extends BaseRouter {
       recordAudit(req, {
         area: 'pedidos',
         action: 'table_order.waiter_set',
-        description: `Definiu o garçom do pedido #${order.orderNumber}: ${order.tableWaiter?.name ?? ''}`,
+        // specs/0393 REQ-8 — troca (já tinha garçom) fica explícita na auditoria, com o anterior e o novo.
+        description: previousWaiter && previousWaiter.id !== order.tableWaiter?.id
+          ? `Trocou o garçom do pedido #${order.orderNumber} de ${previousWaiter.name} para ${order.tableWaiter?.name ?? ''}`
+          : `Definiu o garçom do pedido #${order.orderNumber}: ${order.tableWaiter?.name ?? ''}`,
         target: { type: 'order', id: order.id, label: `Pedido #${order.orderNumber}` },
         changes: [{ field: 'tableWaiter', label: 'Garçom', from: formatAuditValue(previousWaiter?.name), to: formatAuditValue(order.tableWaiter?.name) }],
       });
       res.json(200, order);
+    });
+
+    // specs/0379 REQ-38 — garçom escolhido no painel da mesa vai para as comandas dela. Quem atende (caixa, garçom) também
+    // usa: não é a troca administrativa de `/waiter` acima.
+    application.put('/restaurants/me/comandas/waiter', ...authenticated, async (req: Request, res: Response) => {
+      const { orderIds, waiterId } = parseBody(setComandasWaiterSchema, req.body);
+      let results: Awaited<ReturnType<TableOrderService['setComandasWaiter']>>;
+      try {
+        results = await this.tableOrders.setComandasWaiter(req.restaurantId!, orderIds, waiterId, { operatorId: req.operatorId, role: req.operatorRole });
+      } catch (error) {
+        // specs/0393 REQ-9 — pedido do usuário (01/01/2027): a tentativa bloqueada também vai para a auditoria.
+        if (error instanceof WaiterChangeForbiddenError) {
+          recordAudit(req, {
+            area: 'pedidos',
+            action: 'table_order.waiter_change_denied',
+            description: `Tentou tirar a comanda ${error.order.comandaNumber} (pedido #${error.order.orderNumber}) de ${error.currentWaiter.name} para ${error.requestedWaiter.name} — bloqueado (só dono ou gerente)`,
+            target: { type: 'order', id: error.order.id, label: `Pedido #${error.order.orderNumber}` },
+            changes: [{ field: 'tableWaiter', label: 'Garçom', from: formatAuditValue(error.currentWaiter.name), to: formatAuditValue(error.requestedWaiter.name) }],
+          });
+        }
+        throw error;
+      }
+      for (const { order, previousWaiter } of results) {
+        if (previousWaiter?.id === order.tableWaiter?.id) continue;
+        recordAudit(req, {
+          area: 'pedidos',
+          action: 'table_order.waiter_set',
+          description: previousWaiter
+            ? `Trocou o garçom da comanda ${order.comandaNumber} (pedido #${order.orderNumber}) de ${previousWaiter.name} para ${order.tableWaiter?.name ?? ''}`
+            : `Definiu o garçom da comanda ${order.comandaNumber} (pedido #${order.orderNumber}): ${order.tableWaiter?.name ?? ''}`,
+          target: { type: 'order', id: order.id, label: `Pedido #${order.orderNumber}` },
+          changes: [{ field: 'tableWaiter', label: 'Garçom', from: formatAuditValue(previousWaiter?.name), to: formatAuditValue(order.tableWaiter?.name) }],
+        });
+      }
+      res.json(200, results.map(({ order }) => order));
     });
 
     application.get('/restaurants/me/tables', ...tableManagementAuthenticated, async (req: Request, res: Response) => {

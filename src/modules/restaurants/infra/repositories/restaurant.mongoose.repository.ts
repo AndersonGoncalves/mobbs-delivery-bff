@@ -131,8 +131,21 @@ interface RestaurantLeanDocument {
   cashRegisterAutoCloseMode?: CashRegisterMode;
   cashRegisterAutoCloseTime?: string;
   cashRegisterDefaultOpeningBalance?: number;
+  cashRegisterBlockOpenTables?: boolean;
   customerBlockingEnabled?: boolean;
   driveThruEnabled?: boolean;
+  kanbanShowClosedColumns?: boolean;
+  kanbanAutoCollapseAwaiting?: boolean;
+  selfServicePaymentFlow?: 'counter' | 'table';
+  selfServiceTableMode?: 'comandas-only' | 'tables-and-comandas';
+  tableServicePanelSide?: 'right' | 'left';
+  scaleType?: 'connected' | 'label';
+  scaleLabelContent?: 'weight' | 'price';
+  scaleLabelProductCodeDigits?: number;
+  selfServiceComandaMin?: number;
+  selfServiceComandaMax?: number;
+  // specs/0386 — `null` depois de "Remover limite"; normalizado pra `undefined` em `toEntity`.
+  selfServiceComandaSpendingLimit?: number | null;
   autoPrintEnabled?: boolean;
   autoPrintIntervalSeconds?: number;
   autoPrintMaxAgeMinutes?: number;
@@ -286,8 +299,24 @@ function toEntity(doc: RestaurantLeanDocument): IRestaurant {
     cashRegisterAutoCloseMode: doc.cashRegisterAutoCloseMode ?? 'manual',
     cashRegisterAutoCloseTime: doc.cashRegisterAutoCloseTime ?? '04:00',
     cashRegisterDefaultOpeningBalance: doc.cashRegisterDefaultOpeningBalance ?? 0,
+    cashRegisterBlockOpenTables: doc.cashRegisterBlockOpenTables ?? true,
     customerBlockingEnabled: doc.customerBlockingEnabled ?? false,
     driveThruEnabled: doc.driveThruEnabled ?? false,
+    kanbanShowClosedColumns: doc.kanbanShowClosedColumns ?? false,
+    // specs/0373 REQ-23 — padrão ligado: loja já cadastrada (sem o campo) também tem a coluna automática.
+    kanbanAutoCollapseAwaiting: doc.kanbanAutoCollapseAwaiting ?? false,
+    // specs/0379 — restaurante antigo sem os campos lê os padrões (paga no caixa, balança no computador).
+    selfServicePaymentFlow: doc.selfServicePaymentFlow ?? 'counter',
+    // specs/0385 REQ-2 — padrão "Só comandas".
+    selfServiceTableMode: doc.selfServiceTableMode ?? 'comandas-only',
+    // specs/0392 REQ-12 — loja sem o campo: painel à direita (como sempre foi).
+    tableServicePanelSide: doc.tableServicePanelSide ?? 'right',
+    scaleType: doc.scaleType ?? 'connected',
+    scaleLabelContent: doc.scaleLabelContent ?? 'weight',
+    scaleLabelProductCodeDigits: doc.scaleLabelProductCodeDigits === 5 ? 5 : 4,
+    selfServiceComandaMin: doc.selfServiceComandaMin ?? 1,
+    selfServiceComandaMax: doc.selfServiceComandaMax ?? 999,
+    selfServiceComandaSpendingLimit: doc.selfServiceComandaSpendingLimit ?? undefined,
     autoPrintEnabled: doc.autoPrintEnabled ?? false,
     autoPrintIntervalSeconds: doc.autoPrintIntervalSeconds ?? 10,
     autoPrintMaxAgeMinutes: doc.autoPrintMaxAgeMinutes ?? 5,

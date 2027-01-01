@@ -1,4 +1,6 @@
 import { computeRewardBase, hasRewardScope } from '../../customer-balance/domain/reward-scope';
+import { orderItemQuantityPrefix } from '../domain/format-order-item-quantity';
+import { assertOrderItemQuantities } from '../domain/order-item-quantity';
 import { isRestaurantBlocked } from '../../billing/domain/billing';
 import { randomUUID } from 'crypto';
 import { assertRestaurantNotBlocked } from '../../../shared/http/billing-blocked.error';
@@ -72,6 +74,8 @@ import { isValidCellphone } from '../../../shared/utils/is-valid-cellphone';
 import { normalizePhoneNumber } from '../../../shared/utils/normalize-phone-number';
 import { acceptIFoodDisputeSchema, assignOrderMotoboySchema, cancelOrderWithReasonSchema, createOrderSchema, rejectIFoodDisputeSchema, salesSummaryQuerySchema, updateOrderStatusSchema } from './orders.schemas';
 import { customerForOrderView } from '../../customers/domain/customer-restaurant-link';
+import { cashMovementOperatorFrom } from '../../financeiro/domain/cash-movement-operator';
+import type { CashMovementOperator } from '../../financeiro/domain/repositories/cash-register.repository.interface';
 
 /** specs/0241 — rótulos para o registro de atividades. */
 const ORDER_STATUS_LABELS: Record<string, string> = {
@@ -92,7 +96,7 @@ type AsyncHandler = (req: Request, res: Response) => Promise<void>;
  * ("1x Pizza Mussarela, 2x Kibe"), cortado em 256 caracteres. */
 export function describeOrderItemsForMercadoPago(order: Pick<IOrder, 'items'>): string {
   const MAX_LENGTH = 256;
-  const text = order.items.map((item) => `${item.quantity}x ${item.productName}`).join(', ');
+  const text = order.items.map((item) => `${orderItemQuantityPrefix(item)} ${item.productName}`).join(', ');
   return text.length <= MAX_LENGTH ? text : `${text.slice(0, MAX_LENGTH - 1)}…`;
 }
 
@@ -100,8 +104,9 @@ export function describeOrderItemsForMercadoPago(order: Pick<IOrder, 'items'>): 
 const KITCHEN_COUNTER_WINDOW_HOURS = 3;
 
 /** specs/0339 — venda de balcão: pedido de mesa sem mesa (PDV, ou "Balcão" de Atendimento de mesas). */
-function isCounterOrder(order: Pick<IOrder, 'orderType' | 'tableId'>): boolean {
-  return order.orderType === 'table' && !order.tableId;
+function isCounterOrder(order: Pick<IOrder, 'orderType' | 'tableId' | 'comandaNumber'>): boolean {
+  // specs/0379 REQ-31 — comanda numerada também não tem mesa, mas não é balcão (segue o fluxo de mesa na cozinha).
+  return order.orderType === 'table' && !order.tableId && order.comandaNumber === undefined;
 }
 
 /**
@@ -683,6 +688,8 @@ export class OrdersController extends BaseRouter {
       res.json(
         200,
         kitchenOrders
+          // specs/0379 REQ-32 — pedido só com prato pesado não aparece na cozinha.
+          .filter((order) => order.items.length === 0 || order.items.some((item) => !item.soldByWeight))
           .map((order) => ({ ...this.toKitchenView(order, stationByProductId), ...(includeCounter ? { counter: isCounterOrder(order) } : {}) }))
           .sort((a, b) => new Date(a.confirmedAt ?? 0).getTime() - new Date(b.confirmedAt ?? 0).getTime()),
       );
@@ -804,7 +811,7 @@ export class OrdersController extends BaseRouter {
           await this.tryMarkReadyViaRappi(updated);
         }
 
-        await this.handleStatusChangeSideEffects(updated, status);
+        await this.handleStatusChangeSideEffects(updated, status, cashMovementOperatorFrom(req));
 
         res.json(200, updated);
       },
@@ -939,7 +946,7 @@ export class OrdersController extends BaseRouter {
         // caixa (ledger interno, diferente do estorno de dinheiro real acima) se o pedido Pix já
         // tinha passado por "confirmado" antes de ser cancelado.
         // specs/0226 T023 — estorno que falhou: o dinheiro ainda não saiu; a saída entra no "Já devolvi".
-        if (!(await this.isRefundPending(order.id))) await this.tryReverseAutomaticCashEntry(order);
+        if (!(await this.isRefundPending(order.id))) await this.tryReverseAutomaticCashEntry(order, cashMovementOperatorFrom(req));
         await this.refundCashbackIfUsed(order);
         // specs/0090-integracao-ifood REQ-6 — cancelar na retaguarda um pedido de origem iFood
         // também solicita o cancelamento na API deles.
@@ -996,7 +1003,7 @@ export class OrdersController extends BaseRouter {
         }
         // specs/0226 T023 — só houve entrada no caixa se o pedido passou por "confirmado". Antes de marcar como
         // estornado: se o lançamento falhar, o aviso continua e o operador clica de novo (não duplica).
-        if (order.statusHistory.some((history) => history.status === 'confirmado')) await this.reverseAutomaticCashEntry(order);
+        if (order.statusHistory.some((history) => history.status === 'confirmado')) await this.reverseAutomaticCashEntry(order, cashMovementOperatorFrom(req));
         const updatedPayment = await this.paymentRepository.markAsRefunded(order.id);
         recordAudit(req, {
           area: 'pedidos',
@@ -1219,6 +1226,8 @@ export class OrdersController extends BaseRouter {
       const description = mismatches.map((mismatch) => `${mismatch.productName} (enviado R$ ${mismatch.sentUnitPrice})`).join(', ');
       throw new BadRequestError(`Preço divergente do catálogo atual: ${description}`);
     }
+    // specs/0379 REQ-11/D7 — app e totem não vendem por peso; quantidade inteira.
+    assertOrderItemQuantities(items, productsById, { allowWeighed: false });
 
     assertRequiredSelections(items, productsById, { stockControlEnabled: restaurant.stockControlEnabled ?? false, checkNested: true });
 
@@ -1249,7 +1258,7 @@ export class OrdersController extends BaseRouter {
    * poder ser reusado por `markDeliveredViaExternalCourier` (specs/0121-integracao-uber-entregas
    * REQ-6), sem duplicar a lógica quando uma entrega via Uber Direct é marcada como concluída.
    */
-  private async handleStatusChangeSideEffects(updated: IOrder, status: OrderStatus): Promise<void> {
+  private async handleStatusChangeSideEffects(updated: IOrder, status: OrderStatus, cashOperator?: CashMovementOperator): Promise<void> {
     // specs/0013-notificacoes-whatsapp REQ-2/REQ-4 — mesma lógica fire-and-forget do REQ-1.
     void this.whatsAppNotificationService.sendOrderStatusUpdate(updated).catch((error) => {
       console.error(`[whatsapp] erro inesperado enviando atualização de status do pedido ${updated.id}:`, error);
@@ -1273,10 +1282,10 @@ export class OrdersController extends BaseRouter {
     // continuam lançando só na entrega, como sempre, já que só existem fisicamente ali.
     // specs/0234 — o cartão online do app (Mercado Pago) também já está pago na confirmação.
     if (status === 'entregue' && updated.orderType !== 'table' && !isPaidBeforeDelivery(updated)) {
-      await this.recordDeliverySaleInCashRegister(updated);
+      await this.recordDeliverySaleInCashRegister(updated, cashOperator);
     }
     if (status === 'confirmado' && updated.orderType !== 'table' && isPaidBeforeDelivery(updated)) {
-      await this.recordDeliverySaleInCashRegister(updated);
+      await this.recordDeliverySaleInCashRegister(updated, cashOperator);
     }
     // specs/0131-cashback-app REQ-2 / specs/0132-programa-fidelidade-app REQ-2/REQ-3 — mesmo
     // corte de `orderType !== 'table'` e mesmo try/catch não-bloqueante do caixa automático
@@ -1367,7 +1376,7 @@ export class OrdersController extends BaseRouter {
    * formas). Sem sessão aberta o serviço não grava nada. Protegido por try/catch: falha na
    * contabilização nunca reverte o status, que já avançou.
    */
-  private async recordDeliverySaleInCashRegister(order: IOrder): Promise<void> {
+  private async recordDeliverySaleInCashRegister(order: IOrder, operator?: CashMovementOperator): Promise<void> {
     try {
       await this.cashRegisterService.addAutomaticEntry({
         restaurantId: order.restaurantId,
@@ -1376,6 +1385,8 @@ export class OrdersController extends BaseRouter {
         amount: order.total,
         paymentMethod: order.paymentMethod,
         source: order.source,
+        // specs/0387 REQ-2/REQ-3 — quem moveu o pedido no quadro; sem pessoa (marketplace, entregador externo) = "Automático".
+        operator,
       });
     } catch (error) {
       console.error(`[financeiro] erro inesperado lançando movimento automático de caixa do pedido ${order.id}:`, error);
@@ -1390,16 +1401,16 @@ export class OrdersController extends BaseRouter {
    * estornar. Protegido por try/catch: falha no estorno nunca desfaz o cancelamento, que já
    * aconteceu.
    */
-  private async tryReverseAutomaticCashEntry(order: IOrder): Promise<void> {
+  private async tryReverseAutomaticCashEntry(order: IOrder, operator?: CashMovementOperator): Promise<void> {
     if (order.status === 'aguardandoConfirmacao') return;
     try {
-      await this.reverseAutomaticCashEntry(order);
+      await this.reverseAutomaticCashEntry(order, operator);
     } catch (error) {
       console.error(`[financeiro] erro inesperado estornando movimento automático de caixa do pedido ${order.id}:`, error);
     }
   }
 
-  private async reverseAutomaticCashEntry(order: IOrder): Promise<void> {
+  private async reverseAutomaticCashEntry(order: IOrder, operator?: CashMovementOperator): Promise<void> {
     // specs/0234 — também o cartão online do app (Mercado Pago), que lança em "confirmado".
     if (order.orderType === 'table' || !isPaidBeforeDelivery(order)) return;
     await this.cashRegisterService.addAutomaticReversalEntry({
@@ -1409,6 +1420,7 @@ export class OrdersController extends BaseRouter {
       amount: order.total,
       paymentMethod: order.paymentMethod,
       source: order.source,
+      operator,
     });
   }
 
@@ -2035,7 +2047,8 @@ export class OrdersController extends BaseRouter {
       // specs/0360 REQ-23 — agendado entra na fila da cozinha na liberação, não na confirmação (pode ter sido ontem).
       confirmedAt: order.kitchenReleaseAt ?? order.statusHistory.find((history) => history.status === 'confirmado')?.changedAt,
       ...(order.scheduledFor ? { scheduledFor: order.scheduledFor } : {}),
-      items: order.items.map((item) => ({
+      // specs/0379 REQ-32 — prato pesado (self-service) não vai para a cozinha: o cliente já se serviu.
+      items: order.items.filter((item) => !item.soldByWeight).map((item) => ({
         id: item.id,
         productId: item.productId,
         productName: item.productName,

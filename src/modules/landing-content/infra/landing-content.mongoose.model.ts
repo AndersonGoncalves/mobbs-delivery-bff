@@ -52,7 +52,8 @@ const promoBlockSchema = new Schema(
 );
 const howItWorksSchema = new Schema({
   id: { type: String, required: true },
-  title: { type: String, required: true },
+  // specs/0369 T045 — título opcional (o `required` do mongoose recusaria o texto vazio).
+  title: { type: String, default: '' },
   description: { type: String, default: '' },
   mediaType: { type: String, enum: ['youtube', 'image'], required: true },
   mediaUrl: { type: String, required: true },

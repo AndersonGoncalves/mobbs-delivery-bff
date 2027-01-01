@@ -53,6 +53,7 @@ export interface NewOrderInput {
   trackPayment?: boolean;
   tableId?: string;
   tableName?: string;
+  comandaNumber?: number;
   tableWaiter?: { id: string; name: string };
   serviceChargePercent?: number;
   serviceChargeAmount?: number;

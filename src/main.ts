@@ -8,6 +8,8 @@ if (process.env.SENTRY_DSN) {
   Sentry.init({ dsn: process.env.SENTRY_DSN, environment: process.env.NODE_ENV ?? 'production' });
 }
 
+import { FirebaseAdminAccountService } from './shared/auth/firebase-account.service';
+import { CreateAccessController } from './modules/restaurant-operators/presentation/create-access.controller';
 import { Server } from './shared/http/server';
 import { SupportController } from './modules/support/presentation/support.controller';
 import { SupportSettingsMongooseRepository } from './modules/support/infra/support-settings.mongoose.repository';
@@ -531,6 +533,8 @@ const counterPixTableOrderService = new TableOrderService(
   new StockReservationService(productRepository, rawMaterialRepository, stockMovementRepository),
   restaurantOperatorRepository, cashRegisterService, fiscalEmissionService, pendingPixCanceller,
 );
+// specs/0378 — cria a conta de e-mail e senha no Firebase pelo Admin SDK (cadastro de loja e de revendedor).
+const firebaseAccountService = new FirebaseAdminAccountService();
 const closeCounterOrderPaidByPix = (order: IOrder) => {
   const paid = (order.tablePayments ?? []).reduce((sum, payment) => sum + payment.amount, 0);
   return counterPixTableOrderService.closeOrder(
@@ -699,6 +703,8 @@ server
       new PlatformWhatsAppSignupWelcomeNotifier(platformWhatsAppConnectionService),
       // specs/0361 REQ-6/REQ-7 — limite por IP, um WhatsApp por loja e "o número tem WhatsApp?".
       new SignupAbuseGuard(restaurantRepository, platformWhatsAppConnectionService),
+      // specs/0378 — a conta do Firebase é criada aqui, só com o cadastro aprovado.
+      firebaseAccountService,
     ),
     new OnboardingChecklistController(
       restaurantRepository,
@@ -1034,6 +1040,8 @@ server
       platformConfigRepository,
       { applyMarketplaceStatus: (orderId, target, reason) => ordersController.applyMarketplaceStatus(orderId, target, reason) },
     ),
+    // specs/0378 REQ-10 — "Criar seu acesso": conta só para e-mail já convidado.
+    new CreateAccessController(restaurantOperatorRepository, resellerRepository, firebaseAccountService),
     // specs/0189-painel-revenda.
     new ResellerController(
       resellerRepository,
@@ -1044,6 +1052,7 @@ server
       resellerMiddleware,
       resellerSupportAgreementRepository,
       resellerSupportService,
+      firebaseAccountService,
     ),
     // specs/0361 REQ-23 — convite de vínculo loja ↔ revendedor (aceite só do Dono).
     new ResellerInviteController(

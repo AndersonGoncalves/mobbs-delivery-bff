@@ -21,6 +21,8 @@ export const PRODUCT_AUDIT_FIELDS: Record<string, AuditFieldSpec> = {
   cestCode: 'CEST',
   gtin: 'GTIN',
   unit: 'Unidade',
+  soldByWeight: 'Vendido por peso (kg)',
+  minimumChargeKg: 'Cobrança mínima (kg)',
   activeDays: 'Dias ativos',
   isAlcoholic: 'Bebida alcoólica',
   showInTableMenu: 'Cardápio do salão',

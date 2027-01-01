@@ -8,7 +8,7 @@ import { CashClosingSummary, ICashRegisterService } from '../domain/services/i-c
 import { IOrderRepository } from '../../orders/domain/repositories/order.repository.interface';
 import { CashRegisterController } from './cash-register.controller';
 
-type FakeRequest = Partial<Pick<Request, 'params' | 'body' | 'query'>> & { restaurantId?: string; user?: { uid: string }; operatorRole?: string; operatorId?: string };
+type FakeRequest = Partial<Pick<Request, 'params' | 'body' | 'query'>> & { restaurantId?: string; user?: { uid: string }; operatorRole?: string; operatorId?: string; operatorName?: string; operatorEmail?: string };
 type FakeResponse = Pick<Response, 'json'>;
 type RouteHandler = (req: FakeRequest, res: FakeResponse) => Promise<void>;
 
@@ -90,6 +90,7 @@ function buildClosedTableOrder(overrides: Record<string, unknown> = {}) {
     orderType: 'table',
     status: 'entregue',
     serviceChargeAmount: 5,
+    tableId: 't-1',
     tableWaiter: { id: 'w-1', name: 'Ana' },
     tableClosedAt: '2026-10-10T12:00:00.000Z',
     ...overrides,
@@ -138,6 +139,14 @@ describe('CashRegisterController', () => {
       ensureAutomaticSchedule: jest.fn().mockResolvedValue(undefined),
       syncOpenSession: jest.fn().mockResolvedValue(undefined),
       getBalanceByPaymentMethod: jest.fn().mockResolvedValue({}),
+      // specs/0380 — sem mesa, balcão nem comanda aberta por padrão (o fechamento segue como antes).
+      getCloseBlockers: jest.fn().mockResolvedValue({
+        blockEnabled: true,
+        mesas: { count: 0, orders: [] },
+        balcao: { count: 0, orders: [] },
+        comandas: { count: 0, orders: [] },
+        total: 0,
+      }),
       getClosingSummary: jest.fn().mockResolvedValue({
         session: buildSession({ status: 'fechado' }),
         balanceByPaymentMethod: {},
@@ -263,6 +272,28 @@ describe('CashRegisterController', () => {
     }));
   });
 
+  // specs/0393 AC-3 — balcão (sem mesa e sem comanda) sem garçom não entra no aviso; mesa e comanda sem garçom entram.
+  it('specs/0393 AC-3: o aviso "sem garçom" ignora o balcão e mantém mesa e comanda', async () => {
+    const orders = [
+      buildClosedTableOrder({ id: 'o-balcao', orderNumber: 179, tableId: undefined, tableWaiter: undefined, serviceChargeAmount: 0 }),
+      buildClosedTableOrder({ id: 'o-mesa', orderNumber: 5, tableName: '5', tableWaiter: undefined, serviceChargeAmount: 2 }),
+      buildClosedTableOrder({ id: 'o-comanda', orderNumber: 6, tableId: undefined, comandaNumber: 12, tableWaiter: undefined, serviceChargeAmount: 1 }),
+    ];
+    const { routes } = setup({ orderRepository: { findClosedTableOrders: jest.fn().mockResolvedValue(orders) } });
+    const json = jest.fn();
+
+    await runOperatorChain(
+      routes['GET /restaurants/me/cash-register/waiter-payouts'],
+      { restaurantId: 'r-1', query: { from: '2026-10-10T00:00:00.000Z', to: '2026-10-11T00:00:00.000Z' } },
+      { json },
+    );
+
+    const body = json.mock.calls[0][1];
+    expect(body.unassignedOrderCount).toBe(2);
+    expect(body.unassignedServiceCharges).toBe(3);
+    expect(body.unassignedOrders.map((order: { orderId: string }) => order.orderId)).toEqual(['o-mesa', 'o-comanda']);
+  });
+
   it('specs/0136: pedido sem taxa de serviço soma 0, sem quebrar o agrupamento', async () => {
     const orders = [buildClosedTableOrder({ serviceChargeAmount: undefined })];
     const { routes } = setup({ orderRepository: { findClosedTableOrders: jest.fn().mockResolvedValue(orders) } });
@@ -314,6 +345,65 @@ describe('CashRegisterController', () => {
     await runOperatorChain(routes['GET /restaurants/me/cash-register/open'], { restaurantId: 'r-1' }, { json });
 
     expect(json).toHaveBeenCalledWith(200, expect.objectContaining({ session: null, todayClosedSessions: [expect.objectContaining(closedMorning)] }));
+  });
+
+  // specs/0380 — trava do fechamento com mesa, balcão ou comanda aberta.
+  describe('specs/0380 não fechar com mesa, balcão ou comanda aberta', () => {
+    const empty = { count: 0, orders: [] };
+    const blockersWith = (overrides: Record<string, unknown>, blockEnabled = true) => ({
+      blockEnabled, mesas: empty, balcao: empty, comandas: empty, total: 1, ...overrides,
+    });
+    const closeRequest = { restaurantId: 'r-1', params: { id: 'cr-1' }, body: { countedValue: 150 }, user: { uid: 'operator' }, operatorId: 'operator' };
+
+    it.each([
+      ['AC-3 mesa', { mesas: { count: 1, orders: [] } }],
+      ['AC-4 balcão aguardando Pix', { balcao: { count: 1, orders: [] } }],
+      ['AC-13 comanda', { comandas: { count: 1, orders: [] } }],
+    ])('%s: com a trava, recusa com 409 e não mexe na sessão', async (_label, group) => {
+      const { routes, cashRegisterRepository, cashRegisterService } = setup({
+        cashRegisterService: { getCloseBlockers: jest.fn().mockResolvedValue(blockersWith(group)) },
+      });
+
+      await expect(runOperatorChain(routes['POST /restaurants/me/cash-register/:id/close'], closeRequest, { json: jest.fn() })).rejects.toMatchObject({
+        name: 'CashRegisterHasOpenTablesError',
+        statusCode: 409,
+        blockers: expect.objectContaining(group),
+      });
+      expect(cashRegisterService.syncOpenSession).not.toHaveBeenCalled();
+      expect(cashRegisterRepository.close).not.toHaveBeenCalled();
+    });
+
+    it('AC-7: com a trava desligada, fecha mesmo com mesa aberta', async () => {
+      const { routes, cashRegisterRepository } = setup({
+        cashRegisterService: { getCloseBlockers: jest.fn().mockResolvedValue(blockersWith({ mesas: { count: 1, orders: [] } }, false)) },
+      });
+
+      await runOperatorChain(routes['POST /restaurants/me/cash-register/:id/close'], closeRequest, { json: jest.fn() });
+
+      expect(cashRegisterRepository.close).toHaveBeenCalledWith('cr-1', 150, 'operator');
+    });
+
+    it('REQ-3: GET close-blockers devolve a consulta do serviço da própria loja', async () => {
+      const blockers = blockersWith({ comandas: { count: 1, orders: [] } });
+      const { routes, cashRegisterService } = setup({ cashRegisterService: { getCloseBlockers: jest.fn().mockResolvedValue(blockers) } });
+      const json = jest.fn();
+
+      await runOperatorChain(routes['GET /restaurants/me/cash-register/:id/close-blockers'], { restaurantId: 'r-1', params: { id: 'cr-1' } }, { json });
+
+      expect(cashRegisterService.getCloseBlockers).toHaveBeenCalledWith('r-1');
+      expect(json).toHaveBeenCalledWith(200, blockers);
+    });
+
+    it('AC-8: sessão de outra loja não é consultada', async () => {
+      const { routes, cashRegisterService } = setup({
+        cashRegisterRepository: { findById: jest.fn().mockResolvedValue(buildSession({ restaurantId: 'outra-loja' })) },
+      });
+
+      await expect(
+        runOperatorChain(routes['GET /restaurants/me/cash-register/:id/close-blockers'], { restaurantId: 'r-1', params: { id: 'cr-1' } }, { json: jest.fn() }),
+      ).rejects.toBeTruthy();
+      expect(cashRegisterService.getCloseBlockers).not.toHaveBeenCalled();
+    });
   });
 
   it('0176: consulta e fecha caixa pendente individualmente, sem alterar outros caixas', async () => {
@@ -614,6 +704,18 @@ describe('CashRegisterController', () => {
 
     expect(cashRegisterRepository.addMovement).toHaveBeenCalledWith('cr-1', { type: 'saida', amount: 30, description: 'Sangria' });
     expect(json).toHaveBeenCalledWith(201, expect.objectContaining({ id: 'mv-1' }));
+  });
+
+  it('specs/0387 AC-1: a sangria grava quem lançou (id e nome)', async () => {
+    const { cashRegisterRepository, routes } = setup();
+
+    await runOperatorChain(
+      routes['POST /restaurants/me/cash-register/:id/movements'],
+      { restaurantId: 'r-1', operatorId: 'op-ana', operatorName: 'Ana', operatorEmail: 'ana@exemplo.com', params: { id: 'cr-1' }, body: { type: 'saida', amount: 50, description: 'Sangria' } },
+      { json: jest.fn() },
+    );
+
+    expect(cashRegisterRepository.addMovement).toHaveBeenCalledWith('cr-1', expect.objectContaining({ amount: 50, operator: { id: 'op-ana', name: 'Ana' } }));
   });
 
   it('POST .../:id/movements rejeita lançamento numa sessão já fechada', async () => {

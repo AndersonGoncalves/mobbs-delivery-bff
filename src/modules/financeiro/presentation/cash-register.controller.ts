@@ -3,6 +3,7 @@ import { BadRequestError, ConflictError, NotFoundError } from 'restify-errors';
 
 import { SUPPORT_OPERATOR_ID, SUPPORT_OPERATOR_NAME } from '../../../shared/http/support-access';
 import { BaseRouter } from '../../../shared/router/base.router';
+import { CashRegisterHasOpenTablesError } from '../../../shared/http/cash-register-has-open-tables.error';
 import { parseBody } from '../../../shared/http/validate';
 import { firebaseAuthMiddleware } from '../../../shared/http/firebase-auth.middleware';
 import { requireOperatorRole, requireOwnerRole } from '../../../shared/http/require-operator-role.middleware';
@@ -23,6 +24,7 @@ import {
   motoboyPayoutPeriodSchema,
   openCashRegisterSchema,
 } from './financeiro.schemas';
+import { cashMovementOperatorFrom } from '../domain/cash-movement-operator';
 
 type AsyncHandler = (req: Request, res: Response) => Promise<void>;
 
@@ -161,6 +163,8 @@ export class CashRegisterController extends BaseRouter {
         if (!closedAt) continue;
         const serviceChargeAmount = order.serviceChargeAmount ?? 0;
         if (!order.tableWaiter) {
+          // specs/0393 REQ-3 — balcão (sem mesa e sem comanda) sem garçom não é pendência de repasse.
+          if (!order.tableId && order.comandaNumber === undefined) continue;
           unassignedOrderCount += 1;
           unassignedServiceCharges += serviceChargeAmount;
           unassignedOrders.push({ orderId: order.id, orderNumber: order.orderNumber, tableName: order.tableName, closedAt, serviceChargeAmount });
@@ -312,7 +316,7 @@ export class CashRegisterController extends BaseRouter {
         // um lançamento manual legítimo (ex. sangria) num caixa aberto a noite anterior, ainda não
         // fechado, só porque o relógio virou meia-noite. "Sessão está aberta" já é a checagem
         // certa — mesmo raciocínio de `addAutomaticEntry` (`cash-register.service.ts`).
-        const movement = await this.cashRegisterRepository.addMovement(session.id, payload);
+        const movement = await this.cashRegisterRepository.addMovement(session.id, { ...payload, operator: cashMovementOperatorFrom(req) });
         // specs/0241 REQ-1/AC-4 — lançamento manual (sangria/suprimento/despesa); os automáticos não passam aqui.
         const movementKind = payload.type === 'saida' ? 'saída (sangria/despesa)' : 'entrada (suprimento)';
         recordAudit(req, {
@@ -325,6 +329,12 @@ export class CashRegisterController extends BaseRouter {
       },
     );
 
+    // specs/0380 REQ-3 — o que impede fechar (o diálogo de fechamento consulta antes de confirmar).
+    application.get('/restaurants/me/cash-register/:id/close-blockers', ...authenticated, async (req: Request, res: Response) => {
+      await this.findOwnedSession(req.params.id, req.restaurantId!);
+      res.json(200, await this.cashRegisterService.getCloseBlockers(req.restaurantId!));
+    });
+
     // AC-7 — mostra a diferença entre o saldo calculado e o valor contado, registrando os dois.
     application.post(
       '/restaurants/me/cash-register/:id/close',
@@ -336,6 +346,9 @@ export class CashRegisterController extends BaseRouter {
         if (session.status !== 'aberto') {
           throw new BadRequestError('Sessão de caixa já está fechada');
         }
+        // specs/0380 REQ-4/REQ-10 — com a trava ligada, nenhum papel fecha com mesa, balcão ou comanda aberta.
+        const blockers = await this.cashRegisterService.getCloseBlockers(req.restaurantId!);
+        if (blockers.blockEnabled && blockers.total > 0) throw new CashRegisterHasOpenTablesError(blockers);
         await this.cashRegisterService.syncOpenSession(req.restaurantId!, session.id);
         const result = await this.cashRegisterRepository.close(session.id, countedValue, req.operatorId);
         // specs/0241 REQ-1 — fechamento manual, com o contado e a diferença (o automático não passa aqui).

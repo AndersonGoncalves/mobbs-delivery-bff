@@ -68,6 +68,11 @@ describe('buildReceiptLines (specs/0139-impressao-automatica-bridge)', () => {
     expect(texts).toContain('# 2x Carne do sol com queijo 26CM R$48,00');
     expect(texts).toContain('Itens (4): R$84,00');
     expect(texts).toContain('Desconto: R$0,00');
+    // specs/0385 REQ-14 — item e totais também vão como nome/valor para o app de impressão alinhar o valor à direita.
+    expect(lines.find((line) => line.text === '# 2x So Frango 26CM R$36,00')?.row).toEqual({ left: '# 2x So Frango 26CM', right: 'R$36,00' });
+    expect(lines.find((line) => line.text === 'Itens (4): R$84,00')?.row).toEqual({ left: 'Itens (4):', right: 'R$84,00' });
+    expect(lines.find((line) => line.text.startsWith('TOTAL:'))).toMatchObject({ bold: true, row: { left: 'TOTAL:' } });
+    expect(lines.find((line) => line.text === 'ID PEDIDO: 38')?.row).toBeUndefined();
     expect(texts).toContain('Entrega: R$0,00');
     expect(texts).toContain('TOTAL: R$84,00');
     expect(texts).toContain('Pagamento: Cartao de Credito Maquininha');
@@ -125,6 +130,46 @@ describe('buildReceiptLines (specs/0139-impressao-automatica-bridge)', () => {
   // Pedido explícito do usuário (16/11/2026) — achado real: linha tracejada fixa (32 traços)
   // ficava curta porque a largura real da impressora (default 48) é maior. `divider: true` deixa
   // a bridge desenhar a linha na largura certa via `drawLine()`, em vez do BFF adivinhar um número.
+  it('AC-9 (specs/0379): item por peso sai com o valor e a linha "0,452 kg x R$59,90/kg"; conta como 1 item', () => {
+    const order = buildOrder({
+      items: [
+        { id: 'i-1', productId: 'kg-1', productName: 'Refeição por quilo', quantity: 0.452, unitPrice: 59.9, soldByWeight: true, unit: 'KG' },
+        { id: 'i-2', productId: 'p-2', productName: 'Suco', quantity: 2, unitPrice: 6 },
+      ],
+      subtotal: 39.07,
+      total: 39.07,
+    });
+    const texts = buildReceiptLines(order, buildRestaurant(), buildCustomer()).map((line) => line.text);
+    expect(texts).toContain('# Refeicao por quilo R$27,07');
+    expect(texts).toContain('  0,452 kg x R$59,90/kg');
+    expect(texts).toContain('# 2x Suco R$12,00');
+    expect(texts).toContain('ITENS (3)');
+  });
+
+  it('T045 (specs/0379): comanda do self-service sai como "Comanda: 23" + "Mesa: 5", com a linha em kg', () => {
+    const order = buildOrder({
+      orderType: 'table',
+      tableName: 'Comanda 23',
+      comandaNumber: 23,
+      comandaTable: '5',
+      items: [{ id: 'i-1', productId: 'kg-1', productName: 'Refeição por quilo', quantity: 0.452, unitPrice: 59.9, soldByWeight: true, unit: 'KG' }],
+      subtotal: 27.07,
+      total: 27.07,
+    });
+    const texts = buildReceiptLines(order, buildRestaurant(), buildCustomer()).map((line) => line.text);
+    expect(texts).toContain('Comanda: 23');
+    expect(texts).toContain('Mesa: 5');
+    expect(texts).not.toContain('Mesa: Comanda 23');
+    expect(texts).toContain('  0,452 kg x R$59,90/kg');
+  });
+
+  it('mesa comum continua "Mesa: 4" e balcão "Balcao"', () => {
+    const mesa = buildReceiptLines(buildOrder({ orderType: 'table', tableName: '4' }), buildRestaurant(), buildCustomer()).map((line) => line.text);
+    expect(mesa).toContain('Mesa: 4');
+    const balcao = buildReceiptLines(buildOrder({ orderType: 'table', tableName: undefined }), buildRestaurant(), buildCustomer()).map((line) => line.text);
+    expect(balcao).toContain('Balcao');
+  });
+
   it('usa divider em vez de texto cru de traços nas linhas separadoras', () => {
     const lines = buildReceiptLines(buildOrder(), buildRestaurant(), buildCustomer());
 

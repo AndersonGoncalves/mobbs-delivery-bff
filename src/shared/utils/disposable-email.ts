@@ -29,6 +29,8 @@ export const DISPOSABLE_EMAIL_DOMAINS: readonly string[] = [
   'luxusmail.org', 'smailpro.com', 'tempm.com', 'zetmail.com', 'vomoto.com', 'teleworm.us',
   'armyspy.com', 'cuvox.de', 'dayrep.com', 'einrot.de', 'fleckens.hu', 'gustr.com', 'jourrapide.com', 'rhyta.com',
   'superrito.com',
+  // Cadastro de teste de invasão de 27/12/2026 (loja qa-redteam-pizzaria, e-mail aleatório de 12 caracteres).
+  'bwmyga.com',
 ];
 
 function extraDomains(): string[] {

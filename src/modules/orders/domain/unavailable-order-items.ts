@@ -17,7 +17,9 @@ export function assertOrderItemsAvailable(items: IOrderItem[], productsById: Map
     if (!product) continue;
     // specs/0287 REQ-7 — app (delivery/retirada) respeita "Cardápio de delivery"; totem respeita "Cardápio do salão".
     const hiddenInChannel =
-      (channel === 'delivery' && product.showInDeliveryMenu === false) || (channel === 'salao' && product.showInTableMenu === false);
+      (channel === 'delivery' && product.showInDeliveryMenu === false) || (channel === 'salao' && product.showInTableMenu === false) ||
+      // specs/0379 D7 — produto vendido por peso nunca é pedido pelo app nem pelo totem.
+      (channel !== undefined && product.soldByWeight === true);
     if (product.isAvailable === false || hiddenInChannel) names.add(product.name);
   }
   if (names.size === 0) return;

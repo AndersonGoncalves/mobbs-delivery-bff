@@ -13,6 +13,7 @@ import type { ICustomerRepository } from '../../customers/domain/repositories/cu
 import { ICashRegisterRepository } from '../domain/repositories/cash-register.repository.interface';
 import { accountListQuerySchema, markAccountReceivablePaidSchema, saveAccountReceivableSchema } from './financeiro.schemas';
 import { AuditFieldSpec, diffFields, formatAuditValue, recordAudit } from '../../audit-log/domain/audit-recorder';
+import { cashMovementOperatorFrom } from '../domain/cash-movement-operator';
 
 /** specs/0241 — rótulos dos campos de um título a receber no registro de atividades. */
 const ACCOUNT_RECEIVABLE_AUDIT_FIELDS: Record<string, AuditFieldSpec> = {
@@ -147,6 +148,7 @@ export class AccountsReceivableController extends BaseRouter {
               amount: receivedValue,
               description: `Recebimento: ${existingAccount.description}`,
               paymentMethod: paymentMethod ?? 'cash',
+              operator: cashMovementOperatorFrom(req),
             });
           }
         }

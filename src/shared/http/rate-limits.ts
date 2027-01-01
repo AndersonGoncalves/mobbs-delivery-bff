@@ -15,3 +15,6 @@ import { buildRateLimitMiddleware } from './rate-limit.middleware';
  */
 export const totemRateLimitMiddleware = buildRateLimitMiddleware({ windowMs: 10_000, max: 60 });
 export const webhookRateLimitMiddleware = buildRateLimitMiddleware({ windowMs: 10_000, max: 20 });
+/** specs/0378 REQ-9 — cadastro de loja/revendedor com criação de conta (rotas públicas, sem login): 10 por minuto por IP,
+ * além do limite diário por IP da spec 0361 (`SignupAbuseGuard`). */
+export const signupAccountRateLimitMiddleware = buildRateLimitMiddleware({ windowMs: 60_000, max: 10 });

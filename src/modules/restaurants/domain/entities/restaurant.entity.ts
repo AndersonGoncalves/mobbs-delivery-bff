@@ -403,12 +403,38 @@ export interface IRestaurant {
   /** specs/0342 REQ-1 — fundo de troco usado quando o caixa abre sozinho (abertura automática ou primeira venda do
    * dia). Ausente/0 = abre com R$ 0,00, como antes. */
   cashRegisterDefaultOpeningBalance?: number;
+  /** specs/0380 REQ-1 — "Não permitir fechar o caixa com mesa, balcão ou comanda aberta". Ausente = ligado (padrão). */
+  cashRegisterBlockOpenTables?: boolean;
   /** Pedido explícito do usuário — liga/desliga global do bloqueio de clientes por telefone
    * (`BlockedCustomer`, módulo `customer-blocking`); desligado (default) não bloqueia ninguém
    * mesmo com números cadastrados na lista — a lista e o liga/desliga são independentes. */
   customerBlockingEnabled: boolean;
   /** specs/0262 REQ-1 — restaurante tem drive-thru (mostra o quadro "Drive-Thru" em Atendimento de mesas). Default desligado. */
   driveThruEnabled: boolean;
+  /** specs/0372 REQ-1/REQ-2 — mostra as colunas "Entregue" e "Cancelado" no quadro de Pedidos do app. Default desligado. */
+  kanbanShowClosedColumns: boolean;
+  /** specs/0373 REQ-22/REQ-23 — coluna "Aguardando confirmação" recolhe sozinha quando fica vazia e abre quando chega
+   * pedido. Default desligado (a loja liga em Configurações › Geral). */
+  kanbanAutoCollapseAwaiting: boolean;
+  /** specs/0379 REQ-17 — como o cliente paga o self-service: `'counter'` (padrão) pesa e paga no caixa (Balcão);
+   * `'table'` pesa, come e paga na saída (mesa ou comanda, etapa 2). */
+  selfServicePaymentFlow: 'counter' | 'table';
+  /** specs/0385 REQ-1/REQ-2 — com `selfServicePaymentFlow: 'table'`: `'comandas-only'` (padrão) a mesa não abre conta,
+   * todo consumo vai na comanda; `'tables-and-comandas'` a mesa abre conta e também recebe comandas. */
+  selfServiceTableMode: 'comandas-only' | 'tables-and-comandas';
+  /** specs/0392 REQ-12 — lado do painel do Atendimento de mesas (mesa/comanda selecionada). Padrão `'right'`. */
+  tableServicePanelSide: 'right' | 'left';
+  /** specs/0379 REQ-18 — `'connected'` (padrão) balança ligada no computador do caixa; `'label'` balança que imprime
+   * etiqueta com código de barras (etapa 3). Porta, protocolo e tara ficam em cada computador, não aqui. */
+  scaleType: 'connected' | 'label';
+  /** specs/0379 REQ-25 — o que a etiqueta da balança traz (peso ou valor) e quantos dígitos tem o código do produto. */
+  scaleLabelContent: 'weight' | 'price';
+  scaleLabelProductCodeDigits: 4 | 5;
+  /** specs/0379 REQ-28/D9 — faixa dos cartões de comanda (etapa 2); número fora dela é recusado. Padrão 1 a 999. */
+  selfServiceComandaMin: number;
+  selfServiceComandaMax: number;
+  /** specs/0386 REQ-1 — limite de consumo por comanda (R$); ausente = sem limite. Separado do limite da mesa. */
+  selfServiceComandaSpendingLimit?: number;
   /** specs/0139-impressao-automatica-bridge REQ-5/REQ-6 — configuração do bridge local
    * (`mobbs-delivery-print`): liga/desliga, intervalo de consulta (segundos, 5-120, default 10) e
    * a chave de API que o bridge usa pra se autenticar (gerada sob demanda, nunca em branco depois

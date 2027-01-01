@@ -173,6 +173,9 @@ const productSchemaShape = {
   cestCode: z.string().optional(),
   gtin: z.string().optional(),
   unit: z.enum(['UN', 'KG', 'L', 'CX', 'PC', 'M']).default('UN'),
+  // specs/0379 REQ-1/D8 — normalizado por `normalizeSoldByWeightProduct` (catalog/domain) antes de gravar.
+  soldByWeight: z.boolean().optional(),
+  minimumChargeKg: z.number().positive().max(50).nullable().optional(),
   activeDays: z.array(dayOfWeekSchema).optional(),
   isAlcoholic: z.boolean().default(false),
   // specs/0287 REQ-1 — cardápio do salão (QR Code, PDF e totem).
@@ -220,3 +223,38 @@ export const listProductsQuerySchema = z
     menu: z.enum(['delivery', 'salao']).optional(),
   })
   .merge(paginationQuerySchema);
+
+// specs/0371 — importação por planilha: o navegador manda as células cruas (o servidor valida tudo em `import-catalog.ts`).
+const importCellSchema = z.union([z.string().max(2000), z.number(), z.boolean(), z.null()]).optional();
+export const importCatalogSchema = z.object({
+  dryRun: z.boolean().default(true),
+  products: z
+    .array(
+      z.object({
+        row: z.number().int().positive(),
+        category: importCellSchema,
+        name: importCellSchema,
+        description: importCellSchema,
+        price: importCellSchema,
+        posId: importCellSchema,
+        delivery: importCellSchema,
+        salon: importCellSchema,
+        available: importCellSchema,
+        groups: importCellSchema,
+      }),
+    )
+    .max(2000),
+  additionals: z
+    .array(
+      z.object({
+        row: z.number().int().positive(),
+        group: importCellSchema,
+        option: importCellSchema,
+        priceExtra: importCellSchema,
+        min: importCellSchema,
+        max: importCellSchema,
+      }),
+    )
+    .max(2000)
+    .default([]),
+});

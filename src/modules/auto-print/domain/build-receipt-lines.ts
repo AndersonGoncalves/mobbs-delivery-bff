@@ -1,4 +1,6 @@
 import { ICustomer } from '../../customers/domain/entities/customer.entity';
+import { countOrderItems, weighedItemDetailLines } from '../../orders/domain/format-order-item-quantity';
+import { orderItemLineTotal } from '../../orders/domain/line-total';
 import { IOrder, IOrderItemSelection, PaymentMethod, PaymentStatus } from '../../orders/domain/entities/order.entity';
 import { IRestaurant } from '../../restaurants/domain/entities/restaurant.entity';
 import { formatBrasiliaDateTime } from '../../../shared/utils/brasilia-date-time';
@@ -33,6 +35,14 @@ export interface ReceiptLine {
    * usado na linha "Protocolo de autorizacao: {protocolo}  {data}", que ultrapassa 48 caracteres
    * mesmo em Fonte A normal (rótulo + protocolo de ~15 dígitos + espaços + data completa). */
   noWrap?: boolean;
+  /** specs/0385 REQ-14 — nome à esquerda e valor à direita: o app de impressão novo usa `leftRight()` na largura real
+   * da impressora. `text` continua com a linha inteira (`left + ' ' + right`) para o app antigo e o totem. */
+  row?: { left: string; right: string };
+}
+
+/** specs/0385 REQ-14 — linha com valor na ponta direita (o `text` fica igual ao formato antigo). */
+function rowLine(left: string, right: string, bold = false): ReceiptLine {
+  return { text: `${left} ${right}`, row: { left, right }, ...(bold ? { bold: true } : {}) };
 }
 
 const PAYMENT_LABELS: Record<PaymentMethod, string> = {
@@ -118,7 +128,7 @@ export function buildReceiptLines(
   customer: ICustomer | null,
   paymentStatus?: ReceiptPaymentStatus,
 ): ReceiptLine[] {
-  const itemCount = order.items.reduce((sum, item) => sum + item.quantity, 0);
+  const itemCount = countOrderItems(order.items);
   const lines: ReceiptLine[] = [];
 
   lines.push({ text: stripAccents(restaurant.name).toUpperCase(), bold: true });
@@ -139,14 +149,21 @@ export function buildReceiptLines(
   if (order.orderType === 'delivery') {
     lines.push({ text: `Endereco: ${stripAccents(order.deliveryAddress ?? 'nao informado')}` });
   }
-  if (order.orderType === 'table') {
+  if (order.orderType === 'table' && order.comandaNumber !== undefined) {
+    // specs/0379 T045 — comanda do self-service: número do cartão e, se informada, a mesa onde o cliente sentou.
+    lines.push({ text: `Comanda: ${order.comandaNumber}` });
+    if (order.comandaTable) lines.push({ text: `Mesa: ${stripAccents(order.comandaTable)}` });
+  } else if (order.orderType === 'table') {
     lines.push({ text: order.tableName ? `Mesa: ${stripAccents(order.tableName)}` : 'Balcao' });
   }
   lines.push({ text: '' });
 
   lines.push({ text: `ITENS (${itemCount})` });
   for (const item of order.items) {
-    lines.push({ text: `# ${item.quantity}x ${stripAccents(item.productName)} ${money(item.unitPrice * item.quantity)}` });
+    // specs/0379 REQ-8 — item por peso: nome + valor e, embaixo, "0,452 kg x R$59,90/kg".
+    const prefix = item.soldByWeight ? '' : `${item.quantity}x `;
+    lines.push(rowLine(`# ${prefix}${stripAccents(item.productName)}`, money(orderItemLineTotal(item))));
+    for (const detail of weighedItemDetailLines(item)) lines.push({ text: `  ${detail}` });
     if (item.selections && item.selections.length > 0) lines.push(...selectionLines(item.selections));
     if (item.notes) lines.push({ text: `  Obs.: ${stripAccents(item.notes)}` });
     lines.push({ text: '', divider: true });
@@ -157,29 +174,29 @@ export function buildReceiptLines(
   // couvert + ajuste manual (condicionados a existirem), em vez de "Itens/Desconto/Entrega" —
   // espelha o branch `order.orderType === 'table'` de `OrderPrintArea.tsx`.
   if (order.orderType === 'table') {
-    lines.push({ text: `Subtotal: ${money(order.subtotal)}` });
-    if ((order.serviceChargeAmount ?? 0) > 0) lines.push({ text: `Taxa de servico: ${money(order.serviceChargeAmount!)}` });
-    if ((order.coverCharge ?? 0) > 0) lines.push({ text: `Couvert: ${money(order.coverCharge!)}` });
+    lines.push(rowLine('Subtotal:', money(order.subtotal)));
+    if ((order.serviceChargeAmount ?? 0) > 0) lines.push(rowLine('Taxa de servico:', money(order.serviceChargeAmount!)));
+    if ((order.coverCharge ?? 0) > 0) lines.push(rowLine('Couvert:', money(order.coverCharge!)));
     if (order.tableAdjustment) {
       const label = order.tableAdjustment.type === 'discount' ? 'Desconto' : 'Acrescimo';
       const description = order.tableAdjustment.description ? ` (${stripAccents(order.tableAdjustment.description)})` : '';
-      lines.push({ text: `${label}${description}: ${money(tableAdjustmentAmount(order))}` });
+      lines.push(rowLine(`${label}${description}:`, money(tableAdjustmentAmount(order))));
     }
   } else {
-    lines.push({ text: `Itens (${itemCount}): ${money(order.subtotal)}` });
-    lines.push({ text: `Desconto: ${money(order.discount)}` });
+    lines.push(rowLine(`Itens (${itemCount}):`, money(order.subtotal)));
+    lines.push(rowLine('Desconto:', money(order.discount)));
     // specs/0249 S41 — cashback usado explica a diferença entre itens + entrega e o total.
-    if ((order.cashbackUsed ?? 0) > 0) lines.push({ text: `Cashback: -${money(order.cashbackUsed!)}` });
-    lines.push({ text: `Entrega: ${money(order.deliveryFee)}` });
+    if ((order.cashbackUsed ?? 0) > 0) lines.push(rowLine('Cashback:', `-${money(order.cashbackUsed!)}`));
+    lines.push(rowLine('Entrega:', money(order.deliveryFee)));
   }
   lines.push({ text: '' });
-  lines.push({ text: `TOTAL: ${money(order.total)}`, bold: true });
+  lines.push(rowLine('TOTAL:', money(order.total), true));
   lines.push({ text: '', divider: true });
   // Pedido explícito do usuário (17/11/2026) — mesa/balcão pode ter vários pagamentos
   // (`tablePayments`, um por método usado pra fechar a conta), em vez de um único `paymentMethod`.
   if (order.orderType === 'table') {
     for (const payment of order.tablePayments ?? []) {
-      lines.push({ text: `Pago (${PAYMENT_LABELS[payment.method]}): ${money(payment.amount)}` });
+      lines.push(rowLine(`Pago (${PAYMENT_LABELS[payment.method]}):`, money(payment.amount)));
     }
   } else {
     lines.push({ text: `Pagamento: ${PAYMENT_LABELS[order.paymentMethod]}` });
