@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 import { orderItemLineTotal, roundCents } from '../../../orders/domain/line-total';
 import { applyOrderItemWeight, assertOrderItemQuantities } from '../../../orders/domain/order-item-quantity';
-import { BadRequestError, ConflictError, NotFoundError } from 'restify-errors';
+import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from 'restify-errors';
 import { ICustomerRepository } from '../../../customers/domain/repositories/customer.repository.interface';
 import { IProductRepository } from '../../../catalog/domain/repositories/product.repository.interface';
 import { IOrder, IOrderItem, IOrderItemSelection } from '../../../orders/domain/entities/order.entity';
@@ -33,6 +33,17 @@ type Adjustment = NonNullable<IOrder['tableAdjustment']>;
  * sentido duplicá-la no controller só pra bater 100% com o outro estilo).
  */
 /** specs/0249 U30 — operador logado que faz a chamada (sessão), usado na atribuição do garçom. */
+/** specs/0393 REQ-9 — tentativa de tirar a comanda de outro garçom sem ser dono/gerente (403; o controller audita). */
+export class WaiterChangeForbiddenError extends ForbiddenError {
+  constructor(
+    readonly order: IOrder,
+    readonly currentWaiter: NonNullable<IOrder['tableWaiter']>,
+    readonly requestedWaiter: NonNullable<IOrder['tableWaiter']>,
+  ) {
+    super(`A comanda ${order.comandaNumber} está com ${currentWaiter.name}. Só dono ou gerente troca a comanda de outro garçom.`);
+  }
+}
+
 export interface TableOrderActor {
   operatorId?: string;
   role?: OperatorRole;
@@ -292,7 +303,7 @@ export class TableOrderService {
    * specs/0379 REQ-38 — garçom escolhido no painel da mesa vai para as comandas dela. A web manda só as comandas que
    * devem mudar (ela já perguntou antes de trocar quem tinha outro garçom).
    */
-  async setComandasWaiter(restaurantId: string, orderIds: string[], waiterId: string) {
+  async setComandasWaiter(restaurantId: string, orderIds: string[], waiterId: string, actor?: TableOrderActor) {
     const waiterOperator = await this.restaurantOperatorRepository.findById(waiterId);
     if (!waiterOperator || waiterOperator.restaurantId !== restaurantId || waiterOperator.role !== 'garcom' || !waiterOperator.isActive) {
       throw new NotFoundError('Garçom ativo não encontrado');
@@ -303,6 +314,10 @@ export class TableOrderService {
       const order = await this.findOpenOrder(restaurantId, orderId);
       if (order.comandaNumber === undefined || order.comandaNumber === null) throw new BadRequestError('Só comanda recebe o garçom da mesa');
       if (order.tableWaiter?.id === waiter.id) { results.push({ order, previousWaiter: order.tableWaiter }); continue; }
+      // specs/0393 REQ-9 — o garçom define o repasse: tirar a comanda de outro garçom é só para dono/gerente.
+      if (order.tableWaiter && actor?.role !== 'dono' && actor?.role !== 'gerente') {
+        throw new WaiterChangeForbiddenError(order, order.tableWaiter, waiter);
+      }
       // A taxa de serviço continua só manual (pedido do usuário 31/12/2026).
       const updated = await this.orderRepository.updateTableOrder(order.id, restaurantId, { tableWaiter: waiter });
       if (!updated) throw new ConflictError(`A comanda ${order.comandaNumber} não está mais aberta`);

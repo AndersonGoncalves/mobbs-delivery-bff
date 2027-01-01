@@ -21,7 +21,7 @@ import { IRestaurantRepository } from '../../restaurants/domain/repositories/res
 import { IRestaurantOperatorRepository } from '../../restaurant-operators/domain/repositories/restaurant-operator.repository.interface';
 import { ICashRegisterService } from '../../financeiro/domain/services/i-cash-register.service';
 import { FiscalEmissionService } from '../../fiscal-integration/domain/services/fiscal-emission.service';
-import { OverpaymentRequiresConfirmationError, TableOrderService } from '../domain/services/table-order.service';
+import { OverpaymentRequiresConfirmationError, TableOrderService, WaiterChangeForbiddenError } from '../domain/services/table-order.service';
 import { isFiscalPrintMissed } from '../../orders/domain/is-fiscal-print-missed';
 import { isAutoPrintMissed } from '../../orders/domain/is-auto-print-missed';
 import {
@@ -242,7 +242,10 @@ export class TableServiceController extends BaseRouter {
       recordAudit(req, {
         area: 'pedidos',
         action: 'table_order.waiter_set',
-        description: `Definiu o garçom do pedido #${order.orderNumber}: ${order.tableWaiter?.name ?? ''}`,
+        // specs/0393 REQ-8 — troca (já tinha garçom) fica explícita na auditoria, com o anterior e o novo.
+        description: previousWaiter && previousWaiter.id !== order.tableWaiter?.id
+          ? `Trocou o garçom do pedido #${order.orderNumber} de ${previousWaiter.name} para ${order.tableWaiter?.name ?? ''}`
+          : `Definiu o garçom do pedido #${order.orderNumber}: ${order.tableWaiter?.name ?? ''}`,
         target: { type: 'order', id: order.id, label: `Pedido #${order.orderNumber}` },
         changes: [{ field: 'tableWaiter', label: 'Garçom', from: formatAuditValue(previousWaiter?.name), to: formatAuditValue(order.tableWaiter?.name) }],
       });
@@ -253,13 +256,30 @@ export class TableServiceController extends BaseRouter {
     // usa: não é a troca administrativa de `/waiter` acima.
     application.put('/restaurants/me/comandas/waiter', ...authenticated, async (req: Request, res: Response) => {
       const { orderIds, waiterId } = parseBody(setComandasWaiterSchema, req.body);
-      const results = await this.tableOrders.setComandasWaiter(req.restaurantId!, orderIds, waiterId);
+      let results: Awaited<ReturnType<TableOrderService['setComandasWaiter']>>;
+      try {
+        results = await this.tableOrders.setComandasWaiter(req.restaurantId!, orderIds, waiterId, { operatorId: req.operatorId, role: req.operatorRole });
+      } catch (error) {
+        // specs/0393 REQ-9 — pedido do usuário (01/01/2027): a tentativa bloqueada também vai para a auditoria.
+        if (error instanceof WaiterChangeForbiddenError) {
+          recordAudit(req, {
+            area: 'pedidos',
+            action: 'table_order.waiter_change_denied',
+            description: `Tentou tirar a comanda ${error.order.comandaNumber} (pedido #${error.order.orderNumber}) de ${error.currentWaiter.name} para ${error.requestedWaiter.name} — bloqueado (só dono ou gerente)`,
+            target: { type: 'order', id: error.order.id, label: `Pedido #${error.order.orderNumber}` },
+            changes: [{ field: 'tableWaiter', label: 'Garçom', from: formatAuditValue(error.currentWaiter.name), to: formatAuditValue(error.requestedWaiter.name) }],
+          });
+        }
+        throw error;
+      }
       for (const { order, previousWaiter } of results) {
         if (previousWaiter?.id === order.tableWaiter?.id) continue;
         recordAudit(req, {
           area: 'pedidos',
           action: 'table_order.waiter_set',
-          description: `Definiu o garçom da comanda ${order.comandaNumber} (pedido #${order.orderNumber}): ${order.tableWaiter?.name ?? ''}`,
+          description: previousWaiter
+            ? `Trocou o garçom da comanda ${order.comandaNumber} (pedido #${order.orderNumber}) de ${previousWaiter.name} para ${order.tableWaiter?.name ?? ''}`
+            : `Definiu o garçom da comanda ${order.comandaNumber} (pedido #${order.orderNumber}): ${order.tableWaiter?.name ?? ''}`,
           target: { type: 'order', id: order.id, label: `Pedido #${order.orderNumber}` },
           changes: [{ field: 'tableWaiter', label: 'Garçom', from: formatAuditValue(previousWaiter?.name), to: formatAuditValue(order.tableWaiter?.name) }],
         });

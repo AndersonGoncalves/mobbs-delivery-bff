@@ -351,11 +351,63 @@ describe('TableServiceController', () => {
       });
       const json = jest.fn();
       await runOperatorChain(routes['PUT /restaurants/me/comandas/waiter'],
-        { restaurantId: 'r-1', operatorRole: 'financeiro', body: { orderIds: ['o-c3', 'o-c7'], waiterId: 'op-joao' } }, { json, send: jest.fn() });
+        // specs/0393 REQ-9 — tirar a comanda da Ana é só dono/gerente (antes o teste usava 'financeiro').
+        { restaurantId: 'r-1', operatorRole: 'gerente', body: { orderIds: ['o-c3', 'o-c7'], waiterId: 'op-joao' } }, { json, send: jest.fn() });
 
       expect(orderRepository.updateTableOrder).toHaveBeenCalledWith('o-c3', 'r-1', { tableWaiter: { id: 'op-joao', name: 'João' } });
       expect(orderRepository.updateTableOrder).toHaveBeenCalledWith('o-c7', 'r-1', { tableWaiter: { id: 'op-joao', name: 'João' } });
       expect(json).toHaveBeenCalledWith(200, [expect.objectContaining({ id: 'o-c3' }), expect.objectContaining({ id: 'o-c7' })]);
+    });
+
+    describe('specs/0393 AC-9 — garçom não tira a comanda de outro garçom', () => {
+      afterEach(() => configureAuditRecorder(null));
+      function setupComandas() {
+        const semGarcom = comanda({ id: 'o-c3', comandaNumber: 3, orderNumber: 33 });
+        const comAna = comanda({ id: 'o-c7', comandaNumber: 7, orderNumber: 77, tableWaiter: { id: 'op-ana', name: 'Ana' } });
+        const orders: Record<string, Record<string, unknown>> = { 'o-c3': semGarcom, 'o-c7': comAna };
+        return setup({
+          orderRepository: {
+            findById: jest.fn().mockImplementation(async (id: string) => orders[id]),
+            updateTableOrder: jest.fn().mockImplementation(async (id: string, _restaurantId, patch) => ({ ...orders[id], ...patch })),
+          },
+          restaurantOperatorRepository: { findById: jest.fn().mockResolvedValue(joao) },
+        });
+      }
+
+      it.each(['garcom', 'financeiro'] as const)('%s recebe 403, nada muda e a tentativa vai para a auditoria', async (role) => {
+        const create = jest.fn().mockResolvedValue({});
+        configureAuditRecorder({ create, list: jest.fn() });
+        const { orderRepository, routes } = setupComandas();
+        await expect(runOperatorChain(routes['PUT /restaurants/me/comandas/waiter'],
+          { restaurantId: 'r-1', operatorRole: role, operatorId: 'op-joao', body: { orderIds: ['o-c7'], waiterId: 'op-joao' } }, { json: jest.fn(), send: jest.fn() }))
+          .rejects.toMatchObject({ statusCode: 403, message: 'A comanda 7 está com Ana. Só dono ou gerente troca a comanda de outro garçom.' });
+        expect(orderRepository.updateTableOrder).not.toHaveBeenCalled();
+        expect(create).toHaveBeenCalledWith(expect.objectContaining({
+          action: 'table_order.waiter_change_denied',
+          description: 'Tentou tirar a comanda 7 (pedido #77) de Ana para João — bloqueado (só dono ou gerente)',
+          changes: [{ field: 'tableWaiter', label: 'Garçom', from: 'Ana', to: 'João' }],
+        }));
+      });
+
+      it('garçom assume comanda sem garçom normalmente', async () => {
+        const { orderRepository, routes } = setupComandas();
+        await runOperatorChain(routes['PUT /restaurants/me/comandas/waiter'],
+          { restaurantId: 'r-1', operatorRole: 'garcom', operatorId: 'op-joao', body: { orderIds: ['o-c3'], waiterId: 'op-joao' } }, { json: jest.fn(), send: jest.fn() });
+        expect(orderRepository.updateTableOrder).toHaveBeenCalledWith('o-c3', 'r-1', { tableWaiter: { id: 'op-joao', name: 'João' } });
+      });
+
+      it('dono troca e a auditoria diz "Trocou … de Ana para João"', async () => {
+        const create = jest.fn().mockResolvedValue({});
+        configureAuditRecorder({ create, list: jest.fn() });
+        const { orderRepository, routes } = setupComandas();
+        await runOperatorChain(routes['PUT /restaurants/me/comandas/waiter'],
+          { restaurantId: 'r-1', operatorRole: 'dono', operatorId: 'op-dono', body: { orderIds: ['o-c7'], waiterId: 'op-joao' } }, { json: jest.fn(), send: jest.fn() });
+        expect(orderRepository.updateTableOrder).toHaveBeenCalledWith('o-c7', 'r-1', { tableWaiter: { id: 'op-joao', name: 'João' } });
+        expect(create).toHaveBeenCalledWith(expect.objectContaining({
+          action: 'table_order.waiter_set',
+          description: 'Trocou o garçom da comanda 7 (pedido #77) de Ana para João',
+        }));
+      });
     });
 
     it('REQ-38: PUT /comandas/waiter recusa pedido que não é comanda', async () => {
