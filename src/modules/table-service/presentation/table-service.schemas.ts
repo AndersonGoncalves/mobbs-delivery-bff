@@ -122,8 +122,9 @@ export const tableOrderAdjustmentsSchema = z.object({
 // specs/0214-estorno-sobrepagamento-mesa REQ-6/REQ-7 — motivo obrigatório (mesmo padrão de
 // `cancelOrderWithReasonSchema`, `orders.schemas.ts`; cópia local pra não criar import entre
 // módulos de presentation).
+// specs/0393 REQ-2 — sem itens e sem pagamento o motivo é opcional; o serviço exige quando há algo lançado.
 export const cancelTableOrderSchema = z.object({
-  reason: z.string().min(1, 'Motivo do cancelamento é obrigatório'),
+  reason: z.string().trim().optional(),
 });
 
 const tablePaymentSchema = z.object({

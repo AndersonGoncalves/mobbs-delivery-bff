@@ -55,6 +55,9 @@ function comandaLimitMessage(comandaNumber: number, limit: number) {
   return `A comanda ${comandaNumber} chegou ao limite de consumo (${value}). Receba uma parte no caixa para lançar mais.`;
 }
 
+/** specs/0393 REQ-2 — motivo gravado quando um atendimento sem nada lançado é cancelado sem motivo. */
+export const EMPTY_ORDER_CANCEL_REASON = 'Atendimento sem itens lançados';
+
 export class OverpaymentRequiresConfirmationError extends Error {
   constructor(
     public readonly alreadyPaid: number,
@@ -648,8 +651,14 @@ export class TableOrderService {
    * ainda aberto: libera reservas de estoque, libera a mesa, estorna cada pagamento já registrado
    * (um movimento por `tablePayment`, na mesma forma de pagamento recebida).
    */
-  async cancelOrder(restaurantId: string, orderId: string, reason: string, operatorId: string, cashOperator?: CashMovementOperator) {
+  async cancelOrder(restaurantId: string, orderId: string, reason: string | undefined, operatorId: string, cashOperator?: CashMovementOperator) {
     const order = await this.findOpenOrder(restaurantId, orderId);
+    // specs/0393 REQ-2 — motivo só é obrigatório quando há item ou pagamento lançado.
+    const nothingLaunched = order.items.length === 0 && (order.tablePayments ?? []).length === 0;
+    if (!reason?.trim()) {
+      if (!nothingLaunched) throw new BadRequestError('Motivo do cancelamento é obrigatório');
+      reason = EMPTY_ORDER_CANCEL_REASON;
+    }
     // specs/0361 REQ-14 — atômico: cancelar a mesma mesa duas vezes ao mesmo tempo não estorna duas vezes.
     const updated = await this.orderRepository.transitionStatus(order.id, order.status, 'cancelado', operatorId, reason);
     if (!updated) throw new ConflictError('O pedido mudou de situação. Atualize a tela.');

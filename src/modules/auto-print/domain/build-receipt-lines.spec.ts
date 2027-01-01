@@ -68,6 +68,11 @@ describe('buildReceiptLines (specs/0139-impressao-automatica-bridge)', () => {
     expect(texts).toContain('# 2x Carne do sol com queijo 26CM R$48,00');
     expect(texts).toContain('Itens (4): R$84,00');
     expect(texts).toContain('Desconto: R$0,00');
+    // specs/0385 REQ-14 — item e totais também vão como nome/valor para o app de impressão alinhar o valor à direita.
+    expect(lines.find((line) => line.text === '# 2x So Frango 26CM R$36,00')?.row).toEqual({ left: '# 2x So Frango 26CM', right: 'R$36,00' });
+    expect(lines.find((line) => line.text === 'Itens (4): R$84,00')?.row).toEqual({ left: 'Itens (4):', right: 'R$84,00' });
+    expect(lines.find((line) => line.text.startsWith('TOTAL:'))).toMatchObject({ bold: true, row: { left: 'TOTAL:' } });
+    expect(lines.find((line) => line.text === 'ID PEDIDO: 38')?.row).toBeUndefined();
     expect(texts).toContain('Entrega: R$0,00');
     expect(texts).toContain('TOTAL: R$84,00');
     expect(texts).toContain('Pagamento: Cartao de Credito Maquininha');

@@ -90,6 +90,7 @@ function buildClosedTableOrder(overrides: Record<string, unknown> = {}) {
     orderType: 'table',
     status: 'entregue',
     serviceChargeAmount: 5,
+    tableId: 't-1',
     tableWaiter: { id: 'w-1', name: 'Ana' },
     tableClosedAt: '2026-10-10T12:00:00.000Z',
     ...overrides,
@@ -269,6 +270,28 @@ describe('CashRegisterController', () => {
       unassignedOrderCount: 0,
       unassignedOrders: [],
     }));
+  });
+
+  // specs/0393 AC-3 — balcão (sem mesa e sem comanda) sem garçom não entra no aviso; mesa e comanda sem garçom entram.
+  it('specs/0393 AC-3: o aviso "sem garçom" ignora o balcão e mantém mesa e comanda', async () => {
+    const orders = [
+      buildClosedTableOrder({ id: 'o-balcao', orderNumber: 179, tableId: undefined, tableWaiter: undefined, serviceChargeAmount: 0 }),
+      buildClosedTableOrder({ id: 'o-mesa', orderNumber: 5, tableName: '5', tableWaiter: undefined, serviceChargeAmount: 2 }),
+      buildClosedTableOrder({ id: 'o-comanda', orderNumber: 6, tableId: undefined, comandaNumber: 12, tableWaiter: undefined, serviceChargeAmount: 1 }),
+    ];
+    const { routes } = setup({ orderRepository: { findClosedTableOrders: jest.fn().mockResolvedValue(orders) } });
+    const json = jest.fn();
+
+    await runOperatorChain(
+      routes['GET /restaurants/me/cash-register/waiter-payouts'],
+      { restaurantId: 'r-1', query: { from: '2026-10-10T00:00:00.000Z', to: '2026-10-11T00:00:00.000Z' } },
+      { json },
+    );
+
+    const body = json.mock.calls[0][1];
+    expect(body.unassignedOrderCount).toBe(2);
+    expect(body.unassignedServiceCharges).toBe(3);
+    expect(body.unassignedOrders.map((order: { orderId: string }) => order.orderId)).toEqual(['o-mesa', 'o-comanda']);
   });
 
   it('specs/0136: pedido sem taxa de serviço soma 0, sem quebrar o agrupamento', async () => {

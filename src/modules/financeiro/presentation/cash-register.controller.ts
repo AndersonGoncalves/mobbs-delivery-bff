@@ -163,6 +163,8 @@ export class CashRegisterController extends BaseRouter {
         if (!closedAt) continue;
         const serviceChargeAmount = order.serviceChargeAmount ?? 0;
         if (!order.tableWaiter) {
+          // specs/0393 REQ-3 — balcão (sem mesa e sem comanda) sem garçom não é pendência de repasse.
+          if (!order.tableId && order.comandaNumber === undefined) continue;
           unassignedOrderCount += 1;
           unassignedServiceCharges += serviceChargeAmount;
           unassignedOrders.push({ orderId: order.id, orderNumber: order.orderNumber, tableName: order.tableName, closedAt, serviceChargeAmount });

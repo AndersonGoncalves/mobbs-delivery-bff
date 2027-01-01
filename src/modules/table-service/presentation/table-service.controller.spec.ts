@@ -906,10 +906,11 @@ describe('TableServiceController', () => {
       expect(json).toHaveBeenCalledWith(200, cancelledOrder);
     });
 
-    it('rejeita (400) sem motivo', async () => {
+    // specs/0393 AC-2 — com item lançado o motivo continua obrigatório.
+    it('rejeita (400) sem motivo quando há item lançado', async () => {
       const order = {
         id: 'o-table', restaurantId: 'r-1', orderType: 'table', tableId: 't-1', status: 'confirmado',
-        items: [], subtotal: 0, deliveryFee: 0, discount: 0, total: 0, tablePayments: [],
+        items: [{ id: 'i-1', productId: 'p-1', productName: 'Pizza', quantity: 1, unitPrice: 10 }], subtotal: 10, deliveryFee: 0, discount: 0, total: 10, tablePayments: [],
       };
       const { orderRepository, routes } = setup({ orderRepository: { findById: jest.fn().mockResolvedValue(order) } });
 
@@ -921,6 +922,25 @@ describe('TableServiceController', () => {
         ),
       ).rejects.toMatchObject({ statusCode: 400 });
       expect(orderRepository.transitionStatus).not.toHaveBeenCalled();
+    });
+
+    // specs/0393 AC-2 — atendimento sem itens e sem pagamento cancela sem motivo, gravando o motivo padrão.
+    it('specs/0393 AC-2: sem itens e sem pagamento cancela sem motivo ("Atendimento sem itens lançados")', async () => {
+      const order = {
+        id: 'o-balcao', restaurantId: 'r-1', orderType: 'table', status: 'confirmado',
+        items: [], subtotal: 0, deliveryFee: 0, discount: 0, total: 0, tablePayments: [],
+      };
+      const { orderRepository, routes } = setup({
+        orderRepository: { findById: jest.fn().mockResolvedValue(order), transitionStatus: jest.fn().mockResolvedValue({ ...order, status: 'cancelado' }) },
+      });
+
+      await runOperatorChain(
+        routes['PATCH /restaurants/me/table-orders/:id/cancel'],
+        { restaurantId: 'r-1', user: { uid: 'op-dono' }, params: { id: 'o-balcao' }, body: {} },
+        { json: jest.fn(), send: jest.fn() },
+      );
+
+      expect(orderRepository.transitionStatus).toHaveBeenCalledWith('o-balcao', 'confirmado', 'cancelado', 'op-dono', 'Atendimento sem itens lançados');
     });
   });
 
